@@ -61,6 +61,11 @@ TRADUZIONI = str.maketrans({"đ": "d", "ð": "d", "ł": "l", "ø": "o", "æ": "a
 
 # ---------------------------------------------------------------- utilità
 
+def nome_premio(k, formato):
+    """Il nome del premio k, con la coppa del formato della lega (MVP della Final Eight o della Final Four)."""
+    return NOMI_PREMI[k].replace(cal.GRANDE.coppa, formato.coppa)
+
+
 def semplice(testo):
     """Testo per la ricerca: minuscolo, senza accenti e segni diacritici («Marčiulionis» → «marciulionis»)."""
     t = unicodedata.normalize("NFKD", (testo or "").casefold().translate(TRADUZIONI))
@@ -417,12 +422,13 @@ def tecnico(car, id):
 def classifica(car):
     """Classifica della regular season (provvisoria durante la stagione, con gli spareggi alla fine): vinte, perse,
     percentuale, distacco, striscia, ultime 10; i risultati dell'ultima giornata, con quello dell'utente in cima; le
-    zone dei playoff (le prime 6) e del play-in (fino alla decima)."""
+    zone dei playoff (le prime 6) e del play-in (fino alla decima; 2 e 6 sotto le 16 squadre, DEC35)."""
     L = car.lega
     st = L.stagione
+    f = sg.formato(L)
+    zone = {"playoff": f.dirette, "play_in": f.play_in}
     if st is None:
-        return {"righe": [], "giornata": 0, "giornate": 0, "finale": False, "ultima": [],
-                "zone": {"playoff": cal.DIRETTE_PLAYOFF, "play_in": sg.SQUADRE_PLAYOFF}}
+        return {"righe": [], "giornata": 0, "giornate": 0, "finale": False, "ultima": [], "zone": zone}
     numeri = [s.numero for s in L.squadre]
     finale = bool(st.classifica)
     ordine = list(st.classifica) if finale else sorted(numeri, key=lambda k: (st.provvisoria.get(k, len(numeri)), k))
@@ -454,8 +460,7 @@ def classifica(car):
     ultima = [risultato(car, r) for r in st.risultati if r.giornata == giornata]
     ultima.sort(key=lambda x: car.numero not in (x["casa"]["numero"], x["ospite"]["numero"]))
     return {"righe": righe, "giornata": giornata, "giornate": len(st.calendario), "finale": finale,
-            "meta": len(L.squadre) - 1, "ultima": ultima,
-            "zone": {"playoff": cal.DIRETTE_PLAYOFF, "play_in": sg.SQUADRE_PLAYOFF}}
+            "meta": sg.meta(L), "ultima": ultima, "zone": zone}
 
 
 def risultato(car, r, chiave=None):
@@ -467,7 +472,8 @@ def risultato(car, r, chiave=None):
 
 
 def calendario(car):
-    """Le gare di regular season dell'utente, giocate (con il risultato) e da giocare."""
+    """Le gare di regular season dell'utente, giocate (con il risultato) e da giocare; con un numero dispari di
+    squadre anche le giornate di riposo (DEC35)."""
     L = car.lega
     st = L.stagione
     if st is None:
@@ -476,6 +482,8 @@ def calendario(car):
     giocate = {(r.giornata, r.casa, r.ospite): r for r in st.risultati}
     gare = []
     for k, giornata in enumerate(st.calendario, start=1):
+        if not any(n in coppia for coppia in giornata):
+            gare.append({"giornata": k, "riposo": True, "giocata": k <= st.giornata})
         for casa, ospite in giornata:
             if n not in (casa, ospite):
                 continue
@@ -489,7 +497,7 @@ def calendario(car):
                 d.update(giocata=True, punti=[mie, loro], vinta=mie > loro, supplementari=r.supplementari,
                          chiave=chiave, dettaglio=chiave in st.dettagli)
             gare.append(d)
-    return {"gare": gare, "giornata": st.giornata, "meta": len(L.squadre) - 1}
+    return {"gare": gare, "giornata": st.giornata, "meta": sg.meta(L)}
 
 
 def vista_serie(car, s, chiave, chiavi_gare):
@@ -505,15 +513,16 @@ def vista_serie(car, s, chiave, chiavi_gare):
 
 
 def final_eight(car):
-    """Tabellone della Final Eight: qualificate, turni con i risultati, vincitrice e MVP."""
+    """Tabellone della Final Eight (o Four): qualificate, turni con i risultati, vincitrice e MVP."""
     st = car.lega.stagione
+    f = sg.formato(car.lega)
     if st is None or not st.classifica_meta:
-        return {"attiva": False}
+        return {"attiva": False, "nome": f.coppa}
     t = st.tabellone_final_eight or cal.apri_final_eight(st.classifica_meta)   # lettura: non lo salva
     turni = [[vista_serie(car, s, f"f{i}-{s.alta}-{s.bassa}", [f"f{i}-{r.casa}-{r.ospite}" for r in s.gare])
               for s in turno] for i, turno in enumerate(t.turni, start=1)]
     mvp = st.premi.get("mvp_final_eight") if st.premi else None
-    return {"attiva": True, "qualificate": [club(car, k) for k in st.classifica_meta[:cal.FINAL_EIGHT]],
+    return {"attiva": True, "nome": f.coppa, "qualificate": [club(car, k) for k in st.classifica_meta[:f.qualificate]],
             "nomi": list(t.nomi), "turni": turni, "vincente": club(car, t.vincente) if t.finito else None,
             "mvp": giocatore_premio(car, mvp)}
 
@@ -537,8 +546,9 @@ def playoff(car):
                 chiave = sg.chiave_serie(t, s)
                 righe.append(vista_serie(car, s, chiave, [f"{chiave}-{i}" for i in range(1, len(s.gare) + 1)]))
             turni.append(righe)
-    return {"attivo": True, "teste": [club(car, k) for k in st.classifica[:cal.DIRETTE_PLAYOFF + 4]],
-            "play_in": play_in, "nomi": list(cal.TURNI_PLAYOFF), "turni": turni, "campione": club(car, st.campione),
+    f = sg.formato(car.lega)
+    return {"attivo": True, "teste": [club(car, k) for k in st.classifica[:f.play_in]],
+            "play_in": play_in, "nomi": list(f.turni), "turni": turni, "campione": club(car, st.campione),
             "mvp_finali": giocatore_premio(car, st.premi.get("mvp_finali") if st.premi else None)}
 
 
@@ -559,16 +569,16 @@ def serie(car, chiave):
     return vista_serie(car, s, chiave, [f"{chiave}-{i}" for i in range(1, len(s.gare) + 1)])
 
 
-def titolo_gara(chiave):
+def titolo_gara(chiave, f):
     testa = chiave.split("-")
     k = int(testa[0][1:])
     if chiave.startswith("r"):
         return f"Giornata {k}"
     if chiave.startswith("f"):
-        return f"{cal.FINAL_EIGHT_NOME} · {cal.TURNI_PLAYOFF[k - 1]}"
+        return f"{f.coppa} · {f.turni[k - 1]}"
     if chiave.startswith("i"):
-        return f"{cal.PLAYIN_NOME} · {cal.TURNI_PLAY_IN[k - 1]}"
-    return f"{cal.PLAYOFF_NOME} · {cal.TURNI_PLAYOFF[k - 1]} · gara {testa[3]}"
+        return f"{cal.PLAYIN_NOME} · {f.turni_play_in[k - 1]}"
+    return f"{cal.PLAYOFF_NOME} · {f.turni[k - 1]} · gara {testa[3]}"
 
 
 def partita(car, chiave):
@@ -600,7 +610,8 @@ def partita(car, chiave):
     periodi = [60 * c.MINUTI_QUARTO * (i + 1) for i in range(c.QUARTI)]
     for _ in range(d["supplementari"]):
         periodi.append(periodi[-1] + 60 * c.MINUTI_SUPPLEMENTARE)
-    return {"chiave": chiave, "titolo": titolo_gara(chiave), "competizione": d["competizione"], "periodi": periodi,
+    return {"chiave": chiave, "titolo": titolo_gara(chiave, sg.formato(car.lega)), "competizione": d["competizione"],
+            "periodi": periodi,
             "punti": list(d["punti"]), "parziali": [list(p) for p in d["parziali"]],
             "supplementari": d["supplementari"], "squadre": squadre,
             "andamento": [list(x) for x in d["andamento"]] if d["andamento"] is not None else None,
@@ -988,7 +999,7 @@ def lotteria(car):
     ordine = list(st.classifica) or sorted(numeri, key=lambda k: (st.provvisoria.get(k, len(numeri)), k))
     definitiva = bool(st.playoff)
     ai_playoff = ({s.alta for s in st.playoff[0]} | {s.bassa for s in st.playoff[0]} if definitiva
-                  else set(ordine[:cal.FINAL_EIGHT]))
+                  else set(ordine[:sg.formato(L).qualificate]))
     fuori = [k for k in reversed(ordine) if k not in ai_playoff]
     partecipanti = fuori[:len(draft.LOTTERIA_PESI)]
     pesi = draft.LOTTERIA_PESI[:len(partecipanti)]

@@ -46,9 +46,6 @@ CRONACHE_UTENTE = 10       # gare dell'utente che tengono cronaca e andamento (l
 VOCI_TABELLINO = ("minuti", "punti", "t2f", "t2t", "t3f", "t3t", "tlf", "tlt", "rimbalzi_offensivi",
                   "rimbalzi_difensivi", "assist", "recuperi", "stoppate", "palle_perse", "falli", "piu_meno",
                   "valutazione")
-# LEG074: posizioni dopo le quali cambia qualcosa (playoff diretti, play-in)
-TAGLI = (cal.DIRETTE_PLAYOFF, cal.DIRETTE_PLAYOFF + 4)
-SQUADRE_PLAYOFF = cal.DIRETTE_PLAYOFF + 4      # parlano prima dei playoff le squadre fino alla decima
 DURATE_UTENTE = (1, 2, 3)                       # LEG032, LEG051: stagioni dei contratti di tecnico e staff dell'utente
 # LEG069: errore del direttore nel prevedere l'effetto di una richiesta, con competenza 0 (punti di valore)
 ERRORE_MANDATO = 0.8
@@ -58,6 +55,36 @@ SENSO_UNICO = 1.0          # controllo: uno scambio è a senso unico se un club 
 
 def numeri(lega):
     return [s.numero for s in lega.squadre]
+
+
+def formato(lega):
+    """Coppa di metà stagione, playoff e play-in secondo il numero di squadre (LEG007, LEG008, DEC35)."""
+    return cal.formato(len(lega.squadre))
+
+
+def tagli(lega):
+    """LEG074: posizioni dopo le quali cambia qualcosa: dopo i playoff diretti e dopo il play-in (6 e 10, o 2 e 6
+    sotto le 16 squadre)."""
+    f = formato(lega)
+    return f.dirette, f.play_in
+
+
+def meta(lega):
+    """Giornate del girone d'andata: n − 1, o n con un numero dispari di squadre (DEC35)."""
+    return len(lega.stagione.calendario) // 2
+
+
+def giocate(lega, k):
+    """Gare di regular season già giocate dal club k: con un numero dispari di squadre ogni giornata uno riposa."""
+    st = lega.stagione
+    if len(lega.squadre) % 2 == 0:
+        return st.giornata
+    return sum(1 for g in st.calendario[:st.giornata] for coppia in g if k in coppia)
+
+
+def mancano(lega, k):
+    """Gare di regular season che restano al club k: 2(n − 1) in tutto."""
+    return 2 * (len(lega.squadre) - 1) - giocate(lega, k)
 
 
 def forze(lega):
@@ -206,7 +233,7 @@ def gare(lega, competizione, playoff=False):
         if registro:
             registra_gara(lega, competizione, casa, ospite, esito, turno)
         sts.registra(st.statistiche.setdefault(competizione, sts.Statistiche()), esito, casa, ospite)
-        if competizione == PLAYOFF and turno == cal.TURNI_PLAYOFF[-1]:
+        if competizione == PLAYOFF and turno == cal.FINALE:
             sts.registra(st.statistiche.setdefault(FINALI, sts.Statistiche()), esito, casa, ospite)
         dopo_gara(lega, a, esito.tabellino[0], competizione)
         dopo_gara(lega, b, esito.tabellino[1], competizione)
@@ -226,14 +253,15 @@ def gare(lega, competizione, playoff=False):
 def chiave_gara(lega, competizione, casa, ospite, turno=None):
     """DEC32: la chiave di una gara per l'app, prima di giocarla: r<giornata>-<casa>-<ospite> in regular season,
     f<turno>-<casa>-<ospite> nella Final Eight, i<gara>-<casa>-<ospite> nel play-in (1 la 7-8, 2 la 9-10, 3 l'ottavo
-    posto), p<turno>-<alta>-<bassa>-<gara> nei playoff, con alta la meglio piazzata."""
+    posto; sotto le 16 squadre 3-4, 5-6 e quarto posto), p<turno>-<alta>-<bassa>-<gara> nei playoff, con alta la
+    meglio piazzata."""
     st = lega.stagione
     if competizione == REGULAR:
         return f"r{st.giornata + 1}-{casa}-{ospite}"
     if competizione == FINAL_EIGHT:
         return f"f{len(st.tabellone_final_eight.turni)}-{casa}-{ospite}"
     if competizione == PLAY_IN:
-        return f"i{cal.TURNI_PLAY_IN.index(turno) + 1}-{casa}-{ospite}"
+        return f"i{formato(lega).turni_play_in.index(turno) + 1}-{casa}-{ospite}"
     t = st.tabellone_playoff
     s = next(s for s in t.turno if {s.alta, s.bassa} == {casa, ospite})
     return f"{chiave_serie(t, s)}-{len(s.gare) + 1}"
@@ -287,7 +315,7 @@ def priorita_gara(lega, s, avversario, diff):
     stelle = sorted(disponibili(s, True), key=lambda g: (-g.valore, g.id))[:tt.STELLE]
     st.condizioni_stelle += [g.salute.condizione for g in stelle]
     return tt.priorita_computer(s.direttore.competenza, st.provvisoria.get(s.numero, 0),
-                                st.provvisoria.get(avversario.numero, 0), TAGLI, len(st.calendario) - st.giornata,
+                                st.provvisoria.get(avversario.numero, 0), tagli(lega), mancano(lega, s.numero),
                                 diff, any(tt.stella_stanca(g) for g in stelle), lega.rnd)
 
 
@@ -380,7 +408,7 @@ def momento(lega):
     st = lega.stagione
     if st.giornata >= len(st.calendario):
         return tt.PRIMA_DEI_PLAYOFF
-    return tt.ANDATA if st.giornata < len(lega.squadre) - 1 else tt.RITORNO
+    return tt.ANDATA if st.giornata < meta(lega) else tt.RITORNO
 
 
 def situazione(lega, s):
@@ -388,7 +416,7 @@ def situazione(lega, s):
     classifica provvisoria."""
     st = lega.stagione
     posizione = st.provvisoria.get(s.numero, s.direttore.obiettivo[0])
-    return (dr.distanza(s.direttore, posizione), len(st.calendario) - st.giornata,
+    return (dr.distanza(s.direttore, posizione), mancano(lega, s.numero),
             tt.vicino_al_limite(s.direttore.obiettivo, posizione))
 
 
@@ -399,7 +427,7 @@ def puo_parlare(lega, s):
     m = momento(lega)
     if any(x[0] == m and x[2] == s.numero for x in st.discorsi):
         return False
-    return m != tt.PRIMA_DEI_PLAYOFF or s.numero in st.classifica[:SQUADRE_PLAYOFF]
+    return m != tt.PRIMA_DEI_PLAYOFF or s.numero in st.classifica[:formato(lega).play_in]
 
 
 def parla(lega, s, tono):
@@ -422,7 +450,7 @@ def discorsi_computer(lega):
     """LEG073 per i club del computer: dalla quarta giornata del girone parlano quando un tono promette molto, o
     comunque nelle ultime due; prima dei playoff parlano sempre."""
     st = lega.stagione
-    m, n = momento(lega), len(lega.squadre) - 1
+    m, n = momento(lega), meta(lega)
     nel_girone = st.giornata if m == tt.ANDATA else st.giornata - n
     if m != tt.PRIMA_DEI_PLAYOFF and nel_girone < tt.ATTESA_DISCORSO:
         return
@@ -869,7 +897,8 @@ def gioca_giornate(lega, fino):
                 st.record[k][0] += fatti > subiti
                 st.record[k][1] += fatti - subiti
         st.giornata += 1
-        ordine = sorted(st.record, key=lambda k: (-st.record[k][0], -st.record[k][1], k))
+        fatte = {k: giocate(lega, k) for k in st.record}
+        ordine = sorted(st.record, key=lambda k: (-st.record[k][0] / max(1, fatte[k]), -st.record[k][1], k))
         st.provvisoria = {k: i for i, k in enumerate(ordine, start=1)}
         piani_settimana(lega)
         if lega.regole.motore:
@@ -877,8 +906,9 @@ def gioca_giornate(lega, fino):
 
 
 def andata(lega):
-    """2. Girone d'andata: giornate 1 … n − 1, poi la classifica di metà stagione."""
-    gioca_giornate(lega, len(lega.squadre) - 1)
+    """2. Girone d'andata: giornate 1 … n − 1 (n con un numero dispari di squadre), poi la classifica di metà
+    stagione."""
+    gioca_giornate(lega, meta(lega))
     lega.stagione.classifica_meta = cal.classifica(numeri(lega), lega.stagione.risultati, lega.rnd)[0]
 
 
@@ -935,6 +965,7 @@ def ritorno(lega):
     gioca_giornate(lega, len(st.calendario))
     st.classifica, st.tabella = cal.classifica(numeri(lega), st.risultati, lega.rnd)
     st.provvisoria = {k: i for i, k in enumerate(st.classifica, start=1)}
+    st.problemi += cal.controlla_regular(numeri(lega), st.risultati)
     st.conteggi["morale_fine_regular"] = statistics.fmean(s.morale for s in lega.squadre)
 
 

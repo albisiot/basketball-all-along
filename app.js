@@ -126,6 +126,9 @@ let calma = false;        // «Avanza tutto con calma» in corso nel draft
 const FASI_INIZIALI = ["tecnico_iniziale", "staff_iniziale", "draft_iniziale"];
 const FASI_GIORNATA = ["stagione", "final_eight", "meta"];
 const SC = () => opzioni.scelte;
+// La coppa di metà stagione: Final Eight, o Final Four sotto le 16 squadre (DEC35)
+const COPPA = () => (stato && stato.coppa) || "Final Eight";
+const nomePremio = (k) => (SC().premi[k] || k).replace("Final Eight", COPPA());
 const nomeCodice = (tipo, k) => ((opzioni.nomi || {})[tipo] || {})[k] || k;
 
 function nuovaFase() {
@@ -765,10 +768,13 @@ function rigaRisultato(r) {
 
 function cartaProssima(cal, cl) {
   const s = stato;
-  const g = cal.gare.find((x) => !x.giocata);
-  const ultima = [...cal.gare].reverse().find((x) => x.giocata);
+  // con un numero dispari di squadre una giornata a testa per girone è di riposo
+  const riposo = cal.gare.find((x) => !x.giocata && x.riposo && x.giornata === cl.giornata + 1);
+  const g = cal.gare.find((x) => !x.giocata && !x.riposo);
+  const ultima = [...cal.gare].reverse().find((x) => x.giocata && !x.riposo);
   const modi = SC().gioca.filter((m) => m !== "meta" || cl.giornata < cl.meta);
-  return `<div class="carta in-evidenza"><h3>${g ? `Prossima partita · giornata ${g.giornata} di ${cl.giornate}` : "Regular season finita"}</h3>
+  return `<div class="carta in-evidenza"><h3>${g ? `Prossima partita · giornata ${g.giornata} di ${cl.giornate}` : cl.giornata < cl.giornate ? "Ultima giornata: riposi" : "Regular season finita"}</h3>
+    ${riposo ? `<p class="piccolo">Giornata ${riposo.giornata}: riposi, la tua squadra non gioca.</p>` : ""}
     ${g ? `<div class="voce">${mini(g.avversario)}<div class="corpo"><div class="nome">${g.in_casa ? "In casa" : "In trasferta"} contro ${esc(g.avversario.nome)}</div></div></div>` : ""}
     ${ultima ? `<p class="tenue piccolo">Ultima: ${ultima.vinta ? "vinta" : "persa"} ${ultima.punti[0]}-${ultima.punti[1]} contro ${esc(ultima.avversario.nome)}.</p>` : ""}
     <div class="bottoni">${modi.map((m, i) => `<button class="bottone ${i ? "secondario" : ""}" data-azione="gioca" data-fino="${m}">${TESTI_GIOCA[m] || m}</button>`).join("")}</div>
@@ -861,7 +867,7 @@ async function ufficioStagione() {
     + cartaAllenamento() + cartaRapporto(rap) + cartaNotizie() + cartaCassa() + cartaStaff();
 }
 
-// ---------------- Final Eight, metà stagione, playoff
+// ---------------- Final Eight (o Four), metà stagione, playoff
 function puntiAltaBassa(s, r) {
   return r.casa === s.alta.numero ? [r.punti[0], r.punti[1]] : [r.punti[1], r.punti[0]];
 }
@@ -885,9 +891,9 @@ async function ufficioFinalEight() {
   const fe = await chiama("final_eight");
   const f = stato.final_eight;
   const turni = fe.turni.map((t, i) => `<div class="carta"><h3>${esc(fe.nomi[i])}</h3><div class="risultati">${t.map(rigaSerie).join("")}</div></div>`).join("");
-  return `<div class="carta in-evidenza"><h2>Final Eight · ${esc(f.turno)}</h2>
+  return `<div class="carta in-evidenza"><h2>${esc(COPPA())} · ${esc(f.turno)}</h2>
       <p>${f.in_gara ? "Sei in gara: gare secche, un turno alla volta." : "Non sei in gara: puoi guardarla fino alla fine."}</p>
-      <div class="bottoni"><button class="bottone" data-azione="final-eight">${f.in_gara ? `Gioca: ${esc(f.turno.toLowerCase())}` : "Gioca la Final Eight"}</button></div></div>
+      <div class="bottoni"><button class="bottone" data-azione="final-eight">${f.in_gara ? `Gioca: ${esc(f.turno.toLowerCase())}` : `Gioca la ${esc(COPPA())}`}</button></div></div>
     ${turni}${cartaSquadra()}`;
 }
 
@@ -919,7 +925,7 @@ async function ufficioMeta() {
     chiama("final_eight")]);
   return `<div class="carta in-evidenza"><h2>Metà stagione</h2>
       <p>Finito il girone d'andata${s.posizione ? `: sei ${s.posizione}°` : ""}. Prima del ritorno puoi cambiare tecnico, una volta sola, e fare scambi.</p>
-      ${fe.vincente ? `<p class="tenue piccolo">La Final Eight l'ha vinta ${esc(fe.vincente.nome)}${fe.mvp ? `; miglior giocatore ${esc(fe.mvp.nome)}` : ""}.</p>` : ""}
+      ${fe.vincente ? `<p class="tenue piccolo">La ${esc(COPPA())} l'ha vinta ${esc(fe.vincente.nome)}${fe.mvp ? `; miglior giocatore ${esc(fe.mvp.nome)}` : ""}.</p>` : ""}
       <div class="bottoni"><button class="bottone" data-azione="continua-meta">Riprendi la stagione</button>
         ${s.cambio_tecnico ? `<button class="bottone secondario" data-azione="cambia-tecnico">Cambia tecnico</button>` : ""}</div></div>
     ${cartaFinestra()}${cartaSquadra()}${cartaMandato(tec)}${cartaAllenamento()}${cartaRapporto(rap)}${cartaNotizie()}${cartaCassa()}`;
@@ -953,11 +959,11 @@ function cartaRiepilogo(r) {
   if (!r) return "";
   const [a, b] = r.obiettivo;
   const giudizio = r.posizione < a ? "fatto meglio" : r.posizione <= b ? "centrato" : "mancato";
-  const premi = Object.entries(r.premi || {}).map(([k, v]) => `<div class="voce"><div class="corpo"><div class="nome">${esc(SC().premi[k] || k)}</div>
+  const premi = Object.entries(r.premi || {}).map(([k, v]) => `<div class="voce"><div class="corpo"><div class="nome">${esc(nomePremio(k))}</div>
     <div class="dett">${(Array.isArray(v) ? v : [v]).map((x) => `<button class="link" data-giocatore="${esc(x.id)}">${esc(x.nome)}</button> (${esc(x.club)})`).join(", ")}</div></div></div>`).join("");
   return `<div class="carta in-evidenza"><h2>Stagione ${r.stagione}: ${r.posizione}° posto</h2>
       <p>Obiettivo ${dalN(a)} al ${b}° posto: ${giudizio}. Fiducia della proprietà da ${r.fiducia_prima} a ${r.fiducia}.</p>
-      <div class="cifre">${cifra("campione", esc(r.campione))}${cifra("Final Eight", esc(r.final_eight))}</div></div>
+      <div class="cifre">${cifra("campione", esc(r.campione))}${cifra(COPPA(), esc(r.final_eight))}</div></div>
     ${premi ? `<div class="carta"><h3>Premi</h3><div class="lista">${premi}</div></div>` : ""}`;
 }
 
@@ -1167,6 +1173,7 @@ function cartaIntesa(g) {
 }
 
 const NOMI_COMPETIZIONI = { regular: "Regular season", final_eight: "Final Eight", play_in: "Play-in", playoff: "Playoff" };
+const nomeCompetizione = (k) => (k === "final_eight" ? COPPA() : NOMI_COMPETIZIONI[k] || k);
 const pct = (x) => (x == null ? "–" : num(x, 0));
 
 // Righe di statistiche a partita (della stagione o della carriera): [etichetta, riga]
@@ -1185,7 +1192,7 @@ function cartaStatistiche(g) {
   const righeCarriera = car.flatMap((x) => [[`S${x.stagione} ${esc(x.club)}`, x.regular], ...(x.playoff ? [[`S${x.stagione} playoff`, x.playoff]] : [])])
     .filter(([, r]) => r);
   return `<div class="carta"><h3>Statistiche a partita</h3>
-    ${st.length ? `<p class="tenue piccolo">Questa stagione</p>${tabellaStatistiche(st.map(([k, r]) => [esc(NOMI_COMPETIZIONI[k] || k), r]))}` : ""}
+    ${st.length ? `<p class="tenue piccolo">Questa stagione</p>${tabellaStatistiche(st.map(([k, r]) => [esc(nomeCompetizione(k)), r]))}` : ""}
     ${righeCarriera.length ? `<p class="tenue piccolo">Carriera nella lega</p>${tabellaStatistiche(righeCarriera)}` : ""}</div>`;
 }
 
@@ -1611,8 +1618,8 @@ const SEZIONI_LEGA_F = {
   },
   async final_eight() {
     const fe = await chiama("final_eight");
-    if (!fe.attiva) return vuoto("La Final Eight si gioca a metà stagione, in campo neutro e in gare secche, tra le migliori del girone d'andata.");
-    const testa = fe.vincente ? `<div class="carta in-evidenza"><h2>${esc(fe.vincente.nome)} vince la Final Eight</h2>${fe.mvp ? `<p class="piccolo">Miglior giocatore: ${premiato(fe.mvp)}</p>` : ""}</div>`
+    if (!fe.attiva) return vuoto(`La ${fe.nome} si gioca a metà stagione, in campo neutro e in gare secche, tra le migliori del girone d'andata.`);
+    const testa = fe.vincente ? `<div class="carta in-evidenza"><h2>${esc(fe.vincente.nome)} vince la ${esc(fe.nome)}</h2>${fe.mvp ? `<p class="piccolo">Miglior giocatore: ${premiato(fe.mvp)}</p>` : ""}</div>`
       : `<div class="carta"><h3>Qualificate</h3><p class="piccolo">${fe.qualificate.map((c, i) => `${i + 1}. ${esc(c.nome)}`).join(" · ")}</p></div>`;
     return testa + turniTabellone(fe.nomi, fe.turni).join("");
   },
@@ -1627,7 +1634,7 @@ const SEZIONI_LEGA_F = {
   async leader() {
     const l = await chiama("leader", sceltaLeader);
     const voci = SC().leader.map((k) => [k, NOMI_LEADER[k] || k]);
-    const competizioni = SC().competizioni.map((k) => [k, NOMI_COMPETIZIONI[k] || k]);
+    const competizioni = SC().competizioni.map((k) => [k, nomeCompetizione(k)]);
     const righe = l.righe.map((r, i) => `<tr class="${r.club.numero === stato.club.numero ? "mia" : ""}" data-giocatore="${esc(r.id)}"><td>${i + 1}</td>
       <td class="sx"><span class="club-riga">${mini(r.club)}<span>${esc(r.nome)}</span></span></td><td>${r.partite}</td><td><b>${num(r.valore)}</b></td><td>${r.totale}</td></tr>`).join("");
     return `<div class="carta"><div class="chips">${voci.map(([k, n]) => `<button class="chip ${sceltaLeader.statistica === k ? "attiva" : ""}" data-azione="leader-voce" data-voce="${k}">${esc(n)}</button>`).join("")}</div>
@@ -1638,9 +1645,10 @@ const SEZIONI_LEGA_F = {
   async calendario() {
     const cal = await chiama("calendario");
     if (!cal.gare.length) return vuoto("Il calendario arriva con la stagione.");
-    const prossima = cal.gare.findIndex((g) => !g.giocata);
+    const prossima = cal.gare.findIndex((g) => !g.giocata && !g.riposo);
     const da = prossima < 0 ? Math.max(0, cal.gare.length - 13) : Math.max(0, prossima - 3);
     const righe = cal.gare.map((g) => {
+      if (g.riposo) return `<tr><td>${g.giornata}</td><td class="sx tenue">riposo</td><td></td></tr>`;
       const esito = g.giocata ? `<b class="${g.vinta ? "t-verde" : "t-rossa"}">${g.vinta ? "V" : "P"}</b> ${g.punti[0]}-${g.punti[1]}${g.supplementari ? " d.t.s." : ""}` : "";
       return `<tr ${g.dettaglio ? `class="toccabile" data-partita="${esc(g.chiave)}"` : ""}><td>${g.giornata}</td>
         <td class="sx"><span class="club-riga">${g.in_casa ? "in casa con" : "a casa di"} ${mini(g.avversario)}<span>${esc(g.avversario.nome)}</span></span></td><td>${esito}</td></tr>`;
@@ -1662,9 +1670,9 @@ const SEZIONI_LEGA_F = {
     if (!p.premi) return vuoto("I premi si assegnano a fine stagione.");
     const stagioniP = st.stagioni.map((x) => [x.stagione, `Stagione ${x.stagione}`]);
     if (!stagioniP.some(([n]) => n === p.stagione)) stagioniP.push([p.stagione, `Stagione ${p.stagione}`]);
-    const righe = Object.entries(SC().premi).filter(([k]) => p.premi[k]).map(([k, nome]) => {
+    const righe = Object.keys(SC().premi).filter((k) => p.premi[k]).map((k) => {
       const v = p.premi[k];
-      return `<div class="voce"><div class="corpo"><div class="nome">${esc(nome)}</div><div class="dett">${(Array.isArray(v) ? v : [v]).map(premiato).join(", ")}</div></div></div>`;
+      return `<div class="voce"><div class="corpo"><div class="nome">${esc(nomePremio(k))}</div><div class="dett">${(Array.isArray(v) ? v : [v]).map(premiato).join(", ")}</div></div></div>`;
     }).join("");
     return `<div class="carta"><h3>Premi della stagione ${p.stagione}</h3>${stagioniP.length > 1 ? `<select id="premi-stagione" aria-label="Stagione">${opzioniSelect(stagioniP.reverse(), p.stagione)}</select>` : ""}
       <div class="lista">${righe}</div></div>`;
@@ -1683,7 +1691,7 @@ const SEZIONI_LEGA_F = {
 async function vistaLega(v, mio) {
   const corpo = await SEZIONI_LEGA_F[sezioneLega]();
   if (mio !== giro) return;
-  v.innerHTML = chipsSezioni(SEZIONI_LEGA, sezioneLega, "sezione-lega") + corpo;
+  v.innerHTML = chipsSezioni(SEZIONI_LEGA.map(([k, n]) => [k, k === "final_eight" ? COPPA() : n]), sezioneLega, "sezione-lega") + corpo;
 }
 
 // ------------------------------------------------------------ Mercato
@@ -1814,7 +1822,7 @@ let vistaStoria = false;
 function cartaStagione(x) {
   const p = x.premi || {};
   return `<div class="carta"><h3>Stagione ${x.stagione}</h3>
-    <div class="cifre">${cifra("campione", esc(x.campione))}${cifra("Final Eight", esc(x.final_eight))}${cifra(x.utente.club, `${x.utente.posizione}°`)}</div>
+    <div class="cifre">${cifra("campione", esc(x.campione))}${cifra(COPPA(), esc(x.final_eight))}${cifra(x.utente.club, `${x.utente.posizione}°`)}</div>
     ${p.mvp ? `<p class="piccolo">MVP: ${premiato(p.mvp)}</p>` : ""}
     ${p.quintetto ? `<p class="piccolo">Quintetto ideale: ${p.quintetto.map(premiato).join(", ")}</p>` : ""}</div>`;
 }
@@ -1868,7 +1876,7 @@ async function osserva(el) {
 
 function gioca(el) {
   const fino = el.dataset.fino;
-  if (fino === "tutto" && !confirm("Giocare tutta la stagione senza fermarsi? Final Eight, metà stagione e playoff passano senza le tue scelte.")) return;
+  if (fino === "tutto" && !confirm(`Giocare tutta la stagione senza fermarsi? ${COPPA()}, metà stagione e playoff passano senza le tue scelte.`)) return;
   return azione("gioca", { fino }, "Si gioca…");
 }
 
@@ -1909,7 +1917,7 @@ const AZIONI_PAGINA = {
   "assegna-piano": assegnaPiano,
   "togli-piano": (el) => azione("togli_piano", { id: el.dataset.id }, null),
   "piani-auto": () => azione("piani_automatici", {}, null),
-  "final-eight": () => azione("gioca_final_eight", {}, "Si gioca la Final Eight…"),
+  "final-eight": () => azione("gioca_final_eight", {}, `Si gioca la ${COPPA()}…`),
   "continua-meta": () => azione("continua_meta"),
   "gioca-playoff": giocaPlayoff,
   // fine stagione ed esonero

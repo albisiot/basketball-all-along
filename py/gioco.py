@@ -64,7 +64,6 @@ FASI_SCAMBI = ("meta", "scambi")
 FASI_DISCORSO = ("prestagione", "stagione", "meta", "playoff")
 GIOCA = ("giornata", "meta", "fine_regular", "tutto")
 GIOCA_PLAYOFF = ("gara", "serie", "turno", "tutto")
-TURNI_PLAY_IN = ("7-8", "9-10", "Ottavo posto")
 
 # colori dei club (primo e secondo), per lo stemma; il club dell'utente sceglie i suoi
 COLORI_CLUB = {
@@ -185,9 +184,18 @@ class Carriera:
         self.notizie.append({"s": self.stagione, "t": testo, "k": tipo})
         del self.notizie[:-NOTIZIE_TENUTE]
 
+    @property
+    def formato(self):
+        """Coppa di metà stagione, playoff e play-in della lega (DEC35)."""
+        return sg.formato(self.lega)
+
+    def nome_fase(self):
+        """Il nome della fase di oggi: la coppa ha il nome del formato (Final Eight o Final Four)."""
+        return self.formato.coppa if self.fase == "final_eight" else FASI[self.fase]
+
     def in_fase(self, *fasi):
         if self.fase not in fasi:
-            raise ValueError(f"Ora non si può: siamo in «{FASI[self.fase]}»")
+            raise ValueError(f"Ora non si può: siamo in «{self.nome_fase()}»")
 
     def prossimo_passo(self):
         return sg.NOMI_PASSI[self.lega.contesto.passo]
@@ -465,7 +473,7 @@ class Carriera:
         if fino == "meta" and not andata:
             raise ValueError("La metà stagione è già passata")
         self.fase = "stagione"
-        fine = len(L.squadre) - 1 if andata else len(st.calendario)
+        fine = sg.meta(L) if andata else len(st.calendario)
         obiettivo = st.giornata + 1 if fino == "giornata" else fine
         while st.giornata < min(obiettivo, fine):
             sg.gioca_giornate(L, st.giornata + 1)
@@ -493,23 +501,24 @@ class Carriera:
     def fine_andata(self):
         L = self.lega
         sg.esegui(L, "andata")
-        dentro = self.numero in L.stagione.classifica_meta[:cal.FINAL_EIGHT]
-        self.notizia("Finito il girone d'andata: " + ("sei nella Final Eight." if dentro
-                                                       else "non sei nella Final Eight."), "utente")
+        coppa = self.formato.coppa
+        dentro = self.numero in L.stagione.classifica_meta[:self.formato.qualificate]
+        self.notizia(f"Finito il girone d'andata: {'sei' if dentro else 'non sei'} nella {coppa}.", "utente")
         self.fase = "final_eight"
 
     def gioca_final_eight(self, avanzamento=None):
-        """Il prossimo turno della Final Eight, se ci sei ancora; altrimenti tutta quella che resta."""
+        """Il prossimo turno della Final Eight (o Four), se ci sei ancora; altrimenti tutta quella che resta."""
         self.in_fase("final_eight")
         L = self.lega
+        coppa = self.formato.coppa
         t = sg.apri_final_eight(L)
         if gioca_ancora(t.turno, self.numero):
-            self.notizie_gare(sg.giornata_final_eight(L), "Final Eight")
+            self.notizie_gare(sg.giornata_final_eight(L), coppa)
         while not t.finito and not gioca_ancora(t.turno, self.numero):
-            self.notizie_gare(sg.giornata_final_eight(L), "Final Eight")
+            self.notizie_gare(sg.giornata_final_eight(L), coppa)
         if t.finito:
             sg.esegui(L, "final_eight")
-            self.notizia(f"{self.nome(t.vincente)} vince la Final Eight.", "lega")
+            self.notizia(f"{self.nome(t.vincente)} vince la {coppa}.", "lega")
             tecnici = {s.numero: s.tecnico for s in L.squadre}
             sg.esegui(L, "meta_stagione")
             for s in L.squadre:
@@ -537,7 +546,7 @@ class Carriera:
         p = st.tabellone_play_in
         if p is None or not p.finito:
             if p is None or not p.gare:
-                prossimi = st.classifica[cal.DIRETTE_PLAYOFF:cal.DIRETTE_PLAYOFF + 4]
+                prossimi = st.classifica[self.formato.dirette:self.formato.play_in]
             else:
                 prossimi = [p.gare[0].perdente, p.gare[1].vincente]
             return "play_in" if self.numero in prossimi else None
@@ -584,7 +593,7 @@ class Carriera:
     def giornata_playoff(self, avanzamento=None):
         L = self.lega
         fatte = sg.giornata_playoff(L)
-        nome = "Play-in" if fatte and fatte[0][0].turno in TURNI_PLAY_IN else "Playoff"
+        nome = cal.PLAYIN_NOME if fatte and fatte[0][0].turno in self.formato.turni_play_in else cal.PLAYOFF_NOME
         self.notizie_gare(fatte, nome)
         if avanzamento is not None and fatte:
             s = next((s for s, _ in fatte if self.numero in (s.alta, s.bassa)), fatte[0][0])
@@ -618,7 +627,8 @@ class Carriera:
         self.archivia_stagione()
         if premi:
             self.notizia("Premi della stagione: " + "; ".join(
-                f"{vs.NOMI_PREMI[k]} {v['nome']} ({v['club']})" for k, v in premi.items() if isinstance(v, dict))
+                f"{vs.nome_premio(k, self.formato)} {v['nome']} ({v['club']})" for k, v in premi.items()
+                if isinstance(v, dict))
                 + ".", "lega")
         self.riepilogo = {"stagione": st.numero, "posizione": posizione, "obiettivo": list(st.obiettivi[self.numero]),
                           "fiducia_prima": round(fiducia), "fiducia": round(u.direttore.fiducia),
@@ -922,7 +932,7 @@ class Carriera:
         st = L.stagione
         modo = L.regole.tetto
         esito = {
-            "fase": self.fase, "nome_fase": FASI[self.fase], "stagione": self.stagione,
+            "fase": self.fase, "nome_fase": self.nome_fase(), "stagione": self.stagione, "coppa": self.formato.coppa,
             "club": self.club(u), "club_lega": [self.club(s) for s in L.squadre],
             "fiducia": round(u.direttore.fiducia), "obiettivo": list(u.direttore.obiettivo),
             "tetto": round(L.contesto.tetto, 2) if L.contesto.tetto != float("inf") else None,
@@ -984,7 +994,7 @@ class Carriera:
             giocate = [s for turno in t.turni for s in turno if self.numero in (s.alta, s.bassa)]
             mia = giocate[-1] if giocate else None
         if mia is None:
-            attesa = t is None and st.classifica.index(self.numero) < cal.DIRETTE_PLAYOFF
+            attesa = t is None and st.classifica.index(self.numero) < self.formato.dirette
             return {"attesa": True} if attesa else {"fuori": True}
         vinte = mia.vittorie(self.numero)
         return {"turno": mia.turno, "vinte": vinte, "perse": len(mia.gare) - vinte, "finita": mia.vincente is not None,
@@ -1073,7 +1083,7 @@ class Carriera:
     def info(self):
         """Le informazioni del salvataggio per la copertina."""
         u = self.u
-        return {"club": u.nome, "colori": self.colori[u.numero], "stagione": self.stagione, "fase": FASI[self.fase]}
+        return {"club": u.nome, "colori": self.colori[u.numero], "stagione": self.stagione, "fase": self.nome_fase()}
 
     # ------------------------------------------------------------ azioni: movimenti e notizie
 
@@ -1217,7 +1227,7 @@ def opzioni():
     predefiniti = {k: firma[k].default for k in ("nome", "squadre", "livello", "posizione", "esonero", "tetto",
                                                  "lotteria")}
     dati = SESSIONE.dati
-    return {"squadre": list(range(c.SQUADRE_MINIME, c.SQUADRE_MASSIME + 1, c.PASSO_SQUADRE)),
+    return {"squadre": list(range(c.SQUADRE_MINIME, c.SQUADRE_MASSIME + 1)),
             "livelli": dict(dr.LIVELLI), "tetti": list(ct.TETTI), "nome_massimo": NOME_MASSIMO,
             "predefiniti": predefiniti, "fasi": dict(FASI), "posizioni": list(c.POSIZIONI),
             "ruoli": {p: c.RUOLO[p] for p in c.POSIZIONI}, "nomi": dati.nomi if dati is not None else {},

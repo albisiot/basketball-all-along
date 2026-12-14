@@ -8,6 +8,10 @@ fattore campo; in parità, supplementari da 5 minuti. Le squadre sono indicate c
 Final Eight e playoff sono un Tabellone che si gioca una giornata alla volta (DEC31): in una giornata ogni serie aperta
 del turno gioca la sua gara successiva, e quando il turno è finito si apre il successivo. Il play-in si gioca in due
 giornate. Così l'app può fermarsi dopo ogni gara e la simulazione gioca tutto con le stesse funzioni.
+
+Il formato dipende dal numero di squadre (DEC35): da 16 in su Final Eight, prime 6 ai playoff e play-in tra 7ª e 10ª;
+sotto, Final Four, prime 2 ai playoff e play-in tra 3ª e 6ª. Con un numero dispari di squadre ogni giornata una riposa.
+Le funzioni che ricevono una classifica (di tutte le squadre) ne ricavano il formato dalla lunghezza.
 """
 import math
 from dataclasses import dataclass, field
@@ -23,23 +27,57 @@ TOTALE_DEVIAZIONE = 14.0      # deviazione dei punti totali di una gara
 SUPPLEMENTARE_PUNTI = 11.0    # per squadra in un supplementare
 SUPPLEMENTARE_DEVIAZIONE = 3.0
 
-# LEG007: Final Eight dopo la giornata n − 1, tabellone fisso, campo neutro
-FINAL_EIGHT = 8
-QUARTI = ((1, 8), (4, 5), (2, 7), (3, 6))     # posizioni in classifica; poi vincenti 1-2 e 3-4
-# LEG008: prime 6 ai playoff, play-in tra 7ª e 10ª, serie al meglio di 7 con campo 2-2-1-1-1
-DIRETTE_PLAYOFF = 6
+# LEG008: serie al meglio di 7 con campo 2-2-1-1-1
 VITTORIE_SERIE = 4
 CAMPO_SERIE = (True, True, False, False, True, False, True)   # True = in casa della meglio piazzata
-FINAL_EIGHT_NOME, PLAYIN_NOME, PLAYOFF_NOME = "Final Eight", "Play-in", "Playoff"
-TURNI_PLAYOFF = ("Quarti", "Semifinali", "Finale")
-TURNI_PLAY_IN = ("7-8", "9-10", "Ottavo posto")
+PLAYIN_NOME, PLAYOFF_NOME = "Play-in", "Playoff"
+FINALE = "Finale"
+
+
+@dataclass(frozen=True)
+class Formato:
+    """LEG007, LEG008, DEC35: coppa di metà stagione e playoff secondo il numero di squadre. La coppa e i playoff
+    hanno lo stesso tabellone: primo turno per posizione (la meglio piazzata contro la peggiore), poi le vincenti
+    delle prime due coppie, delle seconde due e così via."""
+    coppa: str                # nome della coppa di metà stagione
+    dirette: int              # squadre direttamente ai playoff
+    accoppiamenti: tuple      # primo turno di coppa e playoff, per posizione
+    turni: tuple              # nomi dei turni di coppa e playoff
+    turni_play_in: tuple      # nomi delle tre gare del play-in
+
+    @property
+    def qualificate(self):
+        """Squadre nella coppa e nei playoff."""
+        return 2 * len(self.accoppiamenti)
+
+    @property
+    def play_in(self):
+        """Ultima posizione del play-in."""
+        return self.dirette + 4
+
+
+# LEG007, LEG008: Final Eight (1–8, 4–5, 2–7, 3–6), prime 6 ai playoff, play-in tra 7ª e 10ª
+GRANDE = Formato("Final Eight", 6, ((1, 8), (4, 5), (2, 7), (3, 6)), ("Quarti", "Semifinali", FINALE),
+                 ("7-8", "9-10", "Ottavo posto"))
+# DEC35: sotto le 16 squadre Final Four (1–4, 2–3), prime 2 ai playoff, play-in tra 3ª e 6ª
+PICCOLO = Formato("Final Four", 2, ((1, 4), (2, 3)), ("Semifinali", FINALE), ("3-4", "5-6", "Quarto posto"))
+SQUADRE_GRANDE = 16
+
+
+def formato(squadre):
+    """Il formato di una lega con questo numero di squadre."""
+    return GRANDE if squadre >= SQUADRE_GRANDE else PICCOLO
 
 
 def calendario(numeri, rnd):
     """LEG006: doppio turno con il metodo del cerchio, ordine mescolato. Restituisce 2(n − 1) giornate, ognuna un
-    elenco di (casa, ospite); il ritorno ripete l'andata a campi invertiti."""
+    elenco di (casa, ospite); il ritorno ripete l'andata a campi invertiti. Con un numero dispari di squadre (DEC35)
+    al cerchio si aggiunge un posto vuoto: chi ci capita riposa, e le giornate sono 2n, con un riposo a testa per
+    girone."""
     squadre = list(numeri)
     rnd.shuffle(squadre)
+    if len(squadre) % 2:
+        squadre.append(None)
     n = len(squadre)
     andata = []
     for giro in range(n - 1):
@@ -47,7 +85,8 @@ def calendario(numeri, rnd):
         for i in range(n // 2):
             a, b = squadre[i], squadre[n - 1 - i]
             casa_a = (giro % 2 == 0) if i == 0 else ((giro + i) % 2 == 0)
-            giornata.append((a, b) if casa_a else (b, a))
+            if a is not None and b is not None:
+                giornata.append((a, b) if casa_a else (b, a))
         andata.append(giornata)
         squadre = [squadre[0], squadre[-1]] + squadre[1:-1]
     rnd.shuffle(andata)
@@ -234,14 +273,15 @@ def giornata(t, gioca):
 
 
 def apri_final_eight(classifica_meta):
-    """LEG007: le prime 8 dopo la giornata n − 1, gare secche in campo neutro, tabellone fisso."""
-    qualificate = classifica_meta[:FINAL_EIGHT]
-    return apri_tabellone(TURNI_PLAYOFF, classifica_meta, [(qualificate[a - 1], qualificate[b - 1])
-                                                           for a, b in QUARTI], 1, True)
+    """LEG007: le prime 8 (4 nella Final Four, DEC35) a metà stagione, gare secche in campo neutro, tabellone
+    fisso."""
+    f = formato(len(classifica_meta))
+    return apri_tabellone(f.turni, classifica_meta, [(classifica_meta[a - 1], classifica_meta[b - 1])
+                                                     for a, b in f.accoppiamenti], 1, True)
 
 
 def final_eight(classifica_meta, gioca):
-    """La Final Eight intera. Restituisce i turni: [quarti (4 serie), semifinali (2), finale (1)]."""
+    """La Final Eight (o Four) intera. Restituisce i turni: [quarti (4 serie), semifinali (2), finale (1)]."""
     t = apri_final_eight(classifica_meta)
     while not t.finito:
         giornata(t, gioca)
@@ -251,7 +291,9 @@ def final_eight(classifica_meta, gioca):
 @dataclass
 class PlayIn:
     """LEG008: 7ª-8ª (chi vince è la settima testa di serie) e 9ª-10ª nella prima giornata, poi la perdente di 7-8
-    contro la vincente di 9-10 (chi vince è l'ottava), in gara secca in casa della meglio piazzata."""
+    contro la vincente di 9-10 (chi vince è l'ottava), in gara secca in casa della meglio piazzata. Nelle leghe sotto
+    le 16 squadre (DEC35) lo stesso con 3ª-4ª e 5ª-6ª: «settima» e «ottava» sono allora la terza e la quarta testa
+    di serie."""
     ordine: list
     gare: list = field(default_factory=list)
 
@@ -270,12 +312,13 @@ class PlayIn:
 
 def giornata_play_in(p, gioca):
     """Una giornata del play-in. Restituisce le gare giocate, come (serie, risultato)."""
+    f = formato(len(p.ordine))
     if not p.gare:
-        s7, s8, s9, s10 = p.ordine[DIRETTE_PLAYOFF:DIRETTE_PLAYOFF + 4]
-        p.gare += [gioca_secca(TURNI_PLAY_IN[0], s7, s8, gioca, False),
-                   gioca_secca(TURNI_PLAY_IN[1], s9, s10, gioca, False)]
+        s7, s8, s9, s10 = p.ordine[f.dirette:f.play_in]
+        p.gare += [gioca_secca(f.turni_play_in[0], s7, s8, gioca, False),
+                   gioca_secca(f.turni_play_in[1], s9, s10, gioca, False)]
     elif len(p.gare) == 2:
-        p.gare.append(gioca_secca(TURNI_PLAY_IN[2],
+        p.gare.append(gioca_secca(f.turni_play_in[2],
                                   *meglio_piazzata(p.gare[0].perdente, p.gare[1].vincente, p.ordine), gioca, False))
     else:
         return []
@@ -291,9 +334,11 @@ def play_in(classifica_finale, gioca):
 
 
 def apri_playoff(classifica_finale, settima, ottava):
-    """LEG008: quarti 1-8, 4-5, 2-7, 3-6, poi semifinali e finale, tutte al meglio di 7."""
-    teste = classifica_finale[:DIRETTE_PLAYOFF] + [settima, ottava]
-    return apri_tabellone(TURNI_PLAYOFF, classifica_finale, [(teste[a - 1], teste[b - 1]) for a, b in QUARTI],
+    """LEG008: quarti 1-8, 4-5, 2-7, 3-6 (semifinali 1-4, 2-3 sotto le 16 squadre, DEC35), poi semifinali e
+    finale, tutte al meglio di 7."""
+    f = formato(len(classifica_finale))
+    teste = classifica_finale[:f.dirette] + [settima, ottava]
+    return apri_tabellone(f.turni, classifica_finale, [(teste[a - 1], teste[b - 1]) for a, b in f.accoppiamenti],
                           VITTORIE_SERIE, False)
 
 
@@ -305,19 +350,41 @@ def playoff(classifica_finale, settima, ottava, gioca):
     return t.turni
 
 
-def controlla_final_eight(turni, classifica_meta):
-    """Problemi del tabellone della Final Eight (elenco vuoto se è corretto)."""
+def controlla_regular(numeri, risultati):
+    """Problemi della regular season giocata (LEG006): ogni coppia di club una volta in casa di ciascuno, niente
+    pareggi, al massimo una gara a giornata per club."""
     problemi = []
-    attese = [(classifica_meta[a - 1], classifica_meta[b - 1]) for a, b in QUARTI]
-    problemi += controlla_tabellone(turni, attese, "Final Eight", classifica_meta, secche=True, neutro=True)
+    numeri = list(numeri)
+    incontri = {}
+    giornate = {}
+    for r in risultati:
+        incontri[(r.casa, r.ospite)] = incontri.get((r.casa, r.ospite), 0) + 1
+        for k in (r.casa, r.ospite):
+            giornate.setdefault(k, []).append(r.giornata)
+        if r.punti_casa == r.punti_ospite:
+            problemi.append(f"regular season, giornata {r.giornata}: pareggio")
+    attesi = {(a, b) for a in numeri for b in numeri if a != b}
+    if set(incontri) != attesi or any(v != 1 for v in incontri.values()):
+        problemi.append("regular season: incontri sbagliati")
+    if any(len(g) != len(set(g)) for g in giornate.values()):
+        problemi.append("regular season: un club gioca due volte nella stessa giornata")
     return problemi
+
+
+def controlla_final_eight(turni, classifica_meta):
+    """Problemi del tabellone della Final Eight o Four (elenco vuoto se è corretto)."""
+    f = formato(len(classifica_meta))
+    attese = [(classifica_meta[a - 1], classifica_meta[b - 1]) for a, b in f.accoppiamenti]
+    return controlla_tabellone(turni, attese, f.coppa, classifica_meta, secche=True, neutro=True)
 
 
 def controlla_playoff(gare_play_in, settima, ottava, turni, classifica_finale):
     problemi = []
     s = classifica_finale
+    f = formato(len(s))
+    d = f.dirette
     prima, seconda, terza = gare_play_in
-    if (prima.alta, prima.bassa) != (s[6], s[7]) or (seconda.alta, seconda.bassa) != (s[8], s[9]):
+    if (prima.alta, prima.bassa) != (s[d], s[d + 1]) or (seconda.alta, seconda.bassa) != (s[d + 2], s[d + 3]):
         problemi.append("play-in: accoppiamenti sbagliati")
     if {terza.alta, terza.bassa} != {prima.perdente, seconda.vincente}:
         problemi.append("play-in: gara dell'ottavo posto sbagliata")
@@ -325,15 +392,16 @@ def controlla_playoff(gare_play_in, settima, ottava, turni, classifica_finale):
         problemi.append("play-in: teste di serie sbagliate")
     for g in gare_play_in:
         problemi += controlla_gara(g, s, neutro=False)
-    teste = s[:DIRETTE_PLAYOFF] + [settima, ottava]
-    attese = [(teste[a - 1], teste[b - 1]) for a, b in QUARTI]
+    teste = s[:d] + [settima, ottava]
+    attese = [(teste[a - 1], teste[b - 1]) for a, b in f.accoppiamenti]
     problemi += controlla_tabellone(turni, attese, "playoff", s, secche=False, neutro=False)
     return problemi
 
 
 def controlla_tabellone(turni, attese, nome, ordine, secche, neutro):
     problemi = []
-    if [len(t) for t in turni] != [4, 2, 1]:
+    serie = [len(attese) >> k for k in range(len(attese).bit_length())]     # 4, 2, 1 (o 2, 1)
+    if [len(t) for t in turni] != serie:
         return [f"{nome}: numero di gare sbagliato"]
     for turno, coppie in zip(turni, [attese, None, None]):
         if coppie is None:

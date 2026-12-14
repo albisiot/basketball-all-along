@@ -68,11 +68,10 @@ QUOTA_TITOLARE = 0.5
 QUOTA_ROTAZIONE = 0.25
 TITOLARE, ROTAZIONE, RISERVA_ROSA, SVINCOLATO = "titolare", "rotazione", "riserva", "svincolato"
 
-# Squadre (LEG001)
+# Squadre (LEG001, DEC35): da 10 a 30, anche dispari
 SQUADRE_BASE = 24
-SQUADRE_MINIME = 16
+SQUADRE_MINIME = 10
 SQUADRE_MASSIME = 30
-PASSO_SQUADRE = 2
 NOMI_CLUB = (
     "Albatros", "Aquiloni", "Bisonti", "Bufali", "Castori", "Comete", "Condor", "Corsari", "Delfini", "Draghi",
     "Falchi", "Fenici", "Folgori", "Gabbiani", "Giaguari", "Grifoni", "Lampi", "Leoni Marini", "Lupi", "Mustang",

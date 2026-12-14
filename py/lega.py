@@ -36,9 +36,8 @@ class Regole:
     esonero: bool = True         # la proprietà può esonerare l'utente (LEG042)
 
     def __post_init__(self):
-        if (not c.SQUADRE_MINIME <= self.squadre <= c.SQUADRE_MASSIME
-                or (self.squadre - c.SQUADRE_MINIME) % c.PASSO_SQUADRE):
-            raise ValueError(f"squadre: da {c.SQUADRE_MINIME} a {c.SQUADRE_MASSIME} a passi di {c.PASSO_SQUADRE}")
+        if not c.SQUADRE_MINIME <= self.squadre <= c.SQUADRE_MASSIME:
+            raise ValueError(f"squadre: da {c.SQUADRE_MINIME} a {c.SQUADRE_MASSIME}")
         if self.livello not in dr.LIVELLI:
             raise ValueError(f"livello sconosciuto: {self.livello}")
         if self.tetto not in ct.TETTI:

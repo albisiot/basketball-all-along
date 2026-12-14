@@ -17,6 +17,7 @@ import functools
 import math
 from dataclasses import dataclass, field
 
+import calendario as cal
 import cassa as cs
 import club
 import contratti as ct
@@ -47,7 +48,6 @@ FRAZIONE_META = 0.5        # a metà stagione l'inserimento costa per mezza stag
 # annuali del basket, 4 leghe × 10 stagioni, dicembre 2026: scelta 1 circa 64, 24 circa 46, 48 circa 40)
 SCELTA_VALORE = (71.6, 8.2)
 SCELTA_DEFICIT = 12.8
-SQUADRE_PLAYOFF = 8        # chi resta fuori va in lotteria
 # LEG095: controproposte e proposte del computer
 MARGINE_CONTRO = 0.5       # la controproposta deve rendere al club anche questo in più
 BERSAGLI = 8               # giocatori degli altri club che il proponente considera
@@ -176,7 +176,7 @@ def prevedi(squadre, giri, lotteria, classifica=None):
     base = {s.numero: i for i, s in enumerate(ordine, start=1)}
     primo = dict(base)
     if lotteria:
-        fuori = ordine[:max(0, n - SQUADRE_PLAYOFF)]
+        fuori = ordine[:max(0, n - cal.formato(n).qualificate)]      # chi resta fuori dai playoff va in lotteria
         partecipanti = fuori[:len(draft.LOTTERIA_PESI)]
         attese = attese_lotteria(tuple(draft.LOTTERIA_PESI[:len(partecipanti)]), draft.LOTTERIA_SCELTE)
         primo.update({s.numero: k for s, k in zip(partecipanti, attese)})
