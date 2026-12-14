@@ -4,11 +4,12 @@ lotteria nel valore delle scelte.
 
 - Finestre: in estate tra draft e svincolati (3 proposte per club), a metà stagione (2 proposte).
 - Elementi: giocatori sotto contratto, scelte del prossimo draft (club.Scelta), crediti della cassa (Crediti).
-- Il club del computer valuta lo scambio come cambiamento della propria squadra secondo le sue stime e il suo
-  orizzonte (club.stima): forza della rotazione, un poco la panchina, lo spazio nel tetto, la tassa, i crediti e il
-  costo d'inserimento dei nuovi. Chi arriva da un altro club vale un po' meno, secondo l'incertezza (DEC30). Accetta se guadagna almeno la soglia (più il rialzo per ogni rifiuto già dato a
-  quel club nella finestra) e se, secondo lui, l'altro non guadagna di più. Le stime sono fisse per club e
-  giocatore: la stessa proposta riceve la stessa risposta.
+- Il club del computer valuta lo scambio come cambiamento della propria squadra secondo il suo orizzonte, con le
+  sue stime per i giocatori degli altri (club.stima) e senza errori per i propri (DEC34): forza della rotazione, un
+  poco la panchina, lo spazio nel tetto, la tassa, i crediti e il costo d'inserimento dei nuovi. Chi arriva da un
+  altro club vale un po' meno, secondo l'incertezza (DEC30). Accetta se guadagna almeno la soglia (più il rialzo per
+  ogni rifiuto già dato a quel club nella finestra) e se, secondo lui, l'altro non guadagna di più. Le stime sono
+  fisse per club e giocatore: la stessa proposta riceve la stessa risposta.
 - Tutto quello che serve alle valutazioni (modo e valore del tetto, RIF, cassa, scelte previste, inserimento,
   assenze, caso) sta in un Quadro, preparato da stagione.py per ogni finestra.
 """
@@ -206,12 +207,20 @@ def valore_scelta(q, s, x):
     return base + (media - base) * (stagioni - 1) / stagioni
 
 
+def propria(s, g):
+    """DEC34: i propri giocatori il club li vede ogni giorno e negli scambi li valuta senza errori, con la sola
+    proiezione sull'orizzonte del direttore. Con le stime sbagliate si terrebbe stretti proprio quelli che ha preso
+    perché li sopravvalutava (maledizione del vincitore dalla parte di chi cede)."""
+    return g.proiezione(s.direttore.orizzonte) if s.direttore is not None else g.valore
+
+
 def valore_di(q, s, x):
-    """Valore per il club s di un giocatore o di una scelta. A metà stagione un infortunato vale meno per la parte
-    di stagione che salterà, spalmata sull'orizzonte del direttore."""
+    """Valore per il club s di un giocatore o di una scelta: i propri senza errori (DEC34), gli altri con la stima
+    del club. A metà stagione un infortunato vale meno per la parte di stagione che salterà, spalmata sull'orizzonte
+    del direttore."""
     if isinstance(x, club.Scelta):
         return valore_scelta(q, s, x)
-    v = club.stima(s, x, q.rnd)
+    v = propria(s, x) if x.squadra == s.numero else club.stima(s, x, q.rnd)
     assenza = q.assenze.get(x.id, 0.0)
     if assenza:
         v -= assenza * max(0.0, v - (q.rif - RIMPIAZZO)) / orizzonte(s)

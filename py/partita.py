@@ -194,7 +194,8 @@ RIMBALZO_ZONA = 0.05
 RIMBALZO_LIBERO = 0.13        # rimbalzo offensivo dopo l'ultimo libero sbagliato
 SECONDO_TIRO = 0.5            # il rimbalzista offensivo tira subito
 POSIZIONE_RIMBALZO = (0.55, 0.65, 0.9, 1.25, 1.5)   # vicinanza al canestro per posizione
-K_RIMBALZISTA = 0.07
+K_RIMBALZISTA = 0.02            # chi prende il rimbalzo: pendenza sulla capacità
+POSIZIONE_RIMBALZISTA = tuple(p ** 0.5 for p in POSIZIONE_RIMBALZO)   # e radice del peso di posizione
 
 # LEG110: palle perse e recuperi
 BASE_PALLE_PERSE = {PNR: -2.3, ISO: -2.45, POST: -2.2, BLOCCHI: -2.65, PIAZZATO: -2.95, TAGLI: -2.65, ROLLA: -2.55,
@@ -594,9 +595,10 @@ class Lato:
         self.rimb_off = sum((g.rimb_off + g.pen) * g.peso_rimbalzo for g in campo) / peso
         self.rimb_dif = sum((g.rimb_dif + g.pen) * g.peso_rimbalzo for g in campo) / peso
         self.va_a_rimbalzo = sum(g.t_rimbalzo for g in campo) / c.IN_CAMPO
-        self.pesi_rimb_off = [g.peso_rimbalzo * math.exp(K_RIMBALZISTA * (g.rimb_off - CENTRO))
+        self.pesi_rimb_off = [POSIZIONE_RIMBALZISTA[g.scala] * math.exp(K_RIMBALZISTA * (g.rimb_off - CENTRO))
                               * tendenza(g.t_rimbalzo) for g in campo]
-        self.pesi_rimb_dif = [g.peso_rimbalzo * math.exp(K_RIMBALZISTA * (g.rimb_dif - CENTRO)) for g in campo]
+        self.pesi_rimb_dif = [POSIZIONE_RIMBALZISTA[g.scala] * math.exp(K_RIMBALZISTA * (g.rimb_dif - CENTRO))
+                              for g in campo]
         self.pesi_stoppata = [g.peso_rimbalzo * math.exp(0.08 * (g.d_ferro - CENTRO)) for g in campo]
         self.pesi_recupero = [math.exp(0.05 * (g.d_recupero - CENTRO)) * tendenza(g.rischio) for g in campo]
         self.pesi_passaggio = [math.exp(0.05 * (g.passaggio - CENTRO)) * tendenza(g.t_passa) for g in campo]
