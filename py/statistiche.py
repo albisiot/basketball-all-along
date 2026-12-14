@@ -1,0 +1,159 @@
+"""Statistiche della stagione dal motore partita, rendimento di fine stagione e premi (SPECIFICA, sezione 4,
+«Crescita, declino e ritiri» e «Premi della stagione»).
+
+Le statistiche si sommano partita per partita dai tabellini (partita.Esito). Da qui vengono:
+- il minutaggio della stagione (LEG019): titolare da metà dei minuti possibili, rotazione da un quarto;
+- il rendimento (prestazioni_stagione, LEG017): valutazione per 36 minuti di chi ha almeno 500 minuti, nel suo
+  macro-ruolo, al netto della parte dovuta alle vittorie della squadra; poi z-score entro ±2,5. Ripreso da
+  simula_draft.prestazioni_stagione del calcio, con la percentuale di vittorie al posto dei punti a partita;
+- i premi, che servono solo alla storia e alle notizie.
+Nessuna regola di gioco cambia qui i giocatori: invecchiamento e crescita stanno in giocatori.py.
+"""
+import statistics
+from dataclasses import dataclass, field
+
+import costanti as c
+
+VOCI = ("minuti", "punti", "t2f", "t2t", "t3f", "t3t", "tlf", "tlt", "rimbalzi_offensivi", "rimbalzi_difensivi",
+        "assist", "recuperi", "stoppate", "palle_perse", "falli", "falli_subiti", "stoppate_subite", "piu_meno",
+        "valutazione")
+
+# LEG017: rendimento dal motore
+MINUTI_RENDIMENTO = 500
+GRUPPO_MINIMO = 3
+GRUPPO_REGRESSIONE = 6
+RENDIMENTO_MASSIMO = 2.5
+# premi
+QUOTA_PREMI = 0.6              # partite giocate, sul totale della squadra
+PESO_DIFESA_SQUADRA = 0.25     # miglior difensore: per punto subito in meno della media a partita
+QUINTETTO = {c.GUARDIA: 2, c.ALA: 2, c.CENTRO: 1}
+
+
+@dataclass
+class Statistiche:
+    """Somme di una competizione: per giocatore (id → voci, partite, partenze, squadra) e per squadra."""
+    giocatori: dict = field(default_factory=dict)
+    squadre: dict = field(default_factory=dict)    # numero → {giocate, vinte, fatti, subiti}
+    partite: int = 0
+
+
+def registra(stat, esito, casa, ospite):
+    """Aggiunge una partita (esito di partita.gioca_partita tra le squadre casa e ospite)."""
+    stat.partite += 1
+    for numero, tabellino, fatti, subiti in ((casa, esito.tabellino[0], *esito.punti),
+                                             (ospite, esito.tabellino[1], *reversed(esito.punti))):
+        s = stat.squadre.setdefault(numero, {"giocate": 0, "vinte": 0, "fatti": 0, "subiti": 0})
+        s["giocate"] += 1
+        s["vinte"] += fatti > subiti
+        s["fatti"] += fatti
+        s["subiti"] += subiti
+        for i, riga in tabellino.items():
+            if riga["minuti"] <= 0:
+                continue
+            g = stat.giocatori.get(i)
+            if g is None:
+                g = stat.giocatori[i] = dict.fromkeys(VOCI, 0) | {"partite": 0, "partenze": 0, "squadra": numero}
+            g["partite"] += 1
+            g["partenze"] += riga["titolare"]
+            g["squadra"] = numero
+            for v in VOCI:
+                g[v] += riga[v]
+
+
+def percentuale(stat, numero):
+    s = stat.squadre.get(numero)
+    return s["vinte"] / s["giocate"] if s and s["giocate"] else 0.0
+
+
+def minutaggi(stat, rose):
+    """LEG019: {id: titolare, rotazione o riserva} per chi è in rosa; rose: {numero: [giocatori]}."""
+    esito = {}
+    for numero, rosa in rose.items():
+        possibili = stat.squadre.get(numero, {}).get("giocate", 0) * c.MINUTI_PARTITA
+        for g in rosa:
+            quota = stat.giocatori.get(g.id, {}).get("minuti", 0.0) / possibili if possibili else 0.0
+            esito[g.id] = (c.TITOLARE if quota >= c.QUOTA_TITOLARE
+                           else c.ROTAZIONE if quota >= c.QUOTA_ROTAZIONE else c.RISERVA_ROSA)
+    return esito
+
+
+def effetto_squadra(gruppo):
+    """Coefficiente della percentuale di vittorie nella regressione valutazione ~ valore + percentuale."""
+    mv = statistics.fmean(x[1] for x in gruppo)
+    mx = statistics.fmean(x[2] for x in gruppo)
+    my = statistics.fmean(x[3] for x in gruppo)
+    sxx = sum((x[2] - mx) ** 2 for x in gruppo)
+    syy = sum((x[3] - my) ** 2 for x in gruppo)
+    sxy = sum((x[2] - mx) * (x[3] - my) for x in gruppo)
+    sxv = sum((x[2] - mx) * (x[1] - mv) for x in gruppo)
+    syv = sum((x[3] - my) * (x[1] - mv) for x in gruppo)
+    det = sxx * syy - sxy ** 2
+    return (sxx * syv - sxy * sxv) / det if det > 1e-9 else 0.0
+
+
+def prestazioni_stagione(stat, giocatori):
+    """LEG017: {id: rendimento} entro ±2,5; chi non ha 500 minuti o è in un gruppo troppo piccolo non c'è (vale 0).
+    giocatori: id → Giocatore (valore e ruolo di fine stagione)."""
+    gruppi = {}
+    for i, x in stat.giocatori.items():
+        g = giocatori.get(i)
+        if g is None or x["minuti"] < MINUTI_RENDIMENTO:
+            continue
+        gruppi.setdefault(g.ruolo, []).append((i, 36.0 * x["valutazione"] / x["minuti"], g.valore,
+                                               percentuale(stat, x["squadra"])))
+    rendimenti = {}
+    for gruppo in gruppi.values():
+        if len(gruppo) < GRUPPO_MINIMO:
+            continue
+        b = effetto_squadra(gruppo) if len(gruppo) >= GRUPPO_REGRESSIONE else 0.0
+        media_vittorie = statistics.fmean(x[3] for x in gruppo)
+        netti = [v - b * (p - media_vittorie) for _, v, _, p in gruppo]
+        m = statistics.fmean(netti)
+        sd = statistics.pstdev(netti) or 1.0
+        for (i, *_), v in zip(gruppo, netti):
+            rendimenti[i] = max(-RENDIMENTO_MASSIMO, min(RENDIMENTO_MASSIMO, (v - m) / sd))
+    return rendimenti
+
+
+def per_partita(x, voce):
+    return x[voce] / x["partite"] if x["partite"] else 0.0
+
+
+def premi(stat, giocatori, matricole):
+    """LEG120: premi della regular season: {premio: id} (primo quintetto: elenco di id). matricole: id al primo anno dopo
+    il draft annuale. Chi non ha giocato almeno il 60% delle partite della squadra non concorre."""
+    ammessi = {i: x for i, x in stat.giocatori.items() if i in giocatori
+               and x["partite"] >= QUOTA_PREMI * stat.squadre[x["squadra"]]["giocate"]}
+    if not ammessi:
+        return {}
+    subiti = {k: s["subiti"] / s["giocate"] for k, s in stat.squadre.items() if s["giocate"]}
+    media_subiti = statistics.fmean(subiti.values())
+
+    def migliore(candidati, chiave):
+        candidati = list(candidati)
+        return max(candidati, key=lambda i: (chiave(ammessi[i]), i)) if candidati else None
+
+    def difesa(x):
+        per36 = 36.0 * (x["recuperi"] + x["stoppate"] + x["rimbalzi_difensivi"]) / max(1.0, x["minuti"])
+        return per36 + PESO_DIFESA_SQUADRA * (media_subiti - subiti[x["squadra"]])
+
+    valutazione = lambda x: per_partita(x, "valutazione")   # noqa: E731
+    esito = {
+        "mvp": migliore(ammessi, lambda x: valutazione(x) * (0.5 + percentuale(stat, x["squadra"]))),
+        "difensore": migliore(ammessi, difesa),
+        "matricola": migliore((i for i in ammessi if i in matricole), valutazione),
+        "sesto_uomo": migliore((i for i, x in ammessi.items() if 2 * x["partenze"] < x["partite"]), valutazione),
+    }
+    quintetto = []
+    for ruolo, n in QUINTETTO.items():
+        scelti = sorted((i for i in ammessi if giocatori[i].ruolo == ruolo),
+                        key=lambda i: (-valutazione(ammessi[i]), i))[:n]
+        quintetto += scelti
+    esito["quintetto"] = quintetto
+    return esito
+
+
+def mvp_squadra(stat, numero):
+    """Il giocatore della squadra con la valutazione totale più alta in una competizione (Final Eight, finale)."""
+    candidati = [i for i, x in stat.giocatori.items() if x["squadra"] == numero]
+    return max(candidati, key=lambda i: (stat.giocatori[i]["valutazione"], i)) if candidati else None

@@ -1,0 +1,1319 @@
+"""Orchestratore dell'app (SPECIFICA, sezione 6; fase 10): la Carriera dell'utente con la macchina a fasi, i comandi di
+gioco.api, salva e ripristina.
+
+La Carriera tiene la lega del motore (lega.Lega) e quello che serve solo all'app: la fase, i colori dei club, le
+notizie, la storia. L'ordine resta quello delle tappe della creazione (lega.PASSI_INIZIALI) e dei passi della stagione
+(stagione.PASSI), scritto una volta sola (DEC11): la Carriera si ferma dove decide l'utente, gioca a pezzi i passi
+lunghi (giornate, turni della Final Eight, gare dei playoff, scelte del draft) e poi lascia finire il passo al motore
+(DEC31).
+
+Fasi della carriera, in ordine: tecnico_iniziale, staff_iniziale, draft_iniziale; poi a ogni stagione prestagione,
+stagione (girone d'andata), final_eight, meta, stagione (girone di ritorno), playoff, fine_stagione (o esonerato e
+fine_carriera), tecnico, rinnovi, lotteria, draft, scambi, svincolati, completamento.
+
+Le letture dell'app stanno in viste.py (fase 10, blocco 2) e non cambiano la carriera (DEC32). La Carriera tiene anche
+quello che il motore non conserva: le statistiche delle stagioni passate di ogni giocatore, i suoi infortuni, i
+movimenti della lega (dal confronto prima e dopo ogni azione), le notizie.
+
+L'unico stato del modulo è SESSIONE: i dati del catalogo e la carriera aperta. Nessuna regola sta fuori dalla Lega
+(DEC10): ripristinare un salvataggio non chiede di reimpostare niente.
+"""
+import dataclasses
+import inspect
+import json
+import pickle
+import random
+import zlib
+
+import allenamento as al
+import calendario as cal
+import cassa as cs
+import conoscenza as cn
+import contratti as ct
+import costanti as c
+import direttore as dr
+import draft
+import lega as lg
+import staff as sf
+import stagione as sg
+import tattica as tt
+import tecnici as tc
+import viste as vs
+
+VERSIONE_SALVATAGGIO = 1
+NOME_MASSIMO = 40
+NOTIZIE_TENUTE = 300        # notizie conservate nella carriera
+NOTIZIE_STATO = 40          # notizie restituite con lo stato
+ULTIME_SCELTE = 6           # scelte del draft mostrate nello stato
+MOVIMENTI_TENUTI = 3000     # movimenti della lega conservati nella carriera
+FIRME_NOTIZIA = 3           # le firme più ricche del mercato che diventano notizia
+FASCE_NOTIZIA = ("S", "A")  # ritiri dei club del computer che diventano notizia
+PARTITE_NOTIZIA = 3         # infortuni dell'utente che diventano notizia: fuori almeno 3 partite secondo il medico
+
+FASI = {
+    "tecnico_iniziale": "Tecnico", "staff_iniziale": "Staff", "draft_iniziale": "Draft iniziale",
+    "prestagione": "Pre-stagione", "stagione": "Regular season", "final_eight": "Final Eight",
+    "meta": "Metà stagione", "playoff": "Playoff", "fine_stagione": "Fine stagione", "esonerato": "Esonero",
+    "fine_carriera": "Fine carriera", "tecnico": "Tecnico e staff", "rinnovi": "Rinnovi", "lotteria": "Lotteria",
+    "draft": "Draft", "scambi": "Scambi", "svincolati": "Svincolati", "completamento": "Completamento",
+}
+FASI_STAGIONE = ("prestagione", "stagione", "final_eight", "meta", "playoff")
+FASI_TAGLI = ("rinnovi", "lotteria", "draft", "scambi", "svincolati", "completamento")
+FASI_ANTICIPATO = ("meta", "lotteria", "draft", "scambi", "svincolati", "completamento")
+FASI_SCAMBI = ("meta", "scambi")
+FASI_DISCORSO = ("prestagione", "stagione", "meta", "playoff")
+GIOCA = ("giornata", "meta", "fine_regular", "tutto")
+GIOCA_PLAYOFF = ("gara", "serie", "turno", "tutto")
+TURNI_PLAY_IN = ("7-8", "9-10", "Ottavo posto")
+
+# colori dei club (primo e secondo), per lo stemma; il club dell'utente sceglie i suoi
+COLORI_CLUB = {
+    "Albatros": ("#1d4ed8", "#f8fafc"), "Aquiloni": ("#0ea5e9", "#1e293b"), "Bisonti": ("#7c2d12", "#fbbf24"),
+    "Bufali": ("#57534e", "#f97316"), "Castori": ("#92400e", "#fef3c7"), "Comete": ("#4338ca", "#facc15"),
+    "Condor": ("#111827", "#dc2626"), "Corsari": ("#0f172a", "#e2e8f0"), "Delfini": ("#0891b2", "#fde68a"),
+    "Draghi": ("#b91c1c", "#facc15"), "Falchi": ("#78350f", "#e5e7eb"), "Fenici": ("#ea580c", "#7f1d1d"),
+    "Folgori": ("#fde047", "#1e3a8a"), "Gabbiani": ("#e2e8f0", "#0369a1"), "Giaguari": ("#15803d", "#111827"),
+    "Grifoni": ("#6d28d9", "#fbbf24"), "Lampi": ("#facc15", "#111827"), "Leoni Marini": ("#0e7490", "#f1f5f9"),
+    "Lupi": ("#475569", "#f8fafc"), "Mustang": ("#9a3412", "#1e293b"), "Narvali": ("#1e3a8a", "#a5f3fc"),
+    "Orsi": ("#422006", "#f59e0b"), "Pellicani": ("#f472b6", "#1e293b"), "Pirati": ("#18181b", "#f4f4f5"),
+    "Puma": ("#a16207", "#1c1917"), "Razzi": ("#dc2626", "#f8fafc"), "Squali": ("#334155", "#38bdf8"),
+    "Stambecchi": ("#166534", "#fef9c3"), "Tifoni": ("#7e22ce", "#e9d5ff"), "Vichinghi": ("#991b1b", "#fde68a"),
+}
+assert set(COLORI_CLUB) == set(c.NOMI_CLUB)
+
+
+class Sessione:
+    """I dati del catalogo caricati all'avvio e la carriera aperta."""
+
+    def __init__(self):
+        self.dati = None
+        self.carriera = None
+
+
+SESSIONE = Sessione()
+
+
+def carica_dati_gioco(dati):
+    """I dati del catalogo che ogni carriera usa e che non si salvano con lei: un lega.Dati o il contenuto del
+    pacchetto dell'app (un dizionario, SPECIFICA, sezione 3)."""
+    SESSIONE.dati = lg.Dati.da_pacchetto(dati) if isinstance(dati, dict) else dati
+
+
+def cifra(x):
+    return sg.cifra(x)
+
+
+def sigla(nome):
+    """Prime 3 lettere dell'ultima parola del nome, in maiuscolo."""
+    parole = nome.split()
+    return (parole[-1] if parole else "?")[:3].upper()
+
+
+class Carriera:
+    """Una carriera dell'utente. Si salva con pickle senza i dati del catalogo, che si ricollegano al ripristino."""
+
+    def __init__(self, lega, numero, colori):
+        self.lega = lega
+        self.numero = numero              # club dell'utente (anche dopo l'esonero, finché non ne sceglie un altro)
+        self.colori = colori              # numero → [primo colore, secondo colore]
+        self.fase = "tecnico_iniziale"
+        self.notizie = []                 # {s: stagione, t: testo, k: tipo}; tipo «utente» per le proprie
+        self.cambio_meta = None           # stagione in cui l'utente ha già cambiato tecnico a metà stagione
+        self.riepilogo = None             # della stagione appena finita
+        self.storia = []                  # una voce per stagione: campione, Final Eight, premi
+        self.archivio_draft = []          # draft annuali conclusi
+        self.carriere = {}                # id → [(stagione, club, regular, playoff)], voci di viste.VOCI_CARRIERA
+        self.infortuni = {}               # id → [(stagione, descrizione, gravità, partite)] delle stagioni finite
+        self.movimenti = []               # (stagione, fase, tipo, id, da, a, stipendio, anni), dal più vecchio
+
+    # ------------------------------------------------------------ creazione
+
+    @classmethod
+    def nuova(cls, dati, nome="", colori=None, squadre=c.SQUADRE_BASE, livello="Normale", posizione=None,
+              esonero=True, tetto=ct.NBA, lotteria=True, seme=None, motore=True):
+        """Carriera nuova (sezione 6, «Il percorso del giocatore»): posizione nel draft iniziale da 1 a N, o None per
+        il sorteggio; motore falso solo per le prove (risultati estratti dalla forza)."""
+        if dati is None:
+            raise ValueError("Dati del gioco non caricati")
+        nome = (nome or "").strip()
+        if len(nome) > NOME_MASSIMO:
+            raise ValueError(f"Il nome del club ha al massimo {NOME_MASSIMO} caratteri")
+        if colori is not None and (len(colori) != 2 or not all(isinstance(x, str) and x for x in colori)):
+            raise ValueError("Servono due colori")
+        try:
+            squadre = int(squadre)
+        except (TypeError, ValueError):
+            raise ValueError("Numero di squadre non valido") from None
+        regole = lg.Regole(squadre=squadre, lotteria=bool(lotteria), livello=livello, motore=bool(motore),
+                           tetto=tetto, esonero=bool(esonero))
+        seme = random.SystemRandom().randrange(2 ** 31) if seme is None else int(seme)
+        if posizione in (None, "", "sorteggio"):
+            posizione = random.Random(f"{seme}|posizione").randint(1, squadre)
+        try:
+            posizione = int(posizione)
+        except (TypeError, ValueError):
+            raise ValueError("Posizione nel draft non valida") from None
+        lega = lg.crea(regole, dati, seme, utente=posizione)
+        u = lega.utente
+        if nome and any(s.nome.casefold() == nome.casefold() for s in lega.squadre if s is not u):
+            raise ValueError("C'è già un club con questo nome")
+        if nome:
+            u.nome = nome
+        tavolozza = {s.numero: list(COLORI_CLUB.get(s.nome, ("#334155", "#f8fafc"))) for s in lega.squadre}
+        if colori is not None:
+            tavolozza[u.numero] = list(colori)
+        carriera = cls(lega, u.numero, tavolozza)
+        carriera.notizia(f"Nasce la lega: {squadre} squadre, {regole.tetto}, difficoltà {livello}. Scegli per "
+                         f"{posizione}° nel draft iniziale.", "utente")
+        lg.tecnici_iniziali(lega, fino_all_utente=True)
+        return carriera
+
+    # ------------------------------------------------------------ utilità
+
+    @property
+    def u(self):
+        return self.lega.per_numero[self.numero]
+
+    @property
+    def stagione(self):
+        return self.lega.contesto.stagione
+
+    def nome(self, numero):
+        return self.lega.per_numero[numero].nome if numero is not None else None
+
+    def notizia(self, testo, tipo="lega"):
+        self.notizie.append({"s": self.stagione, "t": testo, "k": tipo})
+        del self.notizie[:-NOTIZIE_TENUTE]
+
+    def in_fase(self, *fasi):
+        if self.fase not in fasi:
+            raise ValueError(f"Ora non si può: siamo in «{FASI[self.fase]}»")
+
+    def prossimo_passo(self):
+        return sg.NOMI_PASSI[self.lega.contesto.passo]
+
+    # ------------------------------------------------------------ tecnico e staff
+
+    def scegli_tecnico(self, id, anni=None):
+        L, u = self.lega, self.u
+        if self.fase == "tecnico_iniziale":
+            if L.inizio["turni_tecnici"][:1] != [u.numero]:
+                raise ValueError("Non è il tuo turno")
+            t = sg.prendi_tecnico(L, u, id, anni)
+            L.inizio["turni_tecnici"].pop(0)
+            lg.esegui_inizio(L, "tecnici")
+            self.notizia(f"Hai scelto {t.nome} come tecnico ({t.contratto.anni} stagioni a "
+                         f"{cifra(t.contratto.stipendio)} crediti).", "utente")
+            lg.staff_iniziale(L, fino_all_utente=True)
+            self.fase = "staff_iniziale"
+        elif self.fase == "tecnico":
+            vecchio = u.tecnico
+            t = sg.prendi_tecnico(L, u, id, anni)
+            self.notizia(f"Nuovo tecnico: {t.nome}" + (f" al posto di {vecchio.nome}" if vecchio else "")
+                         + f", {t.contratto.anni} stagioni a {cifra(t.contratto.stipendio)} crediti.", "utente")
+        elif self.fase == "meta":
+            if self.cambio_meta == self.stagione:
+                raise ValueError("A metà stagione il tecnico si cambia una volta sola")
+            vecchio = u.tecnico
+            t = sg.prendi_tecnico(L, u, id, anni)
+            self.cambio_meta = self.stagione
+            self.notizia(f"Esonerato {vecchio.nome if vecchio else 'il traghettatore'}: arriva {t.nome}.", "utente")
+        else:
+            raise ValueError("Ora non si può scegliere il tecnico")
+
+    def rinnova_contratto(self, chi, anni=None):
+        self.in_fase("tecnico")
+        x = sg.rinnova_scaduto(self.lega, self.u, chi, anni)
+        self.notizia(f"Rinnovato {x.nome} per {x.contratto.anni} stagion{'e' if x.contratto.anni == 1 else 'i'} a "
+                     f"{cifra(x.contratto.stipendio)} crediti.", "utente")
+
+    def scegli_staff(self, id, anni=None):
+        self.in_fase("staff_iniziale", "tecnico")
+        L, u = self.lega, self.u
+        if self.fase == "staff_iniziale" and L.inizio["turni_staff"][:1] != [u.numero]:
+            raise ValueError("Non è il tuo turno")
+        vecchio = u.staff.get(persona_ruolo(L, id))
+        p = sg.prendi_staff(L, u, id, anni)
+        if self.fase == "tecnico":
+            self.notizia(f"Nuovo {sf.NOMI_RUOLI[p.ruolo].lower()}: {p.nome}"
+                         + (f" al posto di {vecchio.nome}." if vecchio else "."), "utente")
+
+    def conferma_staff(self):
+        if self.fase == "tecnico":
+            return self.tieni_tecnico()
+        self.in_fase("staff_iniziale")
+        L, u = self.lega, self.u
+        L.inizio["turni_staff"].pop(0)
+        lg.esegui_inizio(L, "staff")
+        nomi = [f"{p.nome} ({sf.NOMI_RUOLI[r].lower()})" for r, p in u.staff.items()]
+        self.notizia("Staff: " + (", ".join(nomi) if nomi else "nessuno") + ".", "utente")
+        self.fase = "draft_iniziale"
+
+    def tieni_tecnico(self):
+        """Fine delle scelte estive di tecnico e staff: chi ha il contratto scaduto e non rinnovato se ne va."""
+        self.in_fase("tecnico")
+        L, u = self.lega, self.u
+        media = L.contesto.media_tecnici
+        if sg.in_corso(u.tecnico) is None:
+            puo = [t for t in tc.liberi(L.tecnici) if cs.accessibile(u, tc.stipendio(t, media))]
+            if u.tecnico is not None and cs.accessibile(u, tc.stipendio(u.tecnico, media)):
+                puo.append(u.tecnico)
+            if puo:
+                raise ValueError("Rinnova il tecnico o scegline un altro")
+        for x in sg.lascia_scaduti(u):
+            self.notizia(f"{x.nome} lascia il club a fine contratto.", "utente")
+        self.fase = "rinnovi"
+
+    # ------------------------------------------------------------ draft
+
+    def draft_in_corso(self):
+        if self.fase == "draft_iniziale":
+            d = self.lega.inizio.get("draft")
+            if d is None:
+                raise ValueError("Il draft non è ancora cominciato")
+            return d
+        if self.fase == "draft":
+            return self.lega.stagione.draft
+        raise ValueError("Ora non c'è un draft")
+
+    def tocca_utente(self, d):
+        return not d.finito and d.turno[2] == self.numero
+
+    def avvia_draft(self):
+        """Draft iniziale: gli osservatori fanno i loro incarichi, poi si comincia."""
+        self.in_fase("draft_iniziale")
+        L = self.lega
+        if L.inizio.get("draft") is not None:
+            raise ValueError("Il draft è già cominciato")
+        lg.esegui_inizio(L, "osservatori")
+        lg.apri_draft_iniziale(L)
+        self.notizia("Comincia il draft iniziale: 14 giri a serpentina.", "lega")
+
+    def scelta(self, d, g=None):
+        L = self.lega
+        if self.fase == "draft":
+            fatto = sg.scelta_draft(L, g.id if g is not None else None)
+        else:
+            fatto = draft.avanza(d, L.per_numero, L.rnd, g)
+        giro, _, chi, _ = d.fatte[-1]
+        if chi == self.numero and fatto is not None:
+            self.notizia(f"Scelta {d.indice}, giro {giro}: prendi {fatto.nome} ({fatto.posizione}).", "utente")
+        return fatto
+
+    def dopo_scelta(self, d):
+        if d.finito:
+            self.fine_draft()
+
+    def avanza_draft(self, modo="una"):
+        d = self.draft_in_corso()
+        if modo == "una":
+            if self.tocca_utente(d):
+                raise ValueError("Tocca a te scegliere")
+            self.scelta(d)
+        elif modo == "fino_a_me":
+            while not d.finito and not self.tocca_utente(d):
+                self.scelta(d)
+        else:
+            raise ValueError(f"Modo sconosciuto: {modo}")
+        self.dopo_scelta(d)
+
+    def scegli_giocatore(self, id):
+        d = self.draft_in_corso()
+        if not self.tocca_utente(d):
+            raise ValueError("Non è il tuo turno")
+        self.scelta(d, self.lega.giocatori[id])
+        self.dopo_scelta(d)
+
+    def scelta_automatica(self):
+        d = self.draft_in_corso()
+        if not self.tocca_utente(d):
+            raise ValueError("Non è il tuo turno")
+        self.scelta(d)
+        self.dopo_scelta(d)
+
+    def completa_draft(self):
+        d = self.draft_in_corso()
+        while not d.finito:
+            self.scelta(d)
+        self.dopo_scelta(d)
+
+    def fine_draft(self):
+        L = self.lega
+        if self.fase == "draft_iniziale":
+            lg.esegui_inizio(L)
+            self.notizia(f"Draft iniziale finito: la tua rosa ha {len(self.u.rosa)} giocatori.", "utente")
+            self.inizia()
+            return
+        st = L.stagione
+        sg.esegui(L, "draft")
+        d = st.draft
+        self.archivio_draft.append({"stagione": self.stagione, "ordine": list(st.ordine_draft),
+                                    "estratte": list(st.estratte), "scelte": list(d.fatte)})
+        prima = next((x for x in d.fatte if x[3]), None)
+        if prima is not None:
+            g = L.giocatori[prima[3]]
+            self.notizia(f"Prima scelta del draft: {self.nome(prima[2])} prende {g.nome} ({g.posizione}, {g.eta} "
+                         "anni).", "lega")
+        mie = [L.giocatori[x[3]].nome for x in d.fatte if x[2] == self.numero and x[3]]
+        self.notizia("Draft finito" + (": prendi " + ", ".join(mie) if mie else ", senza scelte per te") + ".",
+                     "utente")
+        sg.esegui(L, "scambi")
+        self.notizie_finestra()
+        self.fase = "scambi"
+
+    def osserva(self, id):
+        """Aggiunge (o toglie, se c'è già) un giocatore agli incarichi del capo osservatore (LEG081): nel draft iniziale
+        prima che cominci, sul bacino; poi per la fine della stagione."""
+        L, u = self.lega, self.u
+        ids = [i for i in u.incarichi if i != id]
+        if len(ids) == len(u.incarichi):
+            ids.append(id)
+        if not lg.creata(L):
+            if self.fase != "draft_iniziale" or L.inizio.get("draft") is not None:
+                raise ValueError("Ora non si possono dare incarichi agli osservatori")
+            nel_bacino = {g.id for g in L.inizio["bacino"]}
+            if any(i not in nel_bacino for i in ids):
+                raise ValueError("Non è tra i giocatori del draft")
+            if len(ids) > cn.INCARICHI:
+                raise ValueError(f"al massimo {cn.INCARICHI} incarichi")
+            u.incarichi = ids
+            return
+        if self.fase in ("fine_carriera", "esonerato"):
+            raise ValueError("Ora non si possono dare incarichi agli osservatori")
+        sg.scegli_incarichi(L, u, ids)
+
+    # ------------------------------------------------------------ stagione
+
+    def inizia(self):
+        """Passo 1 della stagione nuova, poi la pre-stagione."""
+        L = self.lega
+        sg.esegui(L, "inizio")
+        u = self.u
+        a, b = u.direttore.obiettivo
+        self.notizia(f"Stagione {self.stagione}: la proprietà chiede di chiudere tra il {a}° e il {b}° posto.",
+                     "utente")
+        tassa = L.stagione.tasse.get(u.numero)
+        if tassa is not None:
+            dovuta, mancano = tassa
+            self.notizia(f"Tassa di lusso: {cifra(dovuta)} crediti" + (f", {cifra(mancano)} non pagati per cassa "
+                                                                       "insufficiente: la proprietà se ne ricorda"
+                                                                       if mancano > 0 else "") + ".", "utente")
+        self.fase = "prestagione"
+
+    def mandato(self, quintetto=None, dimensione=None, verso=1, giovani=False):
+        self.in_fase("prestagione", "stagione", "meta")
+        if quintetto is not None and quintetto not in sg.QUINTETTI_MANDATO:
+            raise ValueError(f"Quintetto sconosciuto: {quintetto}")
+        if dimensione is not None and dimensione not in self.lega.dati.dimensioni:
+            raise ValueError(f"Dimensione sconosciuta: {dimensione}")
+        if verso not in (1, -1):
+            raise ValueError("Il verso è 1 (di più) o −1 (di meno)")
+        m = tt.Mandato(quintetto, (dimensione, verso) if dimensione else None, bool(giovani))
+        esito = sg.dai_mandato(self.lega, self.u, m)
+        return {"esito_mandato": esito}
+
+    def priorita(self, priorita):
+        self.in_fase("prestagione", "stagione", "meta")
+        sg.scegli_priorita(self.u, priorita)
+
+    def playoff_iniziati(self):
+        p = self.lega.stagione.tabellone_play_in
+        return self.fase == "playoff" and p is not None and bool(p.gare)
+
+    def puo_parlare(self):
+        """Se ora l'utente può fare un discorso (LEG073): uno per girone e uno prima della prima gara dei playoff."""
+        return self.fase in FASI_DISCORSO and not self.playoff_iniziati() and sg.puo_parlare(self.lega, self.u)
+
+    def discorso(self, tono):
+        self.in_fase(*FASI_DISCORSO)
+        if self.playoff_iniziati():
+            raise ValueError("Il discorso dei playoff si fa prima della prima gara")
+        delta = sg.parla(self.lega, self.u, tono)
+        if delta is None:
+            raise ValueError("In questo momento non puoi parlare alla squadra: un discorso per girone e uno prima dei "
+                             "playoff")
+        return {"discorso": round(delta, 1)}
+
+    def scegli_intensita(self, intensita):
+        self.in_fase(*FASI_STAGIONE)
+        sg.scegli_intensita(self.u, intensita)
+
+    def assegna_piano(self, id, tipo, pos=None):
+        self.in_fase(*FASI_STAGIONE)
+        sg.dai_piano(self.lega, self.u, id, tipo, pos)
+
+    def togli_piano(self, id):
+        self.in_fase(*FASI_STAGIONE)
+        if id not in self.u.piani:
+            raise ValueError("Nessun piano per questo giocatore")
+        al.togli(self.u, id)
+
+    def piani_automatici(self):
+        """LEG076: i piani li sceglie il tecnico, come per i club del computer."""
+        self.in_fase(*FASI_STAGIONE)
+        L, u = self.lega, self.u
+        al.scegli(u, L.rnd, u.direttore.competenza, L.contesto.medie_tre, L.dati.pesi_aree, sg.insegnamento(L, u))
+
+    def gioca(self, fino="giornata", avanzamento=None):
+        """Regular season: una giornata, fino a metà stagione (poi la Final Eight), fino alla fine della regular season
+        (fermandosi a Final Eight e metà stagione) o tutto il resto della stagione, playoff compresi, senza fermarsi."""
+        self.in_fase("prestagione", "stagione")
+        if fino not in GIOCA:
+            raise ValueError(f"Fino a dove? {', '.join(GIOCA)}")
+        L, st = self.lega, self.lega.stagione
+        andata = self.prossimo_passo() == "andata"
+        if fino == "meta" and not andata:
+            raise ValueError("La metà stagione è già passata")
+        self.fase = "stagione"
+        fine = len(L.squadre) - 1 if andata else len(st.calendario)
+        obiettivo = st.giornata + 1 if fino == "giornata" else fine
+        while st.giornata < min(obiettivo, fine):
+            sg.gioca_giornate(L, st.giornata + 1)
+            if avanzamento is not None:
+                avanzamento(st.giornata, len(st.calendario), f"Giornata {st.giornata} di {len(st.calendario)}")
+        if st.giornata >= fine and andata:
+            self.fine_andata()
+        elif st.giornata >= fine:
+            self.fine_regular()
+        if fino == "tutto":
+            self.tutto(avanzamento)
+
+    def tutto(self, avanzamento=None):
+        """Il resto della stagione senza fermarsi: Final Eight, metà stagione senza scelte, ritorno, playoff."""
+        while self.fase in ("stagione", "final_eight", "meta", "playoff"):
+            if self.fase == "stagione":
+                self.gioca("fine_regular", avanzamento)
+            elif self.fase == "final_eight":
+                self.gioca_final_eight(avanzamento)
+            elif self.fase == "meta":
+                self.continua_meta()
+            else:
+                self.gioca_playoff("tutto", avanzamento)
+
+    def fine_andata(self):
+        L = self.lega
+        sg.esegui(L, "andata")
+        dentro = self.numero in L.stagione.classifica_meta[:cal.FINAL_EIGHT]
+        self.notizia("Finito il girone d'andata: " + ("sei nella Final Eight." if dentro
+                                                       else "non sei nella Final Eight."), "utente")
+        self.fase = "final_eight"
+
+    def gioca_final_eight(self, avanzamento=None):
+        """Il prossimo turno della Final Eight, se ci sei ancora; altrimenti tutta quella che resta."""
+        self.in_fase("final_eight")
+        L = self.lega
+        t = sg.apri_final_eight(L)
+        if gioca_ancora(t.turno, self.numero):
+            self.notizie_gare(sg.giornata_final_eight(L), "Final Eight")
+        while not t.finito and not gioca_ancora(t.turno, self.numero):
+            self.notizie_gare(sg.giornata_final_eight(L), "Final Eight")
+        if t.finito:
+            sg.esegui(L, "final_eight")
+            self.notizia(f"{self.nome(t.vincente)} vince la Final Eight.", "lega")
+            tecnici = {s.numero: s.tecnico for s in L.squadre}
+            sg.esegui(L, "meta_stagione")
+            for s in L.squadre:
+                if s.tecnico is not tecnici[s.numero] and s.tecnico is not None:
+                    self.notizia(f"{s.nome} cambia tecnico: arriva {s.tecnico.nome}.", "tecnici")
+            self.notizie_finestra()
+            self.fase = "meta"
+
+    def continua_meta(self):
+        self.in_fase("meta")
+        self.chiudi_finestra()
+        self.fase = "stagione"
+
+    def fine_regular(self):
+        L = self.lega
+        sg.esegui(L, "ritorno")
+        posizione = L.stagione.classifica.index(self.numero) + 1
+        self.notizia(f"Fine della regular season: chiudi al {posizione}° posto.", "utente")
+        self.fase = "playoff"
+
+    def serie_utente(self):
+        """La serie ancora aperta dell'utente nei playoff, «play_in» se deve giocare la prossima giornata del
+        play-in, o None."""
+        st = self.lega.stagione
+        p = st.tabellone_play_in
+        if p is None or not p.finito:
+            if p is None or not p.gare:
+                prossimi = st.classifica[cal.DIRETTE_PLAYOFF:cal.DIRETTE_PLAYOFF + 4]
+            else:
+                prossimi = [p.gare[0].perdente, p.gare[1].vincente]
+            return "play_in" if self.numero in prossimi else None
+        t = st.tabellone_playoff
+        if t is None:
+            return None
+        return next((s for s in t.turno if s.vincente is None and self.numero in (s.alta, s.bassa)), None)
+
+    def gioca_playoff(self, fino="gara", avanzamento=None):
+        """Play-in e playoff: la prossima giornata (una gara per serie), fino alla fine della serie dell'utente,
+        fino alla fine del turno o fino alla fine."""
+        self.in_fase("playoff")
+        if fino not in GIOCA_PLAYOFF:
+            raise ValueError(f"Fino a dove? {', '.join(GIOCA_PLAYOFF)}")
+        L = self.lega
+        st = L.stagione
+        sg.apri_playoff(L)
+        if fino == "serie":
+            mia = self.serie_utente()
+            if mia is None:
+                fino = "turno"
+            elif mia == "play_in":
+                while not sg.playoff_finiti(L) and self.serie_utente() == "play_in":
+                    self.giornata_playoff(avanzamento)
+            else:
+                while mia.vincente is None:
+                    self.giornata_playoff(avanzamento)
+        if fino == "gara":
+            self.giornata_playoff(avanzamento)
+        elif fino == "turno":
+            if not st.tabellone_play_in.finito:
+                while not st.tabellone_play_in.finito:
+                    self.giornata_playoff(avanzamento)
+            else:
+                corrente = st.tabellone_playoff.turno
+                while any(s.vincente is None for s in corrente):
+                    self.giornata_playoff(avanzamento)
+        elif fino == "tutto":
+            while not sg.playoff_finiti(L):
+                self.giornata_playoff(avanzamento)
+        if sg.playoff_finiti(L):
+            self.fine_playoff()
+
+    def giornata_playoff(self, avanzamento=None):
+        L = self.lega
+        fatte = sg.giornata_playoff(L)
+        nome = "Play-in" if fatte and fatte[0][0].turno in TURNI_PLAY_IN else "Playoff"
+        self.notizie_gare(fatte, nome)
+        if avanzamento is not None and fatte:
+            s = next((s for s, _ in fatte if self.numero in (s.alta, s.bassa)), fatte[0][0])
+            avanzamento(len(s.gare), len(cal.CAMPO_SERIE), f"{s.turno} · gara {len(s.gare)}")
+
+    def notizie_gare(self, fatte, nome):
+        """Le gare dell'utente e le serie decise."""
+        for s, r in fatte:
+            if self.numero in (r.casa, r.ospite):
+                fatti, subiti = (r.punti_casa, r.punti_ospite) if r.casa == self.numero else (r.punti_ospite,
+                                                                                               r.punti_casa)
+                altro = r.ospite if r.casa == self.numero else r.casa
+                esito = "vinci" if fatti > subiti else "perdi"
+                self.notizia(f"{nome}, {s.turno}: {esito} {fatti}-{subiti} contro {self.nome(altro)}.", "utente")
+            if s.vincente is not None and len(s.gare) > 1:
+                self.notizia(f"{nome}, {s.turno}: {self.nome(s.vincente)} batte {self.nome(s.perdente)} "
+                             f"{s.vittorie(s.vincente)}-{s.vittorie(s.perdente)}.", "lega")
+
+    def fine_playoff(self):
+        """Fine dei playoff, poi i passi di fine stagione fino al giudizio della proprietà (passo 13)."""
+        L = self.lega
+        st = L.stagione
+        sg.esegui(L, "playoff")
+        self.notizia(f"{self.nome(st.campione)} vince i playoff ed è campione della stagione {self.stagione}.", "lega")
+        u = self.u
+        fiducia = u.direttore.fiducia
+        tecnici = {s.numero: s.tecnico for s in L.squadre}
+        sg.esegui(L, "tecnici")
+        posizione = st.classifica.index(self.numero) + 1
+        premi = vs.premi_stagione(self)
+        self.archivia_stagione()
+        if premi:
+            self.notizia("Premi della stagione: " + "; ".join(
+                f"{vs.NOMI_PREMI[k]} {v['nome']} ({v['club']})" for k, v in premi.items() if isinstance(v, dict))
+                + ".", "lega")
+        self.riepilogo = {"stagione": st.numero, "posizione": posizione, "obiettivo": list(st.obiettivi[self.numero]),
+                          "fiducia_prima": round(fiducia), "fiducia": round(u.direttore.fiducia),
+                          "campione": self.nome(st.campione), "final_eight": self.nome(st.final_eight[-1][0].vincente),
+                          "premi": premi, "esonerato": st.esonero_utente is not None}
+        self.storia.append({"stagione": st.numero, "campione": self.nome(st.campione),
+                            "final_eight": self.riepilogo["final_eight"], "premi": premi,
+                            "utente": {"club": u.nome, "posizione": posizione}})
+        for s in L.squadre:
+            if s.numero != self.numero and s.tecnico is not tecnici[s.numero] and s.tecnico is not None:
+                self.notizia(f"{s.nome}: arriva il tecnico {s.tecnico.nome}.", "tecnici")
+        if u.tecnico is None and tecnici[self.numero] is not None:
+            self.notizia(f"Il tuo tecnico {tecnici[self.numero].nome} si ritira: scegline un altro.", "utente")
+        if st.esonero_utente is not None:
+            self.notizia("La proprietà ti ha esonerato." + (" Ti offrono il posto: " + ", ".join(
+                self.nome(k) for k in st.club_offerti) + "." if st.club_offerti else ""), "utente")
+            self.fase = "esonerato"
+        else:
+            self.fase = "fine_stagione"
+
+    def archivia_stagione(self):
+        """Le righe di statistiche della stagione (regular season e playoff) e gli infortuni, che la stagione nuova
+        non conserva."""
+        st = self.lega.stagione
+        regular, playoff = st.statistiche.get(sg.REGULAR), st.statistiche.get(sg.PLAYOFF)
+        for gid, x in (regular.giocatori.items() if regular is not None else ()):
+            p = playoff.giocatori.get(gid) if playoff is not None else None
+            self.carriere.setdefault(gid, []).append(
+                (st.numero, x["squadra"], tuple(x[v] for v in vs.VOCI_CARRIERA),
+                 tuple(p[v] for v in vs.VOCI_CARRIERA) if p else None))
+        for x in st.infortuni:
+            self.infortuni.setdefault(x[2], []).append((st.numero, x[6] or x[5], x[4], x[7]))
+
+    def nuovo_club(self, club=None):
+        self.in_fase("esonerato")
+        if club is None:
+            self.notizia("Fine della carriera.", "utente")
+            self.fase = "fine_carriera"
+            return
+        s = sg.nuovo_club(self.lega, int(club))
+        self.numero = s.numero
+        self.notizia(f"Riparti da {s.nome}.", "utente")
+        self.fase = "fine_stagione"
+
+    # ------------------------------------------------------------ estate
+
+    def continua(self):
+        """Dal riepilogo all'estate: staff dei club del computer (passo 14), poi tecnico e staff dell'utente."""
+        self.in_fase("fine_stagione")
+        L, u = self.lega, self.u
+        sg.esegui(L, "staff")
+        scaduti = [x.nome for x in cs.persone(u) if sg.in_corso(x) is None]
+        if scaduti:
+            self.notizia("Contratti scaduti: " + ", ".join(scaduti) + ". Rinnova o scegli chi li sostituisce.",
+                         "utente")
+        self.fase = "tecnico"
+
+    def in_scadenza(self):
+        """I giocatori dell'utente all'ultima stagione di contratto."""
+        return [g for g in self.u.rosa if g.contratto is not None and g.contratto.anni <= 1]
+
+    def rinnova(self, id, tipo="tieni"):
+        """LEG084: tra chi scade, l'utente tiene gli esordienti con l'opzione o la prelazione; gli altri diventano
+        svincolati e si possono rifirmare sul mercato, con i diritti Bird."""
+        self.in_fase("rinnovi")
+        u = self.u
+        g = self.lega.giocatori[id]
+        if g not in self.in_scadenza():
+            raise ValueError(f"{g.nome} non è in scadenza")
+        if tipo == "libera":
+            u.rinnovi.pop(id, None)
+            return
+        if tipo != "tieni":
+            raise ValueError("Tipo sconosciuto: tieni o libera")
+        if self.tenibile(g) is None:
+            raise ValueError(f"{g.nome} non ha opzione né prelazione: puoi fargli un'offerta sul mercato degli "
+                             "svincolati, con i diritti Bird")
+        u.rinnovi[id] = True
+
+    def tenibile(self, g):
+        """LEG084: come l'utente può tenere un esordiente in scadenza: «opzione», «prelazione» o None."""
+        k = g.contratto
+        if not k.esordiente:
+            return None
+        if k.opzione:
+            return "opzione"
+        return "prelazione" if k.prelazione and g.eta <= ct.ETA_PRELAZIONE else None
+
+    def conferma_rinnovi(self):
+        self.in_fase("rinnovi")
+        L, u = self.lega, self.u
+        tenuti = set(u.rinnovi)
+        scadono = [g for g in self.in_scadenza()]
+        sg.esegui(L, "contratti")
+        for g in scadono:
+            if g.squadra == u.numero:
+                self.notizia(f"{g.nome} resta: {g.contratto.anni} stagioni a {cifra(g.contratto.stipendio)} crediti.",
+                             "utente")
+            else:
+                self.notizia(f"{g.nome} è svincolato" + (" (con la prelazione il nuovo stipendio non entra nelle "
+                                                          "regole del tetto)" if g.id in tenuti else "")
+                             + ": puoi fargli un'offerta sul mercato.", "utente")
+        if L.regole.lotteria:
+            self.fase = "lotteria"
+        else:
+            sg.apri_draft(L)
+            self.fase = "draft"
+
+    def estrai_lotteria(self):
+        self.in_fase("lotteria")
+        L = self.lega
+        sg.apri_draft(L)
+        estratte = L.stagione.estratte
+        if estratte:
+            self.notizia("Lotteria del draft: " + ", ".join(f"{i}ª scelta a {self.nome(k)}"
+                                                           for i, k in enumerate(estratte, start=1)) + ".", "lega")
+        self.fase = "draft"
+
+    def taglia(self, id):
+        self.in_fase(*FASI_TAGLI)
+        g = self.lega.giocatori[id]
+        sg.taglia(self.lega, self.u, id)
+        self.notizia(f"Hai tagliato {g.nome}: metà del suo stipendio resta nel monte della stagione.", "utente")
+
+    def rinnova_anticipato(self, id):
+        self.in_fase(*FASI_ANTICIPATO)
+        g = self.lega.giocatori[id]
+        k = sg.rinnovo_anticipato(self.lega, self.u, id)
+        self.notizia(f"{g.nome} rinnova in anticipo: {k['anni']} stagioni a {cifra(k['stipendio'])} crediti.",
+                     "utente")
+
+    # ------------------------------------------------------------ scambi
+
+    def finestra(self):
+        self.in_fase(*FASI_SCAMBI)
+        return sg.finestra_aperta(self.lega)
+
+    def notizie_finestra(self):
+        st = self.lega.stagione
+        f = st.finestra
+        if f is None:
+            return
+        for x in f.computer:
+            self.notizia(f"Scambio: {self.nome(x['da'])} cede {self.elenco_elementi(x['cede_da'])} a "
+                         f"{self.nome(x['a'])} per {self.elenco_elementi(x['cede_a'])}.", "mercato")
+        if f.ricevute:
+            self.notizia(f"Hai {len(f.ricevute)} propost{'a' if len(f.ricevute) == 1 else 'e'} di scambio.", "utente")
+
+    def elenco_elementi(self, ids):
+        """Giocatori, scelte (S<origine>-<giro>) e crediti (CR<importo>) di uno scambio, in parole."""
+        parole = []
+        for i in ids:
+            if i in self.lega.giocatori:
+                parole.append(self.lega.giocatori[i].nome)
+            elif i.startswith("CR"):
+                parole.append(f"{i[2:].replace('.', ',')} crediti")
+            elif i.startswith("S") and "-" in i:
+                origine, giro = i[1:].split("-")
+                parole.append(f"la scelta del {giro}° giro di {self.nome(int(origine))}")
+            else:
+                parole.append(i)
+        if not parole:
+            return "niente"
+        return parole[0] if len(parole) == 1 else ", ".join(parole[:-1]) + " e " + parole[-1]
+
+    def elementi(self, ids):
+        """Id di giocatori e scelte, più i crediti come CR<importo> (arrotondati a 0,5)."""
+        altri, crediti = [], 0.0
+        for i in ids or ():
+            if isinstance(i, str) and i.startswith("CR"):
+                try:
+                    crediti += float(i[2:].replace(",", "."))
+                except ValueError:
+                    raise ValueError(f"Crediti non validi: {i}") from None
+            else:
+                altri.append(i)
+        return altri, round(crediti * 2) / 2
+
+    def proponi_scambio(self, club, dai=(), ricevi=()):
+        self.finestra()
+        cede, dati = self.elementi(dai)
+        riceve, chiesti = self.elementi(ricevi)
+        accetta, motivo, contro = sg.proponi_scambio(self.lega, self.u, int(club), cede, riceve, dati, chiesti)
+        if accetta:
+            self.notizia(f"Scambio fatto con {self.nome(int(club))}.", "utente")
+        return {"risposta_scambio": {"accettato": accetta, "motivo": motivo,
+                                     "controproposta": {"dai": contro[0], "ricevi": contro[1]} if contro else None}}
+
+    def accetta_controproposta(self, club):
+        self.finestra()
+        sg.accetta_controproposta(self.lega, self.u, int(club))
+        self.notizia(f"Scambio fatto con {self.nome(int(club))} (controproposta).", "utente")
+
+    def rifiuta_controproposta(self, club):
+        f = self.finestra()
+        if f.contro.pop(int(club), None) is None:
+            raise ValueError("Nessuna controproposta aperta con questo club")
+
+    def accetta_proposta(self, indice):
+        self.finestra()
+        p = sg.accetta_proposta(self.lega, self.u, int(indice))
+        self.notizia(f"Accetti la proposta di {self.nome(p['club'])}.", "utente")
+
+    def rifiuta_proposta(self, indice):
+        f = self.finestra()
+        indice = int(indice)
+        if not 0 <= indice < len(f.ricevute):
+            raise ValueError("Proposta inesistente")
+        f.ricevute.pop(indice)
+
+    def chiudi_finestra(self):
+        L = self.lega
+        f = L.stagione.finestra
+        fatti = [e for e in f.esiti if e["accettato"]] if f is not None else []
+        sg.chiudi_finestra(L)
+        return fatti
+
+    def chiudi_scambi(self):
+        self.in_fase("scambi")
+        self.chiudi_finestra()
+        self.fase = "svincolati"
+
+    # ------------------------------------------------------------ svincolati e completamento
+
+    def offri(self, id, stipendio):
+        self.in_fase("svincolati")
+        try:
+            stipendio = float(str(stipendio).replace(",", "."))
+        except ValueError:
+            raise ValueError("Stipendio non valido") from None
+        sg.offri(self.lega, self.u, id, stipendio)
+
+    def ritira_offerta(self, id):
+        self.in_fase("svincolati")
+        if self.u.offerte.pop(id, None) is None:
+            raise ValueError("Nessuna offerta per questo giocatore")
+
+    def chiudi_mercato(self):
+        self.in_fase("svincolati")
+        L, u = self.lega, self.u
+        offerte = dict(u.offerte)
+        sg.esegui(L, "svincolati")
+        for gid in offerte:
+            g = L.giocatori[gid]
+            if g.squadra == u.numero:
+                self.notizia(f"{g.nome} firma per te: {g.contratto.anni} stagioni a {cifra(g.contratto.stipendio)} "
+                             "crediti.", "utente")
+            elif g.squadra is not None:
+                self.notizia(f"{g.nome} sceglie {self.nome(g.squadra)}.", "utente")
+            else:
+                self.notizia(f"{g.nome} resta svincolato.", "utente")
+        self.fase = "completamento"
+
+    def firma_minimo(self, id):
+        self.in_fase("completamento")
+        g = self.lega.giocatori[id]
+        sg.firma_minimo(self.lega, self.u, id)
+        self.notizia(f"{g.nome} firma per una stagione al minimo.", "utente")
+
+    def completa_minimi(self):
+        self.in_fase("completamento")
+        arrivati = sg.completa_utente(self.lega, self.u)
+        if arrivati:
+            self.notizia("Completano la rosa al minimo: " + ", ".join(g.nome for g in arrivati) + ".", "utente")
+
+    def inizia_stagione(self):
+        self.in_fase("completamento")
+        L, u = self.lega, self.u
+        if len(u.rosa) > c.ROSA_MASSIMA:
+            n = len(u.rosa) - c.ROSA_MASSIMA
+            raise ValueError(f"La rosa ha {len(u.rosa)} giocatori: tagliane {n}")
+        prima = {g.id for g in u.rosa}
+        sg.esegui(L, "completamento")
+        arrivati = [g.nome for g in u.rosa if g.id not in prima]
+        if arrivati:
+            self.notizia("Completano la rosa al minimo: " + ", ".join(arrivati) + ".", "utente")
+        self.inizia()
+
+    # ------------------------------------------------------------ letture
+
+    def contratto(self, x):
+        k = x.contratto if x is not None else None
+        return {"stipendio": k.stipendio, "anni": k.anni} if k is not None else None
+
+    def persona(self, x, stipendio):
+        """Tecnico o persona dello staff dell'utente nello stato; nell'estate, se il contratto è scaduto, lo
+        stipendio del rinnovo."""
+        d = {"id": x.id, "nome": x.nome, "contratto": self.contratto(x), "scaduto": sg.in_corso(x) is None}
+        if d["scaduto"] and self.fase == "tecnico":
+            d["rinnovo"] = round(stipendio, 2)
+        return d
+
+    def club(self, s):
+        return {"numero": s.numero, "nome": s.nome, "colori": self.colori[s.numero], "sigla": sigla(s.nome)}
+
+    def stato(self):
+        """Lo stato per l'Ufficio e la testata: sempre fase, stagione, club (e tutti i club della lega), fiducia,
+        obiettivo, tetto e tassa, monte, cassa, tecnico, staff, allenamento, ultime notizie; il resto dipende dalla
+        fase."""
+        L, u = self.lega, self.u
+        st = L.stagione
+        modo = L.regole.tetto
+        esito = {
+            "fase": self.fase, "nome_fase": FASI[self.fase], "stagione": self.stagione,
+            "club": self.club(u), "club_lega": [self.club(s) for s in L.squadre],
+            "fiducia": round(u.direttore.fiducia), "obiettivo": list(u.direttore.obiettivo),
+            "tetto": round(L.contesto.tetto, 2) if L.contesto.tetto != float("inf") else None,
+            "soglia_tassa": (round(ct.soglia_tassa(modo, L.contesto.tetto), 2)
+                             if ct.soglia_tassa(modo, L.contesto.tetto) != float("inf") else None),
+            "monte": round(u.monte(), 2), "cassa": round(u.cassa, 2), "disponibile": round(cs.disponibile(u), 2),
+            "tecnico": (self.persona(u.tecnico, tc.stipendio(u.tecnico, L.contesto.media_tecnici))
+                        if u.tecnico is not None else None),
+            "staff": {r: self.persona(p, sf.stipendio(p)) for r, p in u.staff.items()},
+            "allenamento": {"intensita": u.intensita, "piani": [{"id": gid, "nome": L.giocatori[gid].nome,
+                                                                 "tipo": p.tipo} for gid, p in u.piani.items()]},
+            "incarichi": list(u.incarichi), "rosa": len(u.rosa), "ruoli": {r: u.conta(r) for r in c.RUOLI},
+            "notizie": self.notizie[-NOTIZIE_STATO:][::-1],
+        }
+        if st is not None and self.fase in FASI_STAGIONE:
+            esito.update({"giornata": st.giornata, "giornate": len(st.calendario), "morale": round(u.morale, 1),
+                          "priorita": u.priorita,
+                          "mandato": dataclasses.asdict(u.mandato) if u.mandato is not None else None,
+                          "posizione": st.provvisoria.get(self.numero), "puo_parlare": self.puo_parlare()})
+        if self.fase in ("tecnico_iniziale", "staff_iniziale", "draft_iniziale", "draft"):
+            esito["draft"] = self.stato_draft()
+        if self.fase == "final_eight":
+            t = st.tabellone_final_eight or cal.apri_final_eight(st.classifica_meta)   # lettura: non lo salva
+            esito["final_eight"] = {"turno": t.turno[0].turno, "in_gara": gioca_ancora(t.turno, self.numero)}
+        if self.fase == "playoff":
+            esito["playoff"] = self.situazione_playoff()
+        if self.fase in ("fine_stagione", "esonerato", "fine_carriera"):
+            esito["riepilogo"] = self.riepilogo
+        if self.fase == "esonerato":
+            esito["club_offerti"] = [self.club(L.per_numero[k]) for k in st.club_offerti]
+        if self.fase == "meta":
+            esito["cambio_tecnico"] = self.cambio_meta != self.stagione
+        if self.fase == "rinnovi":
+            esito["in_scadenza"] = [{**vs.breve(self, g), "tieni": g.id in u.rinnovi, "tenibile": self.tenibile(g)}
+                                    for g in self.in_scadenza()]
+        if self.fase == "lotteria" or (self.fase == "draft" and st.estratte):
+            esito["lotteria"] = [self.nome(k) for k in st.estratte]
+        if self.fase in FASI_SCAMBI and st.finestra is not None:
+            f = st.finestra
+            esito["scambi"] = {"ricevute": [self.proposta(p["club"], p["cede_u"], p["cede_s"]) for p in f.ricevute],
+                               "controproposte": [self.proposta(k, *v) for k, v in f.contro.items()],
+                               "massimo": f.massimo, "fatte": dict(f.proposte)}
+        if self.fase == "svincolati":
+            esito["offerte"] = dict(u.offerte)
+            esito["trattative"] = [{**vs.breve(self, L.giocatori[gid]), "offerta": x} for gid, x in u.offerte.items()]
+        if self.fase == "completamento":
+            esito["mancanti"] = {r: max(0, c.MINIMI[r] - u.conta(r)) for r in c.RUOLI}
+        return esito
+
+    def situazione_playoff(self):
+        """Dove sta l'utente nei playoff: il play-in da giocare, la sua serie (aperta, o vinta in attesa del turno
+        dopo, o persa), l'attesa della fine del play-in per chi è già dentro, o fuori."""
+        st = self.lega.stagione
+        mia = self.serie_utente()
+        if mia == "play_in":
+            return {"play_in": True}
+        t = st.tabellone_playoff
+        if mia is None and t is not None:
+            giocate = [s for turno in t.turni for s in turno if self.numero in (s.alta, s.bassa)]
+            mia = giocate[-1] if giocate else None
+        if mia is None:
+            attesa = t is None and st.classifica.index(self.numero) < cal.DIRETTE_PLAYOFF
+            return {"attesa": True} if attesa else {"fuori": True}
+        vinte = mia.vittorie(self.numero)
+        return {"turno": mia.turno, "vinte": vinte, "perse": len(mia.gare) - vinte, "finita": mia.vincente is not None,
+                "fuori": mia.vincente not in (None, self.numero),
+                "avversario": self.nome(mia.bassa if mia.alta == self.numero else mia.alta)}
+
+    def puo_osservare(self, g):
+        """Se ora l'utente può dare l'incarico di osservare g (LEG081): prima del draft iniziale solo il bacino."""
+        L = self.lega
+        if g.ritirato or g.squadra == self.numero:
+            return False
+        if not lg.creata(L):
+            return (self.fase == "draft_iniziale" and L.inizio.get("draft") is None
+                    and g.id in {x.id for x in L.inizio["bacino"]})
+        return self.fase not in ("fine_carriera", "esonerato")
+
+    def azioni_giocatore(self, g):
+        """Le azioni dell'utente su un giocatore nella fase di oggi, per la scheda."""
+        u = self.u
+        if g.squadra == self.numero:
+            azioni = []
+            if self.fase in FASI_STAGIONE:
+                azioni += ["piano", "togli_piano"] if g.id in u.piani else ["piano"]
+            if self.fase in FASI_TAGLI:
+                azioni.append("taglia")
+            if self.fase in FASI_ANTICIPATO:
+                azioni.append("rinnova_anticipato")
+            return azioni
+        azioni = []
+        d = vs.draft_in_corso(self)
+        if d is not None and self.tocca_utente(d) and g.squadra is None and not g.ritirato:
+            azioni.append("scegli")
+        if self.puo_osservare(g):
+            azioni.append("osserva")
+        if g.squadra is None and not g.ritirato and self.fase == "svincolati":
+            azioni.append("offri")
+        if g.squadra is None and not g.ritirato and self.fase == "completamento":
+            azioni.append("firma_minimo")
+        return azioni
+
+    def azioni_tecnico(self, t):
+        """Le azioni dell'utente su un tecnico nella fase di oggi, per la scheda: sceglierlo, se è libero."""
+        if t not in tc.liberi(self.lega.tecnici):
+            return []
+        cambio = self.fase == "meta" and self.cambio_meta != self.stagione
+        return ["scegli"] if self.fase in ("tecnico_iniziale", "tecnico") or cambio else []
+
+    def proposta(self, numero, cede_u, cede_s):
+        """Una proposta di scambio nello stato: il club e gli elementi (giocatori, scelte, crediti) delle due parti."""
+        return {"club": self.club(self.lega.per_numero[numero]), "dai": [vs.elemento(self, x) for x in cede_u],
+                "ricevi": [vs.elemento(self, x) for x in cede_s]}
+
+    def stato_draft(self):
+        L = self.lega
+        d = L.inizio.get("draft") if self.fase != "draft" else L.stagione.draft
+        if d is None:
+            return {"avviato": False}
+        ultime = [{"numero": n, "giro": giro, "club": self.nome(chi),
+                   "giocatore": L.giocatori[gid].nome if gid else None}
+                  for n, (giro, _, chi, gid) in enumerate(d.fatte, start=1)][-ULTIME_SCELTE:]
+        turno = d.turno
+        u = self.u
+        esito = {"avviato": True, "scelta": d.indice + 1, "totale": len(d.turni), "finito": d.finito,
+                 "giro": turno[0] if turno else None, "club": self.nome(turno[2]) if turno else None,
+                 "tocca_a_te": self.tocca_utente(d), "ultime": ultime,
+                 "mie": [k for k, x in enumerate(d.turni, start=1) if x[2] == self.numero and k > d.indice]}
+        if esito["tocca_a_te"]:
+            esito["ruoli_ammessi"] = draft.ruoli_ammessi(u, draft.posti(d, u))
+        return esito
+
+    def tecnici_liberi(self):
+        """I tecnici liberi con lo stipendio e se la cassa li paga (per scegliere)."""
+        L, u = self.lega, self.u
+        media = L.contesto.media_tecnici
+        vecchio = sg.in_corso(u.tecnico)
+        return [{"id": t.id, "nome": t.nome, "indice": t.indice, "fascia": t.fascia,
+                 "stipendio": tc.stipendio(t, media), "pagabile": cs.puo_sostituire(u, vecchio, tc.stipendio(t, media))}
+                for t in sorted(tc.liberi(L.tecnici), key=lambda t: (-t.indice, t.id))]
+
+    def staff_liberi(self):
+        L, u = self.lega, self.u
+        return [{**vs.persona(p), "stipendio": sf.stipendio(p),
+                 "pagabile": cs.puo_sostituire(u, sg.in_corso(u.staff.get(p.ruolo)), sf.stipendio(p))}
+                for ruolo in sf.RUOLI for p in sorted(L.staff.liberi(ruolo), key=lambda p: (-p.indice, p.id))]
+
+    def info(self):
+        """Le informazioni del salvataggio per la copertina."""
+        u = self.u
+        return {"club": u.nome, "colori": self.colori[u.numero], "stagione": self.stagione, "fase": FASI[self.fase]}
+
+    # ------------------------------------------------------------ azioni: movimenti e notizie
+
+    def azione(self, metodo, argomenti):
+        """Un'azione dell'utente, con i movimenti della lega e le notizie di infortuni e squalifiche che ha
+        prodotto. Restituisce le risposte del comando."""
+        L = self.lega
+        fase, stagione, st = self.fase, self.stagione, L.stagione
+        prima = self.fotografia()
+        conti = (len(st.infortuni), len(st.squalifiche)) if st is not None else (0, 0)
+        extra = metodo(**argomenti) or {}
+        nuovi = self.registra_movimenti(prima, fase, stagione)
+        if st is not None:
+            self.notizie_salute(st, *conti)
+        self.notizie_movimenti(nuovi, fase == "svincolati" and self.fase == "completamento")
+        return extra
+
+    def fotografia(self):
+        """Club, contratto (con stipendio e durata) e ritiro di ogni giocatore, prima di un'azione."""
+        return {g.id: (g.squadra, g.contratto, g.contratto.stipendio if g.contratto else None,
+                       g.contratto.durata if g.contratto else None, g.ritirato) for g in self.lega.giocatori.values()}
+
+    def registra_movimenti(self, prima, fase, stagione):
+        """I movimenti dell'ultima azione, dal confronto con la fotografia di prima: draft, firma, rinnovo, scambio,
+        taglio, scadenza, ritiro. Restituisce i nuovi."""
+        L = self.lega
+        nuovi = []
+        for gid, (da, k, stipendio, durata, ritirato) in prima.items():
+            g = L.giocatori[gid]
+            a, nuovo = g.squadra, g.contratto
+            if k is None and nuovo is not None and da is not None and da == a:
+                self.contratto_della_scelta(gid, nuovo)   # le scelte del draft firmano a draft finito
+                continue
+            if g.ritirato and not ritirato:
+                if da is None and not g.stagioni_in_rosa:
+                    continue
+                tipo, x = "ritiro", k
+            elif da is not None and a is not None and da != a:
+                tipo, x = "scambio", nuovo
+            elif da is None and a is not None:
+                tipo, x = ("draft" if fase in vs.FASI_DRAFT else "firma"), nuovo
+            elif da is not None and a is None:
+                tipo, x = ("scadenza" if g.ex_squadra == da or (k is not None and k.anni <= 0) else "taglio"), k
+            elif a is not None and nuovo is not None and (nuovo is not k or nuovo.stipendio != stipendio
+                                                          or nuovo.durata != durata):
+                tipo, x = "rinnovo", nuovo
+            else:
+                continue
+            nuovi.append((stagione, fase, tipo, gid, da, a, round(x.stipendio, 2) if x is not None else None,
+                          x.anni if x is not None else None))
+        d = vs.draft_in_corso(self)
+        if d is not None:
+            ordine = {x[3]: i for i, x in enumerate(d.fatte)}
+            nuovi.sort(key=lambda m: ordine.get(m[3], -1))
+        self.movimenti += nuovi
+        del self.movimenti[:-MOVIMENTI_TENUTI]
+        return nuovi
+
+    def contratto_della_scelta(self, gid, k):
+        """Stipendio e durata nel movimento del draft di chi ha firmato dopo la scelta."""
+        for i in range(len(self.movimenti) - 1, -1, -1):
+            m = self.movimenti[i]
+            if m[3] == gid:
+                if m[2] == "draft" and m[6] is None:
+                    self.movimenti[i] = m[:6] + (round(k.stipendio, 2), k.anni)
+                return
+
+    def notizie_salute(self, st, infortuni, squalifiche):
+        """Infortuni e squalifiche dei giocatori dell'utente nell'ultima azione."""
+        if st is not self.lega.stagione:
+            return
+        L, n = self.lega, self.numero
+        for x in st.infortuni[infortuni:]:
+            g = L.giocatori[x[2]]
+            basso, alto = g.salute.stima
+            if x[1] == n and alto >= PARTITE_NOTIZIA:
+                stima = f"{alto} partite" if basso == alto else f"da {basso} a {alto} partite"
+                self.notizia(f"Infortunio a {g.nome}: {x[6] or x[5]}, fuori {stima} secondo il medico.", "utente")
+        for _, squadra, gid, giornate in st.squalifiche[squalifiche:]:
+            if squadra == n:
+                self.notizia(f"{L.giocatori[gid].nome} è squalificato per {giornate} "
+                             f"{'giornata' if giornate == 1 else 'giornate'}.", "utente")
+
+    def notizie_movimenti(self, nuovi, firme):
+        """Ritiri dei giocatori dell'utente e dei più forti della lega; con firme, i contratti più ricchi del mercato
+        degli svincolati per i club del computer."""
+        L, n = self.lega, self.numero
+        for _, _, tipo, gid, da, _, _, _ in nuovi:
+            g = L.giocatori[gid]
+            if tipo == "ritiro" and da == n:
+                self.notizia(f"{g.nome} si ritira a {g.eta} anni.", "utente")
+            elif tipo == "ritiro" and g.fascia in FASCE_NOTIZIA:
+                self.notizia(f"Si ritira {g.nome}" + (f" ({self.nome(da)})" if da is not None else "")
+                             + f", {g.eta} anni.", "lega")
+        if firme:
+            ricche = sorted((m for m in nuovi if m[2] == "firma" and m[5] != n),
+                            key=lambda m: (-(m[6] or 0.0), m[3]))[:FIRME_NOTIZIA]
+            for _, _, _, gid, _, a, stipendio, anni in ricche:
+                self.notizia(f"Mercato: {L.giocatori[gid].nome} firma con {self.nome(a)}, {anni} "
+                             f"{'stagione' if anni == 1 else 'stagioni'} a {cifra(stipendio)} crediti.", "mercato")
+
+    # ------------------------------------------------------------ salvataggio
+
+    def __getstate__(self):
+        stato = dict(self.__dict__)
+        stato["lega"] = dataclasses.replace(self.lega, dati=None)
+        return stato
+
+    def __setstate__(self, stato):
+        self.__dict__.update(stato)
+        if SESSIONE.dati is None:
+            raise ValueError("Dati del gioco non caricati")
+        self.lega.dati = SESSIONE.dati
+        # salvataggi del blocco 1 della fase 10
+        for nome, vuoto in (("carriere", {}), ("infortuni", {}), ("movimenti", [])):
+            self.__dict__.setdefault(nome, vuoto)
+        st = self.lega.stagione
+        if st is not None and "dettagli" not in st.__dict__:
+            st.dettagli = {}
+        u = self.u
+        if u.utente and u.conoscenza.seme is None:
+            u.conoscenza.seme = f"{self.lega.seme}|utente"
+
+
+def persona_ruolo(lega, pid):
+    p = next((p for p in lega.staff.persone if p.id == pid), None)
+    if p is None:
+        raise ValueError("Non disponibile")
+    return p.ruolo
+
+
+def gioca_ancora(turno, numero):
+    """Il club ha una serie aperta nel turno."""
+    return any(s.vincente is None and numero in (s.alta, s.bassa) for s in turno)
+
+
+def opzioni():
+    """Per la pagina, anche senza una carriera aperta: le scelte della nuova carriera con i valori predefiniti, i nomi
+    delle fasi, posizioni e ruoli, i nomi dei codici del catalogo (aree, capacità, tendenze, compiti…)."""
+    firma = inspect.signature(Carriera.nuova).parameters
+    predefiniti = {k: firma[k].default for k in ("nome", "squadre", "livello", "posizione", "esonero", "tetto",
+                                                 "lotteria")}
+    dati = SESSIONE.dati
+    return {"squadre": list(range(c.SQUADRE_MINIME, c.SQUADRE_MASSIME + 1, c.PASSO_SQUADRE)),
+            "livelli": dict(dr.LIVELLI), "tetti": list(ct.TETTI), "nome_massimo": NOME_MASSIMO,
+            "predefiniti": predefiniti, "fasi": dict(FASI), "posizioni": list(c.POSIZIONI),
+            "ruoli": {p: c.RUOLO[p] for p in c.POSIZIONI}, "nomi": dati.nomi if dati is not None else {},
+            "rosa": {"minimi": dict(c.MINIMI), "massimi": dict(c.MASSIMI), "minima": c.ROSA_MINIMA,
+                     "massima": c.ROSA_MASSIMA},
+            "scelte": {"quintetti": list(sg.QUINTETTI_MANDATO), "priorita": list(tt.PRIORITA),
+                       "toni": dict(tt.NOMI_TONI), "intensita": list(al.INTENSITA), "piani": dict(al.NOMI_TIPI),
+                       "posti_piani": al.POSTI, "piano_posizione": al.POSIZIONE, "incarichi": cn.INCARICHI,
+                       "ruoli_staff": dict(sf.NOMI_RUOLI),
+                       "competenze_staff": dict(sf.NOMI_COMPETENZE), "anni": list(sg.DURATE_UTENTE),
+                       "anni_predefiniti": ct.DURATA_TECNICO_IA, "gioca": list(GIOCA),
+                       "gioca_playoff": list(GIOCA_PLAYOFF), "ordini": list(vs.ORDINI), "premi": dict(vs.NOMI_PREMI),
+                       "fasi_anticipato": list(FASI_ANTICIPATO), "leader": list(vs.VOCI_LEADER),
+                       "competizioni": list(vs.COMPETIZIONI)}}
+
+
+# ---------------------------------------------------------------- salvataggio e api
+
+def salva():
+    """I byte del salvataggio: la carriera aperta senza i dati del catalogo."""
+    if SESSIONE.carriera is None:
+        raise ValueError("Nessuna carriera aperta")
+    return zlib.compress(pickle.dumps({"versione": VERSIONE_SALVATAGGIO, "carriera": SESSIONE.carriera}, protocol=5), 6)
+
+
+def ripristina(dati):
+    """Riapre una carriera salvata con salva(); rifiuta le altre versioni."""
+    try:
+        contenuto = pickle.loads(zlib.decompress(bytes(dati)))
+    except (zlib.error, pickle.UnpicklingError, EOFError, AttributeError, ModuleNotFoundError) as e:
+        raise ValueError("Salvataggio non leggibile") from e
+    if not isinstance(contenuto, dict) or contenuto.get("versione") != VERSIONE_SALVATAGGIO:
+        raise ValueError("Salvataggio di una versione diversa del gioco")
+    SESSIONE.carriera = contenuto["carriera"]
+    return SESSIONE.carriera
+
+
+LETTURE = {"stato": "stato", "tecnici": "tecnici_liberi", "staff_liberi": "staff_liberi", "info": "info"}
+assert not set(LETTURE) & set(vs.LETTURE)
+AZIONI = {
+    "scegli_tecnico", "rinnova_contratto", "tieni_tecnico", "scegli_staff", "conferma_staff",
+    "avvia_draft", "avanza_draft", "scegli_giocatore", "scelta_automatica", "completa_draft", "osserva",
+    "estrai_lotteria", "mandato", "gioca", "gioca_final_eight", "continua_meta", "gioca_playoff", "priorita",
+    "discorso", "scegli_intensita", "assegna_piano", "togli_piano", "piani_automatici", "continua", "nuovo_club",
+    "rinnova", "conferma_rinnovi", "taglia", "rinnova_anticipato", "proponi_scambio", "accetta_controproposta",
+    "rifiuta_controproposta", "accetta_proposta", "rifiuta_proposta", "chiudi_scambi", "offri", "ritira_offerta",
+    "chiudi_mercato", "firma_minimo", "completa_minimi", "inizia_stagione",
+}
+CON_AVANZAMENTO = {"gioca", "gioca_final_eight", "gioca_playoff"}
+
+
+def api(comando, argomenti="{}", avanzamento=None):
+    """Esegue un comando e restituisce JSON: {ok: true, dati, salva} oppure {ok: false, errore}. Le azioni
+    restituiscono lo stato aggiornato (con le risposte del comando, se ci sono) e salva vero."""
+    try:
+        a = json.loads(argomenti) if isinstance(argomenti, str) else dict(argomenti or {})
+        if not isinstance(a, dict):
+            raise ValueError("Argomenti non validi")
+        if comando == "opzioni":
+            controlla_argomenti(opzioni, comando, a)
+            return risposta(opzioni(), False)
+        if comando == "nuova":
+            controlla_argomenti(Carriera.nuova, comando, a, SESSIONE.dati)
+            SESSIONE.carriera = Carriera.nuova(SESSIONE.dati, **a)
+            return risposta(SESSIONE.carriera.stato(), True)
+        carriera = SESSIONE.carriera
+        if carriera is None:
+            raise ValueError("Nessuna carriera aperta")
+        if comando in LETTURE:
+            metodo = getattr(carriera, LETTURE[comando])
+            controlla_argomenti(metodo, comando, a)
+            return risposta(metodo(**a), False)
+        if comando in vs.LETTURE:
+            lettura = vs.LETTURE[comando]
+            controlla_argomenti(lettura, comando, a, carriera)
+            return risposta(lettura(carriera, **a), False)
+        if comando not in AZIONI:
+            raise ValueError(f"Comando sconosciuto: {comando}")
+        metodo = getattr(carriera, comando)
+        if comando in CON_AVANZAMENTO:
+            a["avanzamento"] = avanzamento
+        controlla_argomenti(metodo, comando, a)
+        extra = carriera.azione(metodo, a)
+        return risposta({**carriera.stato(), **extra}, True)
+    except KeyError as e:
+        return json.dumps({"ok": False, "errore": f"Non trovato: {e.args[0] if e.args else ''}"}, ensure_ascii=False)
+    except ValueError as e:
+        return json.dumps({"ok": False, "errore": str(e)}, ensure_ascii=False)
+
+
+def controlla_argomenti(funzione, comando, argomenti, *prima):
+    try:
+        inspect.signature(funzione).bind(*prima, **argomenti)
+    except TypeError as e:
+        raise ValueError(f"Argomenti sbagliati per {comando}: {e}") from None
+
+
+def risposta(dati, salva_dopo):
+    return json.dumps({"ok": True, "dati": dati, "salva": salva_dopo}, ensure_ascii=False)

@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Basketball All Along">
+  <title>Basketball All Along</title>
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="preconnect" href="https://fonts.googleapis.com" crossorigin>
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <!-- crossorigin: il foglio arriva con CORS e il service worker lo può tenere per l'uso senza rete -->
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" crossorigin>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- avvio: il pallone mentre si caricano Python, giocatori e tecnici -->
+  <div id="avvio" class="avvio" role="status" aria-label="Basketball All Along, caricamento">
+    <div id="avvio-logo" class="avvio-logo"></div>
+    <div class="avvio-barra"><div></div></div>
+    <p id="avvio-nota" class="avvio-nota"></p>
+  </div>
+
+  <header id="testata" class="testata" hidden>
+    <div id="stemma"></div>
+    <div class="titolo">
+      <div id="nome-club" class="nome-club"></div>
+      <div id="sottotitolo" class="sottotitolo"></div>
+    </div>
+    <div id="fiducia" class="fiducia" title="Fiducia della proprietà"></div>
+  </header>
+
+  <main id="vista"></main>
+
+  <nav id="schede" class="schede" hidden>
+    <button data-scheda="ufficio" class="attiva"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 21V5a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v16M15 9h4a1 1 0 0 1 1 1v11M3 21h18M8 8h3M8 12h3M8 16h3"/></svg></span>Ufficio</button>
+    <button data-scheda="rosa"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3h1.5a2.5 2.5 0 0 0 5 0H16l.6 3.2a3 3 0 0 0 2.4 2.4V21H5V8.6a3 3 0 0 0 2.4-2.4L8 3ZM9.5 13h5"/></svg></span>Rosa</button>
+    <button data-scheda="mercato"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4 3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7"/></svg></span>Mercato</button>
+    <button data-scheda="lega"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0V4ZM7 6H4a3 3 0 0 0 3 4M17 6h3a3 3 0 0 1-3 4"/></svg></span>Lega</button>
+    <button data-scheda="notizie"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h13v14a2 2 0 0 0 2 2H6a2 2 0 0 1-2-2V5ZM17 9h3v10a2 2 0 0 1-2 2M8 9h5M8 13h5M8 17h3"/></svg></span>Notizie</button>
+  </nav>
+
+  <div id="foglio" class="foglio" hidden>
+    <div class="foglio-sfondo" data-chiudi></div>
+    <div class="foglio-corpo">
+      <button class="foglio-chiudi" data-chiudi aria-label="Chiudi">✕</button>
+      <div id="foglio-contenuto"></div>
+    </div>
+  </div>
+
+  <div id="attesa" class="attesa" hidden>
+    <div class="attesa-box">
+      <div class="palla"></div>
+      <div id="attesa-testo">Un momento…</div>
+      <div id="attesa-barra" class="barra" hidden><div></div></div>
+    </div>
+  </div>
+
+  <div id="avviso" class="avviso" role="alert" hidden></div>
+  <div id="aggiorna" class="aggiorna" role="status" hidden>Nuova versione pronta. <button id="ricarica">Ricarica</button></div>
+  <input type="file" id="file-importa" accept=".baa,application/octet-stream" hidden>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

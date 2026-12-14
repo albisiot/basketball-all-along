@@ -1,0 +1,394 @@
+"""La lega: regole, contesto, dati del catalogo, club, giocatori e tecnici, e la creazione di una carriera nuova
+(SPECIFICA, sezione 4; DEC10). Niente variabili globali: tutto ciò che cambia sta dentro la Lega e si passa come
+parametro; il caso della carriera è un solo random.Random con il seme della carriera.
+
+La creazione è a tappe (PASSI_INIZIALI, scritte una volta sola come i passi della stagione, DEC11): tecnici, staff,
+osservatori, draft iniziale e contratti. nuova() le esegue tutte; l'app si ferma al turno dell'utente (DEC31)."""
+import math
+import random
+import statistics
+from dataclasses import dataclass, field
+
+import allenamento as al
+import cassa as cs
+import club
+import contratti as ct
+import costanti as c
+import direttore as dr
+import draft
+import giocatori as gm
+import intesa as it
+import mercato as mc
+import staff as sf
+import tattica as tt
+import tecnici as tc
+
+
+@dataclass(frozen=True)
+class Regole:
+    """Impostazioni della carriera, scelte all'inizio e mai cambiate."""
+    squadre: int = c.SQUADRE_BASE
+    lotteria: bool = True
+    giri_annuali: int = 2
+    livello: str = "Normale"     # difficoltà: competenza media dei direttori del computer
+    motore: bool = False         # partite giocate dal motore; False = risultati estratti dalla forza (LEG018)
+    tetto: str = ct.NBA          # modo del tetto ingaggi (DEC04, LEG085)
+    esonero: bool = True         # la proprietà può esonerare l'utente (LEG042)
+
+    def __post_init__(self):
+        if (not c.SQUADRE_MINIME <= self.squadre <= c.SQUADRE_MASSIME
+                or (self.squadre - c.SQUADRE_MINIME) % c.PASSO_SQUADRE):
+            raise ValueError(f"squadre: da {c.SQUADRE_MINIME} a {c.SQUADRE_MASSIME} a passi di {c.PASSO_SQUADRE}")
+        if self.livello not in dr.LIVELLI:
+            raise ValueError(f"livello sconosciuto: {self.livello}")
+        if self.tetto not in ct.TETTI:
+            raise ValueError(f"tetto sconosciuto: {self.tetto}")
+
+    @property
+    def cassa(self):
+        """Entrata, massimo e scala della cassa per il modo del tetto (LEG090)."""
+        return cs.parametri(self.tetto)
+
+
+@dataclass
+class Contesto:
+    """Valori della carriera che cambiano nel tempo: tra gli altri il riferimento degli stipendi e il tetto."""
+    stagione: int = 1
+    passo: int = 0                       # indice del prossimo passo della stagione
+    soglie_tecnici: tuple = (0.0, 0.0, 0.0)
+    medie_filosofia: dict = field(default_factory=dict)
+    medie_tendenze: dict = field(default_factory=dict)   # posizione → {TNDnnn: media del catalogo} (LEG067)
+    medie_tre: dict = field(default_factory=dict)        # posizione → media di TR3 del catalogo (LEG076)
+    riferimento: float = 70.0            # RIF: forza media delle rotazioni, aggiornata ogni estate (LEG083)
+    tetto: float = math.inf              # tetto ingaggi della stagione (LEG085)
+    media_tecnici: float = 70.0          # indice medio dei tecnici del catalogo, per i loro stipendi (LEG091)
+
+
+@dataclass
+class Dati:
+    """Catalogo che la carriera legge e non cambia."""
+    giocatori: dict     # id → {nome, fascia, livello, posizione, secondarie, aree, tendenze, capacita}
+    tecnici: list       # schede calcolate: id, nome, indice, fascia, filosofia, id_giocatore e la scheda del motore
+    pesi_aree: dict     # area → {posizione: peso}
+    dimensioni: dict    # DIMnn → {costante, pesi, tendenza}
+    formule: dict = field(default_factory=dict)    # CAPnnn → (area1, area2, peso): capacità di oggi dal delta
+    compiti: dict = field(default_factory=dict)    # CMPnn → {nome, posizioni, capacita, intervalli, giochi}
+    nazioni: dict = field(default_factory=dict)    # id → tupla delle nazioni del catalogo (intesa, LEG062)
+    compagni: frozenset = frozenset()              # coppie (a, b) con a < b di compagni di squadra veri (LEG062)
+    info: dict = field(default_factory=dict)       # id → nazione, anno, mano, altezza, peso, circuito, squadre (app)
+    info_tecnici: dict = field(default_factory=dict)   # id → nazione, nascita, periodo, stile, note (app)
+    nomi: dict = field(default_factory=dict)       # aree, capacita, tendenze, compiti, dimensioni… → {codice: nome}
+
+    @classmethod
+    def da_pacchetto(cls, p):
+        """Dal contenuto del pacchetto dell'app (SPECIFICA, sezione 3), fatto solo di tipi di base: così il pickle del
+        pacchetto non dipende dai nomi delle classi del motore."""
+        d = p["dati"]
+        return cls(giocatori=p["catalogo"], tecnici=p["tecnici"], pesi_aree=d["pesi_aree"], dimensioni=d["dimensioni"],
+                   formule=d["formule"], compiti=d["compiti"], nazioni=d["nazioni"], compagni=frozenset(d["compagni"]),
+                   info=p.get("info", {}), info_tecnici=p.get("info_tecnici", {}), nomi=p.get("nomi", {}))
+
+
+@dataclass
+class Stagione:
+    """Stato della stagione in corso; a fine stagione il riassunto va nello storico."""
+    numero: int
+    calendario: list = field(default_factory=list)
+    giornata: int = 0
+    risultati: list = field(default_factory=list)
+    obiettivi: dict = field(default_factory=dict)
+    forze_rose: dict = field(default_factory=dict)
+    classifica_meta: list = field(default_factory=list)
+    final_eight: list = field(default_factory=list)   # turni della Final Eight (quelli del tabellone)
+    tabellone_final_eight: object = None              # calendario.Tabellone in corso (DEC31)
+    classifica: list = field(default_factory=list)
+    tabella: dict = field(default_factory=dict)
+    play_in: list = field(default_factory=list)
+    teste_play_in: tuple = ()
+    playoff: list = field(default_factory=list)       # turni dei playoff (quelli del tabellone)
+    tabellone_play_in: object = None                  # calendario.PlayIn in corso
+    tabellone_playoff: object = None                  # calendario.Tabellone in corso
+    campione: int | None = None
+    minutaggi: dict = field(default_factory=dict)
+    rendimenti: dict | None = None     # dal motore partita; None = senza motore (rendimento casuale, LEG017)
+    formazioni: dict = field(default_factory=dict)    # numero → partita.Formazione, solo con il motore
+    chiavi: dict = field(default_factory=dict)        # numero → (disponibili, tecnico, playoff) della formazione
+    forze_formazioni: dict = field(default_factory=dict)  # numero → forza della formazione di oggi (DEC27)
+    migliori: dict = field(default_factory=dict)      # numero → forza della migliore rotazione dei disponibili di oggi
+    forze_gare: dict = field(default_factory=dict)    # numero → [somma delle forze delle formazioni, gare], in
+                                                      #  regular season e solo con il motore (DEC27)
+    forze_disponibili: dict = field(default_factory=dict)   # numero → [somma delle migliori rotazioni, gare]
+    infortuni: list = field(default_factory=list)     # (competizione, squadra, id, causa, gravità, tipo, descrizione,
+                                                      #  durata)
+    squalifiche: list = field(default_factory=list)   # (competizione, squadra, id, giornate)
+    statistiche: dict = field(default_factory=dict)   # competizione → statistiche.Statistiche, solo con il motore
+    in_campo: dict = field(default_factory=dict)      # numero → tattica.InCampo: il tecnico dopo il mandato (LEG068)
+    richieste: dict = field(default_factory=dict)     # numero → {id: tendenze chieste dal tecnico} della formazione
+    record: dict = field(default_factory=dict)        # numero → [vinte, differenza punti] della regular season
+    provvisoria: dict = field(default_factory=dict)   # numero → posizione dopo l'ultima giornata, senza sorteggi
+    mandati: dict = field(default_factory=dict)       # numero → (tattica.Mandato, esito) della stagione
+    discorsi: list = field(default_factory=list)      # (momento, giornata, squadra, tono, variazione del morale)
+    piani: list = field(default_factory=list)         # (competizione, squadra, approccio, giusto) di ogni gara
+    priorita: list = field(default_factory=list)      # (giornata, squadra, priorità, giocatori a riposo)
+    condizioni_stelle: list = field(default_factory=list)   # condizione delle 3 stelle dei club del computer prima
+                                                      #  di ogni gara di regular season (controllo di LEG074)
+    adesioni: list = field(default_factory=lambda: [0.0, 0, 0])   # adesione per giocatore e gara di regular
+                                                      #  season: somma, conteggio, quante sotto −2
+    allenamento: dict = field(default_factory=dict)   # (id, chiave del piano) → settimane pesate (LEG076)
+    intensita: list = field(default_factory=list)     # (competizione, squadra, intensità) di ogni gara (LEG077)
+    fattori: dict = field(default_factory=dict)       # id → (crescita, declino) dell'allenamento (LEG075-LEG076)
+    imparate: list = field(default_factory=list)      # (squadra, id, tipo, posizione o punti di TR3) (LEG076)
+    tasse: dict = field(default_factory=dict)         # numero → (tassa dovuta, crediti mancanti) a inizio stagione
+    finestra: object = None                           # scambi.Finestra aperta (metà stagione o estate), o None
+    quadro: object = None                             # scambi.Quadro della finestra aperta
+    scambi: list = field(default_factory=list)        # (momento, scambio tra club del computer) (LEG095)
+    matricole: set = field(default_factory=set)       # id scelti nel draft annuale della stagione prima
+    premi: dict = field(default_factory=dict)
+    classe: list = field(default_factory=list)
+    ritirati: list = field(default_factory=list)
+    ordine_draft: list = field(default_factory=list)
+    estratte: list = field(default_factory=list)
+    scelte: list = field(default_factory=list)
+    draft: object = None                              # draft.Draft annuale in corso o finito (DEC31)
+    esonero_utente: int | None = None                 # club che l'utente ha lasciato perché esonerato (LEG042)
+    giorno: int = 0                                   # giornate giocate in tutte le competizioni (DEC32)
+    dettagli: dict = field(default_factory=dict)      # chiave della gara → dettaglio, solo con l'utente (DEC32)
+    club_offerti: list = field(default_factory=list)  # club con un direttore nuovo che offrono il posto all'utente
+    conteggi: dict = field(default_factory=dict)
+    problemi: list = field(default_factory=list)
+
+
+@dataclass
+class Lega:
+    regole: Regole
+    seme: int
+    rnd: random.Random
+    contesto: Contesto
+    dati: Dati
+    squadre: list
+    per_numero: dict
+    giocatori: dict           # id → Giocatore, tutto il catalogo
+    liberi: list              # svincolati
+    riserva: list             # non ancora entrati nella lega
+    tecnici: list
+    staff: sf.Mercato = field(default_factory=sf.Mercato)
+    intesa: it.Intesa = field(default_factory=it.Intesa)   # intesa delle coppie e familiarità (LEG062-LEG066)
+    ritirati: set = field(default_factory=set)
+    stagione: Stagione | None = None
+    storico: list = field(default_factory=list)
+    inizio: dict = field(default_factory=dict)   # creazione: ordine del draft iniziale, tappa, turni; poi le scelte
+
+    @property
+    def utente(self):
+        """Il club dell'utente, o None."""
+        return next((s for s in self.squadre if s.utente), None)
+
+
+def crea(regole, dati, seme, utente=None):
+    """Prima tappa di una carriera nuova: giocatori della carriera, club con i direttori, bacino, tecnici del mercato,
+    ordine sorteggiato del draft iniziale, prima entrata della cassa e mercato dello staff. utente: posizione nel draft
+    iniziale del club dell'utente (da 1 a N), o None; il suo direttore è quello dell'utente (LEG040)."""
+    rnd = random.Random(seme)
+    media_tecnici = statistics.fmean(t["indice"] for t in dati.tecnici)
+    ids = sorted(dati.giocatori)
+    profili = gm.profili_medi([dati.giocatori[i] for i in ids], dati.pesi_aree)
+    giocatori = {i: gm.crea(i, dati.giocatori[i], rnd, dati.pesi_aree, profili) for i in ids}
+    for i in ids:
+        giocatori[i].z_pubblico = rnd.gauss(0, 1)
+    nomi = list(c.NOMI_CLUB)
+    rnd.shuffle(nomi)
+    squadre = [club.Squadra(numero=k, nome=nomi[k - 1], direttore=dr.nuovo(rnd, regole.livello))
+               for k in range(1, regole.squadre + 1)]
+    bacino, riserva = draft.estrai_bacino(list(giocatori.values()), rnd)
+    tecnici = tc.iniziali(dati.tecnici, rnd)
+    ordine = list(squadre)
+    rnd.shuffle(ordine)
+    for posizione, s in enumerate(ordine, start=1):
+        s.posizione_iniziale = posizione
+    cs.inizia(squadre, regole.cassa)
+    if utente is not None:
+        if not 1 <= utente <= len(squadre):
+            raise ValueError(f"posizione nel draft: da 1 a {len(squadre)}")
+        u = ordine[utente - 1]
+        u.utente, u.direttore = True, dr.utente()
+        u.conoscenza.seme = f"{seme}|utente"     # DEC32: le stime dell'utente non usano il caso della lega
+    mercato = sf.crea(len(squadre), seme, vietati=[x["nome"] for x in dati.giocatori.values()]
+                      + [t["nome"] for t in dati.tecnici])
+    contesto = Contesto(soglie_tecnici=tc.soglie_fasce(dati.tecnici), medie_filosofia=tc.medie_filosofia(dati.tecnici),
+                        medie_tendenze=tt.medie_tendenze([dati.giocatori[i] for i in ids]),
+                        medie_tre=medie_area([dati.giocatori[i] for i in ids], al.AREA_TRE),
+                        media_tecnici=media_tecnici)
+    turni = [s.numero for s in ordine[::-1]]
+    return Lega(regole=regole, seme=seme, rnd=rnd, contesto=contesto, dati=dati, squadre=squadre,
+                per_numero={s.numero: s for s in squadre}, giocatori=giocatori, liberi=[], riserva=riserva,
+                tecnici=tecnici, staff=mercato,
+                inizio={"ordine": [s.numero for s in ordine], "passo": 0, "bacino": bacino,
+                        "turni_tecnici": list(turni), "turni_staff": list(turni), "draft": None})
+
+
+def ordine_iniziale(lega):
+    return [lega.per_numero[k] for k in lega.inizio["ordine"]]
+
+
+def tecnici_iniziali(lega, fino_all_utente=False):
+    """LEG032, LEG091: i club prendono il tecnico in ordine inverso al primo giro del draft iniziale. Con
+    fino_all_utente si ferma al turno dell'utente (che sceglie da sé). Restituisce True se tutti hanno scelto."""
+    turni = lega.inizio["turni_tecnici"]
+    while turni:
+        s = lega.per_numero[turni[0]]
+        if s.utente and fino_all_utente:
+            return False
+        turni.pop(0)
+        tc.assumi([s], lega.tecnici, lega.rnd, lega.regole.cassa, lega.contesto.media_tecnici)
+    return True
+
+
+def staff_iniziale(lega, fino_all_utente=False):
+    """LEG051, LEG091: poi lo staff, nello stesso ordine. Con fino_all_utente si ferma al turno dell'utente.
+    Restituisce True se tutti hanno scelto."""
+    turni = lega.inizio["turni_staff"]
+    while turni:
+        s = lega.per_numero[turni[0]]
+        if s.utente and fino_all_utente:
+            return False
+        turni.pop(0)
+        sf.iniziali([s], lega.staff, lega.regole.cassa)
+    return True
+
+
+def osservatori(lega):
+    """LEG081: gli incarichi dei capi osservatori sul bacino, prima del draft iniziale."""
+    draft.osservatori_iniziali(ordine_iniziale(lega), lega.inizio["bacino"], lega.rnd, lega.dati.nazioni)
+
+
+def apri_draft_iniziale(lega):
+    if lega.inizio["draft"] is None:
+        lega.inizio["draft"] = draft.apri_iniziale(ordine_iniziale(lega), lega.inizio["bacino"])
+    return lega.inizio["draft"]
+
+
+def draft_iniziale(lega, fino_all_utente=False):
+    """LEG020: draft iniziale a 14 giri, una scelta alla volta. Con fino_all_utente si ferma al turno dell'utente.
+    Restituisce True se è finito."""
+    d = apri_draft_iniziale(lega)
+    while not d.finito:
+        if fino_all_utente and lega.per_numero[d.turno[2]].utente:
+            return False
+        draft.avanza(d, lega.per_numero, lega.rnd)
+    return True
+
+
+def contratti_iniziali(lega):
+    """Fine della creazione: svincolati, prime scelte, scelte del primo draft annuale, riferimento degli stipendi,
+    contratti iniziali e tetto (LEG083, LEG085)."""
+    d = lega.inizio.pop("draft")
+    del lega.inizio["bacino"]
+    lega.liberi = d.candidati.rimasti()
+    lega.inizio["scelte"] = list(d.fatte)
+    lega.inizio["prime_scelte"] = [x[3] for x in d.fatte if x[0] == 1]
+    draft.nuove_scelte(lega.squadre, lega.regole.giri_annuali)
+    lega.contesto.riferimento = mc.riferimento(lega.squadre)
+    mc.contratti_iniziali(lega.squadre, lega.contesto.riferimento, lega.rnd)
+    lega.contesto.tetto = mc.calcola_tetto(lega.squadre, lega.regole.tetto)
+
+
+PASSI_INIZIALI = (
+    ("tecnici", tecnici_iniziali),
+    ("staff", staff_iniziale),
+    ("osservatori", osservatori),
+    ("draft", draft_iniziale),
+    ("contratti", contratti_iniziali),
+)
+NOMI_INIZIALI = tuple(nome for nome, _ in PASSI_INIZIALI)
+
+
+def esegui_inizio(lega, fino=None):
+    """Esegue le tappe della creazione dalla prossima in poi, fino a «fino» compresa o alla fine. Restituisce il nome
+    dell'ultima tappa eseguita, o None se la creazione era già finita."""
+    if fino is not None and fino not in NOMI_INIZIALI:
+        raise ValueError(f"tappa sconosciuta: {fino}")
+    nome = None
+    while lega.inizio.get("passo", len(PASSI_INIZIALI)) < len(PASSI_INIZIALI):
+        nome, passo = PASSI_INIZIALI[lega.inizio["passo"]]
+        passo(lega)
+        lega.inizio["passo"] += 1
+        if nome == fino:
+            break
+    return nome
+
+
+def creata(lega):
+    """Vero quando tutte le tappe della creazione sono fatte."""
+    return lega.inizio.get("passo", len(PASSI_INIZIALI)) >= len(PASSI_INIZIALI)
+
+
+def nuova(regole, dati, seme, utente=None):
+    """Carriera nuova con tutte le tappe: tecnici e poi staff scelti in ordine inverso al primo giro, osservatori,
+    draft iniziale a 14 giri, contratti (LEG020, LEG051, LEG081)."""
+    lega = crea(regole, dati, seme, utente)
+    esegui_inizio(lega)
+    return lega
+
+
+def medie_area(schede, area):
+    """Media di un'area nel catalogo per posizione principale."""
+    somme = {}
+    for s in schede:
+        x = somme.setdefault(s["posizione"], [0.0, 0])
+        x[0] += s["aree"][area]
+        x[1] += 1
+    return {p: v[0] / v[1] for p, v in somme.items()}
+
+
+def controlla(lega):
+    """Problemi delle rose e degli elenchi (vuoto se tutto è in regola)."""
+    problemi = []
+    visti = {}
+    for s in lega.squadre:
+        if not c.ROSA_MINIMA <= len(s.rosa) <= c.ROSA_MASSIMA:
+            problemi.append(f"{s.nome}: {len(s.rosa)} giocatori")
+        for r in c.RUOLI:
+            if s.conta(r) < c.MINIMI[r]:
+                problemi.append(f"{s.nome}: {s.conta(r)} {r.lower()}")
+        for g in s.rosa:
+            if g.id in visti:
+                problemi.append(f"{g.id} in due rose")
+            visti[g.id] = s.numero
+            if g.squadra != s.numero:
+                problemi.append(f"{g.id}: squadra {g.squadra} invece di {s.numero}")
+            if g.ritirato or g.id in lega.ritirati:
+                problemi.append(f"{g.id} ritirato in rosa")
+        if s.tecnico is not None and (s.tecnico.squadra != s.numero or s.tecnico.stato != tc.SQUADRA):
+            problemi.append(f"{s.nome}: tecnico {s.tecnico.id} in uno stato sbagliato")
+        for ruolo, p in s.staff.items():
+            if p.ruolo != ruolo or p.squadra != s.numero or p.stato != sf.SQUADRA or p.contratto is None:
+                problemi.append(f"{s.nome}: staff {p.id} in uno stato sbagliato")
+        in_rosa = {g.id for g in s.rosa}
+        if len(s.piani) > al.POSTI or any(gid not in in_rosa for gid in s.piani):
+            problemi.append(f"{s.nome}: piani di allenamento fuori posto")
+        senza = [g.id for g in s.rosa if g.contratto is None or g.contratto.anni <= 0]
+        if senza:
+            problemi.append(f"{s.nome}: {len(senza)} giocatori senza contratto")
+        if s.cassa < -1e-9:
+            problemi.append(f"{s.nome}: cassa sotto zero")
+        if any(x.contratto is None for x in cs.persone(s)):
+            problemi.append(f"{s.nome}: tecnico o staff senza contratto")
+    for nome, elenco in (("svincolati", lega.liberi), ("riserva", lega.riserva)):
+        for g in elenco:
+            if g.id in visti:
+                problemi.append(f"{g.id} in rosa e tra {nome}")
+            if g.ritirato or g.id in lega.ritirati:
+                problemi.append(f"{g.id} ritirato tra {nome}")
+            if g.squadra is not None:
+                problemi.append(f"{g.id} tra {nome} con una squadra")
+            if g.contratto is not None:
+                problemi.append(f"{g.id} tra {nome} con un contratto")
+    if len({g.id for g in lega.liberi} | {g.id for g in lega.riserva}) != len(lega.liberi) + len(lega.riserva):
+        problemi.append("giocatori ripetuti tra svincolati e riserva")
+    occupati = [p for p in lega.staff.persone if p.stato == sf.SQUADRA]
+    if len(occupati) != sum(len(s.staff) for s in lega.squadre):
+        problemi.append("staff occupato fuori dai club")
+    in_squadra = [t for t in lega.tecnici if t.stato == tc.SQUADRA]
+    if len({t.squadra for t in in_squadra}) != len(in_squadra):
+        problemi.append("due tecnici nella stessa squadra")
+    return problemi

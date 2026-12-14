@@ -1,0 +1,1437 @@
+"""La stagione come elenco di passi con un nome (DEC11; SPECIFICA, sezione 4, «Ordine delle fasi di una
+stagione»). L'ordine è scritto solo qui: la simulazione senza utente esegue tutti i passi, l'app (gioco.py) si ferma
+dove decide l'utente (DEC31). Con Regole.motore le gare le gioca il motore partita, altrimenti si estraggono dalla
+forza.
+
+I passi lunghi si possono giocare a pezzi: le giornate (gioca_giornate), i turni della Final Eight
+(giornata_final_eight), le giornate di play-in e playoff (giornata_playoff), le scelte del draft annuale
+(scelta_draft). Il passo poi finisce quello che resta, con le stesse funzioni.
+
+Le finestre di scambi (metà stagione ed estate) si aprono nel loro passo e si chiudono al passo dopo: in mezzo l'app
+lascia all'utente proposte, controproposte e proposte ricevute (funzioni della sezione «mercato e scambi»). Il
+computer non decide per il club dell'utente esoneri, tecnico, staff, piani, intensità, mandato, discorsi, priorità,
+rinnovi e offerte: le funzioni dell'utente stanno nelle sezioni di ogni sistema.
+
+Le funzioni che riassumono la stagione (riassunto) non applicano regole. In una carriera con l'utente ogni gara lascia
+il suo dettaglio per l'app (registra_gara, DEC32); la simulazione senza utente non ne tiene.
+"""
+import statistics
+
+import allenamento as al
+import calendario as cal
+import cassa as cs
+import club
+import conoscenza as cn
+import contratti as ct
+import costanti as c
+import direttore as dr
+import draft
+import formazione as fm
+import giocatori as gm
+import intesa as it
+import lega as lg
+import mercato as mc
+import partita as pt
+import salute as sl
+import scambi as sc
+import staff as sf
+import statistiche as sts
+import tattica as tt
+import tecnici as tc
+
+# competizioni di cui si tengono le statistiche quando gioca il motore
+REGULAR, FINAL_EIGHT, PLAY_IN, PLAYOFF, FINALI = "regular", "final_eight", "play_in", "playoff", "finali"
+# DEC32: dettagli delle gare per l'app
+CRONACHE_UTENTE = 10       # gare dell'utente che tengono cronaca e andamento (le altre il tabellino)
+VOCI_TABELLINO = ("minuti", "punti", "t2f", "t2t", "t3f", "t3t", "tlf", "tlt", "rimbalzi_offensivi",
+                  "rimbalzi_difensivi", "assist", "recuperi", "stoppate", "palle_perse", "falli", "piu_meno",
+                  "valutazione")
+# LEG074: posizioni dopo le quali cambia qualcosa (playoff diretti, play-in)
+TAGLI = (cal.DIRETTE_PLAYOFF, cal.DIRETTE_PLAYOFF + 4)
+SQUADRE_PLAYOFF = cal.DIRETTE_PLAYOFF + 4      # parlano prima dei playoff le squadre fino alla decima
+DURATE_UTENTE = (1, 2, 3)                       # LEG032, LEG051: stagioni dei contratti di tecnico e staff dell'utente
+# LEG069: errore del direttore nel prevedere l'effetto di una richiesta, con competenza 0 (punti di valore)
+ERRORE_MANDATO = 0.8
+QUINTETTI_MANDATO = ("Classico", "Piccolo", "Due lunghi")   # «Senza ruoli» lo sceglie solo il tecnico
+SENSO_UNICO = 1.0          # controllo: uno scambio è a senso unico se un club ci perde più di 1 punto con i valori veri
+
+
+def numeri(lega):
+    return [s.numero for s in lega.squadre]
+
+
+def forze(lega):
+    """Forza di gara: rotazione della stagione più l'effetto del tecnico di oggi (LEG018, LEG030)."""
+    return {s.numero: s.rotazione.forza + tc.effetto(s.tecnico) for s in lega.squadre}
+
+
+def tecnico_in_panchina(lega, s):
+    """Il tecnico del club o, se manca, il traghettatore (LEG030, LEG034)."""
+    return s.tecnico or tc.traghettatore(lega.contesto.medie_filosofia, lega.dati.dimensioni)
+
+
+def preparazione(lega, s):
+    """LEG052: preparazione combinata del tecnico in panchina e del preparatore."""
+    return sl.preparazione(tecnico_in_panchina(lega, s).competenze.get("preparazione_fisica", sl.CENTRO_STAFF),
+                           sf.valore(s, sf.PREPARATORE, "prevenzione"))
+
+
+def disponibili(s, squalifiche):
+    """LEG061: chi può giocare la gara; se restano meno di 5 giocatori, giocano anche gli squalificati e poi gli
+    infortunati che rientrano prima."""
+    pronti = [g for g in s.rosa if sl.disponibile(g, squalifiche)]
+    if len(pronti) < c.IN_CAMPO:
+        altri = sorted((g for g in s.rosa if g not in pronti), key=lambda g: (g.salute.fuori, g.id))
+        pronti += altri[:c.IN_CAMPO - len(pronti)]
+    return pronti
+
+
+def in_campo(lega, s):
+    """LEG068: il tecnico in panchina com'è dopo il mandato del club; si rifà quando cambia il tecnico o il mandato,
+    e con lui la formazione."""
+    st = lega.stagione
+    tecnico = tecnico_in_panchina(lega, s)
+    x = st.in_campo.get(s.numero)
+    if x is None or x.tecnico.id != tecnico.id:
+        x = st.in_campo[s.numero] = tt.applica_mandato(tecnico, s.mandato)
+        st.chiavi.pop(s.numero, None)
+        if s.mandato is not None and s.mandato.richieste():
+            st.mandati[s.numero] = (s.mandato, x.esito)
+    return x
+
+
+def richieste_formazione(lega, f, tecnico):
+    """LEG067: le tendenze che il tecnico chiede a ognuno, nel suo posto (o nella sua posizione) e nel suo compito."""
+    regole, compiti, medie = lega.dati.dimensioni, lega.dati.compiti, lega.contesto.medie_tendenze
+    return {x.id: tt.richieste(x.posto or x.posizione, x.compito, tecnico.dimensioni, regole, compiti, medie)
+            for x in f.giocatori}
+
+
+def formazione_gara(lega, s, competizione, playoff, priorita=tt.NORMALE):
+    """LEG061, LEG074: la formazione della gara, con i soli disponibili meno chi riposa per la priorità (solo in
+    regular season); con priorità massima, minuti da playoff. Si rifà solo quando cambiano i giocatori, il tecnico o
+    il tipo di gara. Energia, bonus e rischio di ogni giocatore vengono dalla sua salute; al bonus si aggiungono
+    adesione (LEG067) e morale (LEG072); la formazione riceve l'intesa delle coppie (LEG064)."""
+    st = lega.stagione
+    pronti = disponibili(s, competizione != FINAL_EIGHT)
+    riposano = tt.a_riposo(pronti, priorita) if competizione == REGULAR else []
+    if riposano:
+        pronti = [g for g in pronti if g not in riposano]
+    campo = in_campo(lega, s)
+    tecnico = campo.tecnico
+    lunghi = playoff or priorita == tt.MASSIMA
+    chiave = (tuple(g.id for g in pronti), tecnico.id, lunghi)
+    if st.chiavi.get(s.numero) != chiave:
+        f = st.formazioni[s.numero] = fm.prepara(s.nome, pronti, tecnico, lega.dati, lunghi, campo.giovani)
+        st.richieste[s.numero] = richieste_formazione(lega, f, tecnico)
+        st.forze_formazioni[s.numero] = fm.forza(f)
+        st.migliori[s.numero] = c.rotazione(pronti, lambda g: g.valore).forza
+        st.chiavi[s.numero] = chiave
+    f = st.formazioni[s.numero]
+    richieste, comp, morale = st.richieste[s.numero], tecnico.competenze, tt.effetto_morale(s.morale)
+    for x in f.giocatori:
+        g = lega.giocatori[x.id]
+        x.energia, bonus, x.rischio, x.recidiva = sl.per_la_gara(g)
+        x.tendenze = g.tendenze_attuali()
+        riduzione = it.riduzione_stile(it.familiarita_con(lega.intesa, x.id, tecnico.id))
+        adesione = tt.adesione(x.tendenze, richieste[x.id], comp, riduzione, campo.dissonanza)
+        x.bonus = bonus + adesione + morale
+        if competizione == REGULAR:
+            st.adesioni[0] += adesione
+            st.adesioni[1] += 1
+            st.adesioni[2] += adesione < -2.0
+    f.intesa = it.per_la_formazione(lega.intesa, [x.id for x in f.giocatori], lega.dati)
+    f.prevenzione = sl.prevenzione(preparazione(lega, s))
+    if competizione == REGULAR and (priorita != tt.NORMALE or riposano):
+        st.priorita.append((st.giornata + 1, s.numero, priorita, len(riposano)))
+    if competizione == REGULAR:
+        for somme, forza in ((st.forze_gare, st.forze_formazioni), (st.forze_disponibili, st.migliori)):
+            somma = somme.setdefault(s.numero, [0.0, 0])
+            somma[0] += forza[s.numero]
+            somma[1] += 1
+        st.conteggi["gare_squadra"] = st.conteggi.get("gare_squadra", 0) + 1
+        st.conteggi["assenze_infortunio"] = (st.conteggi.get("assenze_infortunio", 0)
+                                             + sum(1 for g in s.rosa if g.salute.fuori > 0))
+    return f
+
+
+def dopo_gara(lega, s, tabellino, competizione):
+    """Dopo ogni gara della squadra: salute (LEG053-LEG058, con l'intensità degli allenamenti, LEG077) e disciplina
+    (LEG060)."""
+    st = lega.stagione
+    f = st.formazioni[s.numero]
+    carico = al.intensita(s.intensita)
+    eventi = sl.dopo_gara(s.rosa, {i: r["minuti"] for i, r in tabellino.items()},
+                          {i for i, r in tabellino.items() if r["infortunio"]},
+                          pt.intensita_difesa(f.dimensioni, f.difesa), preparazione(lega, s),
+                          sf.valore(s, sf.MEDICO, "riabilitazione"), sf.valore(s, sf.MEDICO, "diagnosi"), lega.rnd,
+                          squalifiche=competizione != FINAL_EIGHT, recupero=carico.recupero,
+                          allenamento=carico.allenamento)
+    st.infortuni += [(competizione, s.numero) + e for e in eventi]
+    conta = None if competizione == FINAL_EIGHT else "regular" if competizione == REGULAR else "playoff"
+    for i, r in tabellino.items():
+        if r["tecnici"] or r["flagrante_grave"]:
+            giornate = sl.disciplina(lega.giocatori[i], r["tecnici"], r["flagrante_grave"], conta, lega.rnd)
+            if giornate:
+                st.squalifiche.append((competizione, s.numero, i, giornate))
+
+
+def gare(lega, competizione, playoff=False):
+    """La funzione che gioca una gara della competizione: gioca(casa, ospite, neutro, turno) → (punti di casa, punti
+    dell'ospite, supplementari). Con il motore ogni partita ha un seme estratto dal caso della lega, le formazioni
+    tengono conto di infortuni e squalifiche, il tabellino va nelle statistiche e poi nella salute; senza, il
+    risultato si estrae dalla forza (LEG018)."""
+    if not lega.regole.motore:
+        return cal.da_forze(forze(lega), lega.rnd)
+    st = lega.stagione
+    registro = lega.utente is not None
+
+    def gioca(casa, ospite, neutro=False, turno=None):
+        a, b = lega.per_numero[casa], lega.per_numero[ospite]
+        campo = 0.0 if neutro else cal.FATTORE_CAMPO / cal.PUNTI_PER_FORZA
+        pa = pb = tt.NORMALE
+        if competizione == REGULAR:
+            prevista = forza_gara(lega, a) - forza_gara(lega, b) + campo
+            pa, pb = priorita_gara(lega, a, b, prevista), priorita_gara(lega, b, a, -prevista)
+        for s in (a, b):
+            st.intensita.append((competizione, s.numero, intensita_gara(lega, s, competizione)))
+        fa = formazione_gara(lega, a, competizione, playoff, pa)
+        fb = formazione_gara(lega, b, competizione, playoff, pb)
+        diff = forza_formazione(lega, a) - forza_formazione(lega, b) + campo
+        for f, s, d in ((fa, a, diff), (fb, b, -diff)):
+            approccio, giusto, f.bonus, f.ritmo = tt.piano_partita(st.in_campo[s.numero].tecnico.competenze, d,
+                                                                    lega.rnd)
+            st.piani.append((competizione, s.numero, approccio, giusto))
+        esito = pt.gioca_partita(fa, fb, lega.rnd.getrandbits(32), neutro=neutro, playoff=playoff, registro=registro)
+        if registro:
+            registra_gara(lega, competizione, casa, ospite, esito, turno)
+        sts.registra(st.statistiche.setdefault(competizione, sts.Statistiche()), esito, casa, ospite)
+        if competizione == PLAYOFF and turno == cal.TURNI_PLAYOFF[-1]:
+            sts.registra(st.statistiche.setdefault(FINALI, sts.Statistiche()), esito, casa, ospite)
+        dopo_gara(lega, a, esito.tabellino[0], competizione)
+        dopo_gara(lega, b, esito.tabellino[1], competizione)
+        attesa = cal.probabilita_vittoria(diff, neutro=True)
+        vinta = esito.punti[0] > esito.punti[1]
+        a.morale = tt.dopo_gara(a.morale, vinta, attesa)
+        b.morale = tt.dopo_gara(b.morale, not vinta, 1.0 - attesa)
+        st.conteggi["cambi_difesa"] = (st.conteggi.get("cambi_difesa", 0) + esito.squadre[0]["cambi_difesa"]
+                                       + esito.squadre[1]["cambi_difesa"])
+        if competizione == REGULAR:
+            for tabellino in esito.tabellino:
+                it.registra(lega.intesa, {i: r["minuti"] for i, r in tabellino.items()})
+        return esito.punti[0], esito.punti[1], esito.supplementari
+    return gioca
+
+
+def chiave_gara(lega, competizione, casa, ospite, turno=None):
+    """DEC32: la chiave di una gara per l'app, prima di giocarla: r<giornata>-<casa>-<ospite> in regular season,
+    f<turno>-<casa>-<ospite> nella Final Eight, i<gara>-<casa>-<ospite> nel play-in (1 la 7-8, 2 la 9-10, 3 l'ottavo
+    posto), p<turno>-<alta>-<bassa>-<gara> nei playoff, con alta la meglio piazzata."""
+    st = lega.stagione
+    if competizione == REGULAR:
+        return f"r{st.giornata + 1}-{casa}-{ospite}"
+    if competizione == FINAL_EIGHT:
+        return f"f{len(st.tabellone_final_eight.turni)}-{casa}-{ospite}"
+    if competizione == PLAY_IN:
+        return f"i{cal.TURNI_PLAY_IN.index(turno) + 1}-{casa}-{ospite}"
+    t = st.tabellone_playoff
+    s = next(s for s in t.turno if {s.alta, s.bassa} == {casa, ospite})
+    return f"{chiave_serie(t, s)}-{len(s.gare) + 1}"
+
+
+def chiave_serie(t, s):
+    """DEC32: p<turno>-<alta>-<bassa> per una serie dei playoff."""
+    turno = next(k for k, serie in enumerate(t.turni, start=1) if s in serie)
+    return f"p{turno}-{s.alta}-{s.bassa}"
+
+
+def registra_gara(lega, competizione, casa, ospite, esito, turno=None):
+    """DEC32: il dettaglio di una gara per l'app (solo nelle carriere con l'utente, non applica regole). Si tengono
+    tabellino e statistiche di tutte le gare dell'utente nella stagione e di tutte quelle dell'ultima giornata;
+    cronaca e andamento delle ultime 10 gare dell'utente e di tutte quelle dell'ultima giornata."""
+    st = lega.stagione
+    u = lega.utente
+    mia = u is not None and u.numero in (casa, ospite)
+    for k, d in list(st.dettagli.items()):
+        if not d["utente"] and d["giorno"] < st.giorno:
+            del st.dettagli[k]
+    mie = [d for d in st.dettagli.values() if d["utente"] and d["cronaca"] is not None]
+    for d in mie[:max(0, len(mie) + mia - CRONACHE_UTENTE)]:
+        if d["giorno"] < st.giorno:
+            d["cronaca"] = d["andamento"] = None
+    st.dettagli[chiave_gara(lega, competizione, casa, ospite, turno)] = {
+        "competizione": competizione, "giorno": st.giorno, "casa": casa, "ospite": ospite, "utente": mia,
+        "punti": tuple(esito.punti), "parziali": [tuple(p) for p in esito.parziali],
+        "supplementari": esito.supplementari,
+        "squadre": tuple(tuple(s[v] for v in pt.VOCI_SQUADRA) for s in esito.squadre),
+        "tabellino": tuple(tuple((i, r["titolare"], *(r[v] for v in VOCI_TABELLINO), bool(r["infortunio"]),
+                                  bool(r["espulso"])) for i, r in t.items()) for t in esito.tabellino),
+        "cronaca": esito.cronaca, "andamento": esito.andamento}
+
+
+def forza_gara(lega, s):
+    """Forza prevista prima della gara: rotazione della stagione più l'effetto del tecnico (LEG018, LEG030)."""
+    return s.rotazione.forza + tc.effetto(s.tecnico)
+
+
+def forza_formazione(lega, s):
+    """Forza dei giocatori della gara più l'effetto del tecnico in panchina (per il piano partita e il morale)."""
+    return lega.stagione.forze_formazioni[s.numero] + tc.effetto(lega.stagione.in_campo[s.numero].tecnico)
+
+
+def priorita_gara(lega, s, avversario, diff):
+    """LEG074: la priorità della gara: quella scelta dall'utente, o quella del direttore del computer."""
+    if s.utente:
+        return s.priorita
+    st = lega.stagione
+    stelle = sorted(disponibili(s, True), key=lambda g: (-g.valore, g.id))[:tt.STELLE]
+    st.condizioni_stelle += [g.salute.condizione for g in stelle]
+    return tt.priorita_computer(s.direttore.competenza, st.provvisoria.get(s.numero, 0),
+                                st.provvisoria.get(avversario.numero, 0), TAGLI, len(st.calendario) - st.giornata,
+                                diff, any(tt.stella_stanca(g) for g in stelle), lega.rnd)
+
+
+def scegli_priorita(s, priorita):
+    """LEG074: la priorità dell'utente per le prossime gare di regular season."""
+    if priorita not in tt.PRIORITA:
+        raise ValueError(f"priorità sconosciuta: {priorita}")
+    s.priorita = priorita
+
+
+# ---------------------------------------------------------------- intesa, mandato e discorsi
+
+def allinea_intesa(lega, estate=False):
+    """LEG062, LEG065: coppie dei club e familiarità con il tecnico in panchina, come sono ora. D'estate gli
+    svincolati tengono coppie e familiarità finché non trovano un club: chi rifirma con il club di prima non perde
+    niente; a inizio stagione chi è ancora svincolato le lascia, come chi cambia club."""
+    liberi = {g.id for g in lega.liberi} if estate else frozenset()
+    it.allinea(lega.intesa, [(s.numero, [g.id for g in s.rosa]) for s in lega.squadre],
+               {s.numero: tecnico_in_panchina(lega, s).id for s in lega.squadre}, lega.dati, liberi)
+
+
+def settimana(lega):
+    """LEG063, LEG065, LEG066: fine della giornata: le tendenze di chi è nella formazione si spostano verso quelle
+    chieste dal tecnico, poi crescono intesa e familiarità; la settimana in rosa vale secondo l'intensità degli
+    allenamenti (LEG077)."""
+    st = lega.stagione
+    fattori, qi = {}, {}
+    for s in lega.squadre:
+        comp = in_campo(lega, s).tecnico.competenze
+        pratica = al.intensita(s.intensita).pratica
+        fattori[s.numero] = (comp.get("comunicazione", 50.0), comp.get("insegnamento_tattico", 50.0), pratica)
+        richieste = st.richieste.get(s.numero, {})
+        for g in s.rosa:
+            qi[g.id] = g.aree["QI"] + g.delta_aree()["QI"]
+            if g.id in richieste:
+                it.adatta(g, richieste[g.id], it.pratica(lega.intesa, g.id, pratica), fattori[s.numero][1])
+    it.settimana(lega.intesa, fattori, qi)
+
+
+def valore_formazione(lega, s, campo):
+    """LEG069: valore medio della rotazione che il tecnico schiererebbe con la rosa intera, pesato sui minuti: valore
+    nel posto più adesione (senza familiarità né salute)."""
+    f = fm.prepara(s.nome, s.rosa, campo.tecnico, lega.dati, False, campo.giovani)
+    richieste = richieste_formazione(lega, f, campo.tecnico)
+    comp = campo.tecnico.competenze
+    adesione = sum(x.minuti * tt.adesione(x.tendenze, richieste[x.id], comp, 1.0, campo.dissonanza)
+                   for x in f.giocatori)
+    return fm.forza(f) + adesione / c.MINUTI_SQUADRA
+
+
+def mandato_computer(lega, s):
+    """LEG069: il mandato del direttore del computer: più minuti ai giovani se guarda ad almeno 4 stagioni; poi il
+    quintetto tipo e una dimensione, ognuno se il guadagno previsto (con un errore che cala con la competenza)
+    supera 0,1 + 0,8·(1 − competenza/100)."""
+    d, tecnico = s.direttore, tecnico_in_panchina(lega, s)
+    errore = ERRORE_MANDATO * (1.0 - d.competenza / 100.0)
+    soglia = tt.soglia_mandato(d.competenza)
+
+    def valore(m):
+        return valore_formazione(lega, s, tt.applica_mandato(tecnico, m))
+
+    m = tt.Mandato(giovani=d.orizzonte >= tt.ORIZZONTE_GIOVANI and any(g.eta <= tt.ETA_GIOVANI for g in s.rosa))
+    base = valore(m)
+    quintetti = [(valore(tt.Mandato(q, None, m.giovani)) - base + lega.rnd.gauss(0.0, errore), q)
+                 for q in QUINTETTI_MANDATO if q != tecnico.quintetto]
+    guadagno, quintetto = max(quintetti)
+    if guadagno > soglia:
+        m.quintetto = quintetto
+        base = valore(m)
+    dimensioni = [(valore(tt.Mandato(m.quintetto, (dim, verso), m.giovani)) - base + lega.rnd.gauss(0.0, errore),
+                   (dim, verso)) for dim in sorted(tecnico.dimensioni) for verso in (1, -1)]
+    guadagno, dimensione = max(dimensioni)
+    if guadagno > soglia:
+        m.dimensione = dimensione
+    return m
+
+
+def dai_mandato(lega, s, mandato):
+    """LEG068: il mandato dell'utente al tecnico, dalla prossima gara. Restituisce l'esito: richiesta → quota
+    accettata."""
+    s.mandato = mandato
+    if lega.stagione is not None:
+        lega.stagione.in_campo.pop(s.numero, None)
+        return in_campo(lega, s).esito
+    return tt.applica_mandato(tecnico_in_panchina(lega, s), mandato).esito
+
+
+def momento(lega):
+    """LEG073: il momento dei discorsi: girone d'andata, di ritorno o prima dei playoff."""
+    st = lega.stagione
+    if st.giornata >= len(st.calendario):
+        return tt.PRIMA_DEI_PLAYOFF
+    return tt.ANDATA if st.giornata < len(lega.squadre) - 1 else tt.RITORNO
+
+
+def situazione(lega, s):
+    """(distanza dall'obiettivo, gare di regular season che mancano, vicino al limite dell'obiettivo) secondo la
+    classifica provvisoria."""
+    st = lega.stagione
+    posizione = st.provvisoria.get(s.numero, s.direttore.obiettivo[0])
+    return (dr.distanza(s.direttore, posizione), len(st.calendario) - st.giornata,
+            tt.vicino_al_limite(s.direttore.obiettivo, posizione))
+
+
+def puo_parlare(lega, s):
+    """LEG073: se s può parlare alla squadra nel momento di oggi: uno per girone e uno prima dei playoff (per chi li
+    gioca, play-in compreso)."""
+    st = lega.stagione
+    m = momento(lega)
+    if any(x[0] == m and x[2] == s.numero for x in st.discorsi):
+        return False
+    return m != tt.PRIMA_DEI_PLAYOFF or s.numero in st.classifica[:SQUADRE_PLAYOFF]
+
+
+def parla(lega, s, tono):
+    """LEG073: discorso alla squadra nel momento di oggi. Restituisce la variazione del morale, o None se in questo
+    momento non si può parlare."""
+    if tono not in tt.TONI:
+        raise ValueError(f"tono sconosciuto: {tono}")
+    if not puo_parlare(lega, s):
+        return None
+    st = lega.stagione
+    m = momento(lega)
+    distanza, mancano, vicino = situazione(lega, s)
+    delta = tt.discorso(tono, s.morale, distanza, mancano, vicino, in_campo(lega, s).tecnico.competenze, lega.rnd)
+    s.morale = tt.limita(s.morale + delta)
+    st.discorsi.append((m, st.giornata, s.numero, tono, delta))
+    return delta
+
+
+def discorsi_computer(lega):
+    """LEG073 per i club del computer: dalla quarta giornata del girone parlano quando un tono promette molto, o
+    comunque nelle ultime due; prima dei playoff parlano sempre."""
+    st = lega.stagione
+    m, n = momento(lega), len(lega.squadre) - 1
+    nel_girone = st.giornata if m == tt.ANDATA else st.giornata - n
+    if m != tt.PRIMA_DEI_PLAYOFF and nel_girone < tt.ATTESA_DISCORSO:
+        return
+    ultime = m == tt.PRIMA_DEI_PLAYOFF or nel_girone >= n - tt.ULTIME_DEL_GIRONE
+    fatti = {x[2] for x in st.discorsi if x[0] == m}
+    for s in lega.squadre:
+        if s.utente or s.numero in fatti:
+            continue
+        distanza, mancano, vicino = situazione(lega, s)
+        if tt.vuole_parlare(s.morale, distanza, mancano, vicino, ultime):
+            parla(lega, s, tt.tono_computer(s.direttore.competenza, s.morale, distanza, mancano, vicino, lega.rnd))
+
+
+# ---------------------------------------------------------------- allenamento e conoscenza
+
+def insegnamento(lega, s):
+    """Insegnamento tecnico del tecnico in panchina (piani individuali, LEG076)."""
+    return tecnico_in_panchina(lega, s).competenze.get("insegnamento_tecnico", sl.CENTRO_STAFF)
+
+
+def piani_inizio(lega):
+    """LEG076, LEG078: a inizio stagione i club del computer scelgono i piani individuali e ripartono da
+    un'intensità normale; quelli dell'utente perdono i piani che non valgono più."""
+    medie, pesi = lega.contesto.medie_tre, lega.dati.pesi_aree
+    for s in lega.squadre:
+        if s.utente:
+            al.pulisci(s, {g.id: g for g in s.rosa}, medie)
+        else:
+            al.scegli(s, lega.rnd, s.direttore.competenza, medie, pesi, insegnamento(lega, s))
+            s.intensita = al.NORMALE
+
+
+def intensita_gara(lega, s, competizione):
+    """LEG077: prima di ogni gara il tecnico di un club del computer sceglie l'intensità degli allenamenti fino alla
+    gara dopo, guardando i 9 migliori disponibili; quella dell'utente resta la sua."""
+    if s.utente:
+        return s.intensita
+    migliori = sorted(disponibili(s, True), key=lambda g: (-g.valore, g.id))[:al.MIGLIORI]
+    ids = [g.id for g in migliori]
+    coppie = [it.coppia(lega.intesa, a, b, lega.dati) for k, a in enumerate(ids) for b in ids[k + 1:]]
+    media = statistics.fmean(coppie) if coppie else it.BASE
+    s.intensita = al.intensita_computer(tecnico_in_panchina(lega, s), migliori, media, competizione != REGULAR)
+    return s.intensita
+
+
+def piani_settimana(lega):
+    """LEG076: fine della giornata di regular season: ogni piano di chi è in rosa e sano conta una settimana."""
+    st = lega.stagione
+    for s in lega.squadre:
+        if s.piani:
+            al.conta_settimana(st.allenamento, s, al.peso_settimana(insegnamento(lega, s), s.intensita))
+
+
+def scegli_intensita(s, intensita):
+    """LEG077: l'intensità degli allenamenti dell'utente, dalla prossima gara."""
+    if intensita not in al.INTENSITA:
+        raise ValueError(f"intensità sconosciuta: {intensita}")
+    s.intensita = intensita
+
+
+def dai_piano(lega, s, gid, tipo, pos=None):
+    """LEG076: piano individuale dell'utente per un giocatore della sua rosa (al posto di quello che aveva)."""
+    al.assegna(s, lega.giocatori[gid], tipo, lega.contesto.medie_tre, pos)
+
+
+def scegli_incarichi(lega, s, ids):
+    """LEG081: i giocatori che l'utente vuole far osservare a fine stagione (al massimo 20, fuori dalla sua rosa);
+    gli incarichi che restano li sceglie il capo osservatore."""
+    ids = list(dict.fromkeys(ids))
+    if len(ids) > cn.INCARICHI:
+        raise ValueError(f"al massimo {cn.INCARICHI} incarichi")
+    for i in ids:
+        g = lega.giocatori.get(i)
+        if g is None or g.ritirato or g.squadra == s.numero:
+            raise ValueError(f"giocatore da non osservare: {i}")
+    s.incarichi = ids
+
+
+# ---------------------------------------------------------------- mercato e scambi
+
+def quadro_scambi(lega, meta):
+    """LEG093-LEG094: quello che serve alle valutazioni della finestra: scelte previste (a metà stagione dalla
+    classifica, in estate dalla forza delle rose), costo d'inserimento per club (affiatamento della rotazione sopra
+    55, per la parte di stagione che resta, diviso l'orizzonte del direttore) e assenze per infortunio."""
+    st = lega.stagione
+    n = len(lega.squadre)
+    gare = len(st.calendario)
+    if meta:
+        classifica = [lega.per_numero[k] for k in st.classifica_meta]
+        rimaste, frazione, pausa = max(1, gare - st.giornata), sc.FRAZIONE_META, 0
+    else:
+        classifica, rimaste, frazione, pausa = None, gare, 1.0, sl.PAUSA_ESTIVA
+    previsti = sc.prevedi(lega.squadre, lega.regole.giri_annuali, lega.regole.lotteria, classifica)
+    inserimento = {s.numero: sc.INSERIMENTO * max(0.0, affiatamento(lega, s) - sc.AFFIATAMENTO_RIF) * frazione
+                   / sc.orizzonte(s) for s in lega.squadre}
+    assenze = {g.id: min(1.0, (g.salute.fuori - pausa) / rimaste) for s in lega.squadre for g in s.rosa
+               if g.salute.fuori > pausa}
+    return sc.Quadro(modo=lega.regole.tetto, tetto=lega.contesto.tetto, rif=lega.contesto.riferimento,
+                     par=lega.regole.cassa, rnd=lega.rnd, squadre=n, previsti=previsti, inserimento=inserimento,
+                     assenze=assenze, meta=meta)
+
+
+def affiatamento(lega, s):
+    """Intesa media delle coppie della rotazione di oggi (LEG062)."""
+    rot = c.rotazione(s.rosa, lambda g: g.valore)
+    ids = [g.id for g, _ in rot.quintetto] + [g.id for g in rot.riserve]
+    coppie = [it.coppia(lega.intesa, a, b, lega.dati) for k, a in enumerate(ids) for b in ids[k + 1:]]
+    return statistics.fmean(coppie) if coppie else it.BASE
+
+
+def apri_finestra(lega, meta):
+    """LEG095: apre la finestra: scambi tra club del computer (al massimo uno per club), poi le proposte dei club del
+    computer all'utente."""
+    st = lega.stagione
+    massimo = sc.PROPOSTE_META if meta else sc.PROPOSTE_ESTATE
+    q = st.quadro = quadro_scambi(lega, meta)
+    st.finestra = sc.Finestra(massimo=massimo, meta=meta)
+    fatti = sc.tra_computer(q, lega.squadre, massimo)
+    st.scambi += [("meta" if meta else "estate", x) for x in fatti]
+    st.finestra.computer = fatti
+    utenti = [s for s in lega.squadre if s.utente]
+    for u in utenti:
+        sc.proposte_all_utente(q, u, lega.squadre, st.finestra)
+    st.conteggi["scambi_meta" if meta else "scambi_estate"] = len(fatti)
+    if fatti:
+        dopo_scambi(lega, estate=not meta)
+
+
+def dopo_scambi(lega, estate):
+    """Dopo gli scambi: rotazioni e intesa come sono ora."""
+    for s in lega.squadre:
+        s.calcola_rotazione()
+    allinea_intesa(lega, estate)
+
+
+def chiudi_finestra(lega):
+    """Chiude la finestra aperta; se l'utente ha concluso scambi rifà rotazioni e intesa."""
+    st = lega.stagione
+    f = st.finestra
+    if f is None:
+        return
+    f.aperta = False
+    if any(e["accettato"] for e in f.esiti):
+        dopo_scambi(lega, estate=not f.meta)
+    st.finestra = st.quadro = None
+
+
+def momento_mercato(lega):
+    """«meta» tra il passo di metà stagione e il ritorno, «estate» dalle scadenze dei contratti al completamento,
+    altrimenti None (LEG087, LEG095)."""
+    prossimo = NOMI_PASSI[lega.contesto.passo]
+    if prossimo == "ritorno":
+        return "meta"
+    if prossimo in ("draft", "scambi", "svincolati", "completamento"):
+        return "estate"
+    return None
+
+
+def elementi(lega, s, ids, importo=0.0):
+    """Giocatori e scelte del club s dagli id, più i crediti."""
+    scelte = {x.id: x for x in s.scelte}
+    cede = []
+    for i in ids:
+        if i in scelte:
+            cede.append(scelte[i])
+        elif i in lega.giocatori:
+            cede.append(lega.giocatori[i])
+        else:
+            raise ValueError(f"elemento sconosciuto: {i}")
+    return sc.con_crediti(cede, importo)
+
+
+def finestra_aperta(lega):
+    st = lega.stagione
+    if st is None or st.finestra is None or not st.finestra.aperta:
+        raise ValueError("Nessuna finestra di scambi aperta")
+    return st.finestra
+
+
+def proponi_scambio(lega, u, numero, cede, riceve, crediti_dati=0.0, crediti_chiesti=0.0):
+    """LEG092-LEG095: proposta dell'utente u al club «numero»: id di giocatori e scelte che cede e che chiede, e
+    crediti. Restituisce (accettata, motivo, controproposta come (cede, riceve) di id, o None)."""
+    f = finestra_aperta(lega)
+    s = lega.per_numero[numero]
+    accetta, motivo, contro = sc.proponi(lega.stagione.quadro, u, s, elementi(lega, u, cede, crediti_dati),
+                                         elementi(lega, s, riceve, crediti_chiesti), f)
+    if contro is not None:
+        contro = ([x.id for x in contro[0]], [x.id for x in contro[1]])
+    return accetta, motivo, contro
+
+
+def accetta_controproposta(lega, u, numero):
+    """L'utente accetta la controproposta aperta del club «numero»."""
+    f = finestra_aperta(lega)
+    return sc.accetta_controproposta(lega.stagione.quadro, u, lega.per_numero[numero], f)
+
+
+def accetta_proposta(lega, u, indice):
+    """L'utente accetta una delle proposte ricevute dai club del computer nella finestra."""
+    f = finestra_aperta(lega)
+    return sc.accetta_ricevuta(lega.stagione.quadro, u, lega.per_numero, f, indice)
+
+
+def rinnovo_anticipato(lega, s, gid, conferma=True):
+    """LEG087: rinnovo anticipato dell'utente, in estate dopo le scadenze o a metà stagione. Con conferma=False
+    restituisce solo le condizioni. Solleva ValueError se non si può."""
+    quando = momento_mercato(lega)
+    if quando is None:
+        raise ValueError("I rinnovi anticipati si fanno in estate, dopo le scadenze, o a metà stagione")
+    g = lega.giocatori[gid]
+    nuovo, motivo = mc.anticipato(g, s, 2 if quando == "meta" else 1, lega.contesto.stagione, lega.regole.tetto,
+                                  lega.contesto.tetto, lega.contesto.riferimento)
+    if nuovo is None:
+        raise ValueError(motivo)
+    if conferma:
+        mc.rinnova_anticipato(g, nuovo, lega.contesto.stagione)
+    return nuovo
+
+
+def scegli_rinnovi(lega, s, ids):
+    """LEG084: i giocatori in scadenza che l'utente vuole tenere (opzione o prelazione), prima del passo dei
+    contratti."""
+    for i in ids:
+        g = lega.giocatori.get(i)
+        if g is None or g.squadra != s.numero:
+            raise ValueError(f"giocatore non in rosa: {i}")
+    s.rinnovi = {i: True for i in ids}
+
+
+def offri(lega, s, gid, stipendio):
+    """LEG088: offerta dell'utente a uno svincolato per la sessione del mercato (passo 18). La durata dipende dall'età."""
+    g = lega.giocatori.get(gid)
+    if g is None or g.squadra is not None or g not in lega.liberi:
+        raise ValueError(f"non è svincolato: {gid}")
+    if stipendio < ct.MINIMO - 1e-9:
+        raise ValueError(f"lo stipendio minimo è {ct.MINIMO:g}".replace(".", ","))
+    s.offerte[gid] = round(stipendio, 2)
+
+
+def firma_minimo(lega, s, gid):
+    """LEG089: l'utente firma uno svincolato per una stagione al minimo."""
+    g = lega.giocatori[gid]
+    mc.firma_minimo(g, s, lega.regole.tetto, lega.contesto.tetto)
+    lega.liberi.remove(g)
+
+
+def taglia(lega, s, gid):
+    """LEG089: l'utente taglia un giocatore: metà dello stipendio resta nel monte della stagione."""
+    g = lega.giocatori[gid]
+    if g.squadra != s.numero:
+        raise ValueError(f"non è nella rosa: {gid}")
+    lega.liberi.append(club.taglia(s, g))
+
+
+# ---------------------------------------------------------------- tecnico, staff e club dell'utente (DEC31)
+
+def cifra(x):
+    """Crediti scritti all'italiana, con al massimo due decimali."""
+    return f"{round(x, 2):g}".replace(".", ",")
+
+
+def controlla_anni(anni):
+    """LEG032, LEG051: l'utente firma tecnico e staff da 1 a 3 stagioni."""
+    anni = ct.DURATA_TECNICO_IA if anni is None else int(anni)
+    if anni not in DURATE_UTENTE:
+        raise ValueError(f"Il contratto dura da {DURATE_UTENTE[0]} a {DURATE_UTENTE[-1]} stagioni")
+    return anni
+
+
+def controlla_cassa(s, vecchio, nome_vecchio, stipendio):
+    """LEG090-LEG091: si firma solo chi si può pagare, con l'uscita anticipata di chi lascia un contratto in corso
+    (vecchio, o None). Solleva ValueError con quanto serve."""
+    if cs.puo_sostituire(s, vecchio, stipendio):
+        return
+    costo = cs.costo_firma(s, stipendio)
+    uscita = cs.costo_uscita(s, vecchio) if vecchio is not None else 0.0
+    libera = cs.disponibile(s) + (vecchio.stipendio if vecchio is not None and not s.pagata and vecchio.anni > 0
+                                  else 0.0)
+    raise ValueError(f"Cassa insufficiente: servono {cifra(costo + uscita)} crediti"
+                     + (f" (con {cifra(uscita)} di uscita anticipata di {nome_vecchio})" if uscita else "")
+                     + f", disponibili {cifra(libera)}")
+
+
+def in_corso(x):
+    """Il contratto di x (tecnico o staff), se non è scaduto."""
+    return x.contratto if x is not None and x.contratto is not None and not x.contratto.scaduto else None
+
+
+def tecnico_libero(lega, tid):
+    t = next((t for t in lega.tecnici if t.id == tid), None)
+    if t is None or t.stato != tc.LIBERO:
+        raise ValueError("Tecnico non disponibile")
+    return t
+
+
+def prendi_tecnico(lega, s, tid, anni=None):
+    """L'utente prende un tecnico libero per 1-3 stagioni allo stipendio di mercato (LEG091). Chi c'era lascia il
+    posto: con il contratto in corso è un esonero, e il club paga l'uscita (LEG090). A stagione iniziata il nuovo
+    tecnico costa subito metà stipendio e familiarità e intesa si riallineano."""
+    anni = controlla_anni(anni)
+    t = tecnico_libero(lega, tid)
+    vecchio = s.tecnico
+    k = in_corso(vecchio)
+    controlla_cassa(s, k, vecchio.nome if vecchio is not None else "", tc.stipendio(t, lega.contesto.media_tecnici))
+    if vecchio is not None:
+        tc.libera(s, esonero=k is not None)
+    tc.firma(s, t, lega.contesto.media_tecnici, anni)
+    if lega.stagione is not None:
+        allinea_intesa(lega, estate=lega.contesto.passo > NOMI_PASSI.index("playoff"))
+    return t
+
+
+def persona_libera(lega, pid):
+    p = next((p for p in lega.staff.persone if p.id == pid), None)
+    if p is None or p.stato != sf.LIBERO:
+        raise ValueError("Non disponibile")
+    return p
+
+
+def prendi_staff(lega, s, pid, anni=None):
+    """L'utente prende una persona libera dello staff per 1-3 stagioni (LEG051, LEG091); chi c'era nel ruolo lascia
+    il posto, con l'uscita anticipata se il contratto è in corso."""
+    anni = controlla_anni(anni)
+    p = persona_libera(lega, pid)
+    attuale = s.staff.get(p.ruolo)
+    k = in_corso(attuale)
+    controlla_cassa(s, k, attuale.nome if attuale is not None else "", sf.stipendio(p))
+    if k is not None:
+        cs.esci(s, k, f"Uscita anticipata di {attuale.nome}")
+    sf.prendi(s, p, anni)
+    return p
+
+
+def rinnova_scaduto(lega, s, chi, anni=None):
+    """L'utente rinnova il contratto scaduto del tecnico (chi = "tecnico") o di una persona dello staff (chi = il
+    ruolo) allo stipendio di oggi, per 1-3 stagioni, se la cassa lo paga (LEG091)."""
+    anni = controlla_anni(anni)
+    x = s.tecnico if chi == "tecnico" else s.staff.get(chi)
+    if x is None or in_corso(x) is not None:
+        raise ValueError("Il contratto non è scaduto")
+    stipendio = tc.stipendio(x, lega.contesto.media_tecnici) if chi == "tecnico" else sf.stipendio(x)
+    if not cs.accessibile(s, stipendio):
+        raise ValueError(f"Cassa insufficiente: il rinnovo costa {cifra(cs.costo_firma(s, stipendio))} crediti, "
+                         f"disponibili {cifra(cs.disponibile(s))}")
+    if chi == "tecnico":
+        x.contratto = ct.firma_tecnico(stipendio, anni)
+    else:
+        sf.prendi(s, x, anni)
+    return x
+
+
+def lascia_scaduti(s):
+    """Fine delle scelte estive dell'utente: tecnico e staff con il contratto scaduto e non rinnovato se ne vanno.
+    Restituisce chi se ne va."""
+    via = []
+    if s.tecnico is not None and in_corso(s.tecnico) is None:
+        via.append(s.tecnico)
+        tc.libera(s)
+    for ruolo in list(s.staff):
+        if in_corso(s.staff[ruolo]) is None:
+            via.append(s.staff[ruolo])
+            sf.lascia(s, ruolo)
+    return via
+
+
+def lascia_utente(s):
+    """LEG042: il club dell'utente esonerato passa al computer: via le scelte che erano solo dell'utente."""
+    s.utente = False
+    s.conoscenza.seme = None
+    s.rinnovi.clear()
+    s.offerte.clear()
+    s.incarichi = []
+    s.priorita = tt.NORMALE
+
+
+def nuovo_club(lega, numero):
+    """LEG042: dopo l'esonero l'utente riparte da uno dei club che hanno appena cambiato direttore."""
+    st = lega.stagione
+    if st is None or st.esonero_utente is None or numero not in st.club_offerti:
+        raise ValueError("Questo club non ti ha offerto il posto")
+    s = lega.per_numero[numero]
+    s.utente, s.direttore = True, dr.utente()
+    s.conoscenza.seme = f"{lega.seme}|utente|{numero}"   # DEC32
+    st.club_offerti = []
+    return s
+
+
+def completa_utente(lega, s):
+    """LEG089: il computer completa la rosa dell'utente fino ai minimi di ruolo e a 12 giocatori, con il punteggio
+    del draft, e chi arriva firma una stagione al minimo. Restituisce chi è arrivato."""
+    prima = set(g.id for g in s.rosa)
+    lega.liberi, _ = draft.completa_rose([s], lega.liberi, lega.riserva, lega.rnd)
+    mc.completa_contratti([s])
+    return [g for g in s.rosa if g.id not in prima]
+
+
+# ---------------------------------------------------------------- passi
+
+def inizio(lega):
+    """1. Pagamenti della cassa (stipendi di tecnico e staff) e tassa di lusso (LEG086, LEG090), pausa estiva
+    (LEG059), classe del prossimo draft, rotazioni, obiettivi della proprietà, calendario, piani di allenamento
+    (LEG076, LEG078), intesa, morale e mandati. Le matricole sono le scelte del draft annuale della stagione appena
+    finita."""
+    matricole = {x[3] for x in lega.stagione.scelte} if lega.stagione is not None else set()
+    if lega.stagione is not None:
+        for g in [g for s in lega.squadre for g in s.rosa] + lega.liberi:
+            sl.pausa_estiva(g)
+    st = lega.stagione = lg.Stagione(numero=lega.contesto.stagione, matricole=matricole)
+    for s in lega.squadre:
+        cs.paga(s)
+        dovuta = ct.tassa(lega.regole.tetto, lega.contesto.tetto, s.monte())
+        mancano = cs.paga_tassa(s, dovuta)
+        if dovuta > 0:
+            st.tasse[s.numero] = (dovuta, mancano)
+        if mancano > 0:
+            dr.premia(s.direttore, -ct.MALUS_TASSA * mancano)
+    st.classe = draft.estrai_classe(lega.riserva, len(lega.squadre), lega.regole.giri_annuali, lega.rnd)
+    for s in lega.squadre:
+        s.calcola_rotazione()
+    st.forze_rose = {s.numero: s.rotazione.forza for s in lega.squadre}
+    dr.fissa_obiettivi(lega.squadre, lambda s: s.rotazione.forza + tc.effetto(s.tecnico))
+    st.obiettivi = {s.numero: s.direttore.obiettivo for s in lega.squadre}
+    st.calendario = cal.calendario(numeri(lega), lega.rnd)
+    st.record = {s.numero: [0, 0] for s in lega.squadre}
+    piani_inizio(lega)
+    allinea_intesa(lega)
+    for s in lega.squadre:
+        s.morale = tt.MORALE_INIZIO
+        if lega.regole.motore and not s.utente:
+            s.mandato = mandato_computer(lega, s)
+
+
+def gioca_giornate(lega, fino):
+    st = lega.stagione
+    gioca = gare(lega, REGULAR)
+    while st.giornata < fino:
+        st.giorno += 1
+        if lega.regole.motore:
+            discorsi_computer(lega)
+        for casa, ospite in st.calendario[st.giornata]:
+            pc, po, ot = gioca(casa, ospite)
+            st.risultati.append(cal.Risultato(st.giornata + 1, casa, ospite, pc, po, ot))
+            for k, fatti, subiti in ((casa, pc, po), (ospite, po, pc)):
+                st.record[k][0] += fatti > subiti
+                st.record[k][1] += fatti - subiti
+        st.giornata += 1
+        ordine = sorted(st.record, key=lambda k: (-st.record[k][0], -st.record[k][1], k))
+        st.provvisoria = {k: i for i, k in enumerate(ordine, start=1)}
+        piani_settimana(lega)
+        if lega.regole.motore:
+            settimana(lega)
+
+
+def andata(lega):
+    """2. Girone d'andata: giornate 1 … n − 1, poi la classifica di metà stagione."""
+    gioca_giornate(lega, len(lega.squadre) - 1)
+    lega.stagione.classifica_meta = cal.classifica(numeri(lega), lega.stagione.risultati, lega.rnd)[0]
+
+
+def apri_final_eight(lega):
+    st = lega.stagione
+    if st.tabellone_final_eight is None:
+        st.tabellone_final_eight = cal.apri_final_eight(st.classifica_meta)
+        st.final_eight = st.tabellone_final_eight.turni
+    return st.tabellone_final_eight
+
+
+def giornata_final_eight(lega):
+    """Un turno della Final Eight. Restituisce le gare giocate, come (serie, risultato)."""
+    t = apri_final_eight(lega)
+    if not t.finito:
+        lega.stagione.giorno += 1
+    return cal.giornata(t, gare(lega, FINAL_EIGHT))
+
+
+def final_eight(lega):
+    """3. Final Eight (LEG007), un turno alla volta."""
+    st = lega.stagione
+    t = apri_final_eight(lega)
+    while not t.finito:
+        giornata_final_eight(lega)
+    st.problemi += cal.controlla_final_eight(st.final_eight, st.classifica_meta)
+
+
+def meta_stagione(lega):
+    """4. Esoneri dei direttori con pazienza 1 molto sotto l'obiettivo, se il club può pagare l'uscita e un libero
+    (LEG033, LEG090); finestra di scambi (LEG092-LEG095), che si chiude al ritorno. Chi cambia tecnico o giocatori
+    rifà la formazione alla gara dopo (LEG061)."""
+    st = lega.stagione
+    cambiate = []
+    media = lega.contesto.media_tecnici
+    for posizione, k in enumerate(st.classifica_meta, start=1):
+        s = lega.per_numero[k]
+        if (not s.utente and s.tecnico is not None and dr.cambia_tecnico_meta(s.direttore, posizione)
+                and tc.puo_esonerare(s, lega.tecnici, media)):
+            tc.libera(s, esonero=True)
+            tc.assumi([s], lega.tecnici, lega.rnd, lega.regole.cassa, media)
+            cambiate.append(k)
+            if lega.regole.motore and not s.utente:
+                s.mandato = mandato_computer(lega, s)
+    st.conteggi["esoneri_meta"] = len(cambiate)
+    allinea_intesa(lega)
+    apri_finestra(lega, meta=True)
+
+
+def ritorno(lega):
+    """5. Chiusura della finestra di scambi, girone di ritorno e classifica della regular season."""
+    chiudi_finestra(lega)
+    st = lega.stagione
+    gioca_giornate(lega, len(st.calendario))
+    st.classifica, st.tabella = cal.classifica(numeri(lega), st.risultati, lega.rnd)
+    st.provvisoria = {k: i for i, k in enumerate(st.classifica, start=1)}
+    st.conteggi["morale_fine_regular"] = statistics.fmean(s.morale for s in lega.squadre)
+
+
+def apri_playoff(lega):
+    """Prima della prima gara del play-in: i discorsi dei club del computer (LEG073)."""
+    st = lega.stagione
+    if st.tabellone_play_in is None:
+        if lega.regole.motore:
+            discorsi_computer(lega)
+        st.tabellone_play_in = cal.PlayIn(list(st.classifica))
+        st.play_in = st.tabellone_play_in.gare
+    return st.tabellone_play_in
+
+
+def giornata_playoff(lega):
+    """Una giornata di play-in (due in tutto) o di playoff: ogni serie aperta del turno gioca la sua gara dopo
+    (DEC31). Restituisce le gare giocate, come (serie, risultato)."""
+    st = lega.stagione
+    p = apri_playoff(lega)
+    if not playoff_finiti(lega):
+        st.giorno += 1
+    if not p.finito:
+        fatte = cal.giornata_play_in(p, gare(lega, PLAY_IN))
+        if p.finito:
+            st.teste_play_in = (p.settima, p.ottava)
+            st.tabellone_playoff = cal.apri_playoff(st.classifica, p.settima, p.ottava)
+            st.playoff = st.tabellone_playoff.turni
+        return fatte
+    return cal.giornata(st.tabellone_playoff, gare(lega, PLAYOFF, playoff=True))
+
+
+def playoff_finiti(lega):
+    t = lega.stagione.tabellone_playoff
+    return t is not None and t.finito
+
+
+def playoff(lega):
+    """6. Play-in e playoff (LEG008), una giornata alla volta; con il motore, nei playoff formazioni da playoff
+    (minuti più lunghi ai migliori)."""
+    st = lega.stagione
+    apri_playoff(lega)
+    while not playoff_finiti(lega):
+        giornata_playoff(lega)
+    st.campione = st.playoff[-1][0].vincente
+    st.problemi += cal.controlla_playoff(st.play_in, *st.teste_play_in, st.playoff, st.classifica)
+
+
+def salute_e_premi(lega):
+    """7. Segni permanenti degli infortuni gravissimi (LEG059); fiducia della proprietà da Final Eight e playoff
+    (LEG042); con il motore, i premi della stagione (solo per la storia e le notizie)."""
+    st = lega.stagione
+    segnati = [g for g in [g for s in lega.squadre for g in s.rosa] + lega.liberi if g.salute.segni]
+    st.conteggi["segni"] = sum(sl.segni(g) for g in segnati)
+    finale = st.final_eight[-1][0]
+    dr.premia(lega.per_numero[finale.vincente].direttore, dr.PREMIO_FINAL_EIGHT[0])
+    dr.premia(lega.per_numero[finale.perdente].direttore, dr.PREMIO_FINAL_EIGHT[1])
+    for turno in st.playoff:
+        for serie in turno:
+            dr.premia(lega.per_numero[serie.vincente].direttore, dr.PREMIO_SERIE)
+    dr.premia(lega.per_numero[st.campione].direttore, dr.PREMIO_TITOLO)
+    if lega.regole.motore:
+        st.premi = sts.premi(st.statistiche[REGULAR], lega.giocatori, st.matricole)
+        st.premi["mvp_final_eight"] = sts.mvp_squadra(st.statistiche[FINAL_EIGHT], finale.vincente)
+        st.premi["mvp_finali"] = sts.mvp_squadra(st.statistiche[FINALI], st.campione)
+
+
+def rendimenti(lega):
+    """8. Minutaggio della stagione (LEG019) e rendimento (LEG017). Con il motore: minuti giocati in regular season,
+    titolare da metà dei minuti possibili, rotazione da un quarto (LEG014), e rendimento dalla valutazione
+    (statistiche.prestazioni_stagione). Senza motore: i minuti di riferimento della rotazione, e il rendimento si
+    estrae in invecchiamento."""
+    st = lega.stagione
+    if lega.regole.motore:
+        regular = st.statistiche[REGULAR]
+        st.minutaggi = sts.minutaggi(regular, {s.numero: s.rosa for s in lega.squadre})
+        st.rendimenti = sts.prestazioni_stagione(regular, lega.giocatori)
+        return
+    minutaggi = {}
+    for s in lega.squadre:
+        minuti = s.rotazione.minuti()
+        for g in s.rosa:
+            quota = minuti.get(id(g), 0) / c.MINUTI_PARTITA
+            minutaggi[g.id] = (c.TITOLARE if quota >= c.QUOTA_TITOLARE
+                               else c.ROTAZIONE if quota >= c.QUOTA_ROTAZIONE else c.RISERVA_ROSA)
+    lega.stagione.minutaggi = minutaggi
+
+
+def conoscenza(lega):
+    """9. Conoscenza di fine stagione (LEG080), poi i 20 incarichi del capo osservatore (LEG081): prima i giocatori
+    scelti dall'utente, poi i più interessanti della classe del draft. Con il motore «ha giocato» chi è sceso in campo
+    in regular season, senza chi era in una rosa."""
+    st = lega.stagione
+    if lega.regole.motore:
+        hanno_giocato = [lega.giocatori[i] for i, r in sorted(st.statistiche[REGULAR].giocatori.items())
+                         if r["minuti"] > 0]
+    else:
+        hanno_giocato = [g for s in lega.squadre for g in s.rosa]
+    osservati = 0
+    for s in lega.squadre:
+        cn.fine_stagione(s.conoscenza, s.rosa, hanno_giocato, sf.valore(s, sf.ANALISTA, "analisi"), lega.giocatori)
+        scelti = [lega.giocatori[i] for i in s.incarichi if not lega.giocatori[i].ritirato]
+        osservati += sum(1 for g in draft.incarichi(s, st.classe, lega.rnd, lega.dati.nazioni, scelti)
+                         if g in st.classe)
+        s.incarichi = []
+    st.conteggi["incarichi_classe"] = osservati / len(lega.squadre)
+    st.conteggi["conoscenza_classe"] = statistics.fmean(s.conoscenza.livello(g) for s in lega.squadre
+                                                        for g in st.classe)
+    st.conteggi["deviazione_classe"] = statistics.fmean(s.conoscenza.deviazione(g) for s in lega.squadre
+                                                        for g in st.classe)
+
+
+def allenamento(lega):
+    """10. Fattori del tecnico per tutta la rosa (sviluppo e preparazione, LEG075) e piani individuali: crescita,
+    mantenimento, posizioni imparate e tiro da tre (LEG076)."""
+    st = lega.stagione
+    tecnici = {s.numero: al.fattori_tecnico(tecnico_in_panchina(lega, s).competenze.get("sviluppo", sl.CENTRO_STAFF),
+                                            preparazione(lega, s)) for s in lega.squadre}
+    st.fattori, st.imparate = al.fine_stagione(lega.squadre, st.allenamento, len(st.calendario), tecnici,
+                                               lega.giocatori, lega.dati.pesi_aree)
+
+
+def invecchiamento(lega):
+    """11. Crescita, declino (con i fattori dell'allenamento), età e ritiri di chi è in rosa e degli svincolati (la
+    riserva non invecchia)."""
+    st = lega.stagione
+    in_lega = [g for s in lega.squadre for g in s.rosa] + lega.liberi
+    st.ritirati = gm.invecchia(in_lega, st.minutaggi, lega.rnd, st.rendimenti, st.fattori)
+    it.dimentica(lega.intesa, [g.id for g in st.ritirati])
+    for s in lega.squadre:
+        s.conoscenza.dimentica([g.id for g in st.ritirati])
+    for g in st.ritirati:
+        lega.ritirati.add(g.id)
+        if g.squadra is not None:
+            lega.per_numero[g.squadra].rosa.remove(g)
+            g.squadra = None
+    lega.liberi = [g for g in lega.liberi if not g.ritirato]
+
+
+def cassa(lega):
+    """12. Entrata della cassa fino al massimo, stagione nuova da pagare (LEG090); contratti di tecnici e staff con una
+    stagione in meno."""
+    cs.entrata(lega.squadre, lega.regole.cassa)
+    tc.passa_stagione(lega.squadre)
+    sf.passa_stagione(lega.squadre)
+
+
+def tecnici(lega):
+    """13. Schede degli ex giocatori ritirati, età e ritiri, 3 ingressi, giudizio della proprietà ed esoneri,
+    contratti scaduti, assunzioni dalla peggiore in classifica (LEG016, LEG031-LEG033, LEG042)."""
+    st = lega.stagione
+    nuovi = tc.ex_giocatori(st.ritirati, lega.tecnici, lega.contesto.soglie_tecnici, lega.dati.dimensioni,
+                            lega.contesto.medie_filosofia, lega.dati.compiti, lega.rnd)
+    ritirati, entrati_ex = tc.invecchia(lega.tecnici, lega.per_numero, lega.rnd)
+    tc.ingressi(lega.tecnici, lega.rnd)
+    classifica = [lega.per_numero[k] for k in st.classifica]
+    media, par = lega.contesto.media_tecnici, lega.regole.cassa
+    esoneri, cambiati, lasciato = tc.giudizi(classifica, lega.tecnici, lega.regole.livello, lega.rnd, media,
+                                             lega.regole.esonero)
+    if lasciato is not None:
+        lascia_utente(lasciato)
+        st.esonero_utente = lasciato.numero
+        st.club_offerti = [s.numero for s in cambiati if s is not lasciato]
+    computer = [s for s in lega.squadre if not s.utente]
+    rinnovi, separazioni = tc.contratti_scaduti(computer, lega.tecnici, lega.rnd, par, media)
+    senza = [s for s in classifica[::-1] if s.tecnico is None and not s.utente]
+    assunti = tc.assumi(senza, lega.tecnici, lega.rnd, par, media)
+    st.conteggi.update({"tecnici_generati": len(nuovi), "ritiri_tecnici": len(ritirati), "ex_entrati": entrati_ex,
+                        "esoneri": esoneri, "esoneri_direttori": len(cambiati), "rinnovi_tecnici": rinnovi,
+                        "separazioni": separazioni, "assunzioni": assunti})
+
+
+def staff(lega):
+    """14. Staff: età e ritiri, ingressi, contratti scaduti, posti vuoti e cambi a contratto in corso, dal club
+    peggiore in classifica (LEG050-LEG051, LEG091)."""
+    classifica = [lega.per_numero[k] for k in lega.stagione.classifica]
+    lega.stagione.conteggi.update(sf.fine_stagione(classifica, lega.staff, lega.regole.cassa))
+
+
+def contratti(lega):
+    """15. Tetto della stagione dalla media dei monti della stagione finita (LEG085), riferimento degli stipendi
+    (LEG083), contratti con una stagione in meno, scadenze (LEG084) e rinnovi anticipati del computer (LEG087).
+    Ogni passo estivo che sposta giocatori riallinea l'intesa alle rose (LEG062)."""
+    st, cx, modo = lega.stagione, lega.contesto, lega.regole.tetto
+    cx.tetto = mc.calcola_tetto(lega.squadre, modo)
+    cx.riferimento = mc.riferimento(lega.squadre)
+    st.conteggi["monte_finito"] = statistics.fmean(s.monte() for s in lega.squadre)
+    mc.inizio_estate(lega.squadre, lega.liberi)
+    mc.scadenze(lega.squadre, lega.liberi, modo, cx.tetto, cx.riferimento, st.conteggi)
+    mc.rinnovi_anticipati(lega.squadre, modo, cx.tetto, cx.riferimento, lega.rnd, st.conteggi)
+    allinea_intesa(lega, estate=True)
+
+
+def apri_draft(lega):
+    """Lotteria e ordine del draft annuale (LEG022), una volta sola."""
+    st = lega.stagione
+    if st.draft is None:
+        ai_playoff = {s.alta for s in st.playoff[0]} | {s.bassa for s in st.playoff[0]}
+        classifica = [lega.per_numero[k] for k in st.classifica]
+        primo, secondo, estratte = draft.ordine_annuale(classifica, ai_playoff, lega.regole.lotteria, lega.rnd)
+        giri = [primo, secondo][:lega.regole.giri_annuali]
+        st.ordine_draft = [s.numero for s in primo]
+        st.estratte = [s.numero for s in estratte]
+        st.draft = draft.apri_annuale(giri, lega.squadre, st.classe)
+    return st.draft
+
+
+def scelta_draft(lega, gid=None):
+    """La scelta di turno del draft annuale: il giocatore gid, se l'utente lo indica, altrimenti quella del club
+    (LEG023). Restituisce il giocatore scelto, o None se la scelta salta."""
+    d = apri_draft(lega)
+    if d.finito:
+        raise ValueError("Il draft è finito")
+    return draft.avanza(d, lega.per_numero, lega.rnd, lega.giocatori[gid] if gid is not None else None)
+
+
+def draft_annuale(lega):
+    """16. Lotteria e draft annuale (LEG021-LEG024), una scelta alla volta; contratti da esordiente (LEG084)."""
+    st = lega.stagione
+    d = apri_draft(lega)
+    while not d.finito:
+        draft.avanza(d, lega.per_numero, lega.rnd)
+    st.scelte = [x for x in d.fatte if x[3] is not None]
+    non_scelti = d.candidati.rimasti()
+    for numero, (_, _, chi, gid) in enumerate(st.scelte, start=1):
+        mc.contratto_esordiente(lega.giocatori[gid], lega.per_numero[chi], numero, len(st.scelte))
+    if st.scelte:
+        st.conteggi["deviazione_scelte"] = statistics.fmean(
+            lega.per_numero[chi].conoscenza.deviazione(lega.giocatori[gid]) for _, _, chi, gid in st.scelte)
+    lega.liberi += non_scelti
+    draft.nuove_scelte(lega.squadre, lega.regole.giri_annuali)
+    allinea_intesa(lega, estate=True)
+
+
+def scambi(lega):
+    """17. Finestra estiva di scambi (LEG092-LEG095), che si chiude con il mercato degli svincolati."""
+    apri_finestra(lega, meta=False)
+
+
+def svincolati(lega):
+    """18. Chiusura della finestra di scambi, mercato degli svincolati con le offerte dell'utente e i tagli del
+    computer (LEG088-LEG089)."""
+    chiudi_finestra(lega)
+    cx = lega.contesto
+    lega.liberi = mc.svincolati(lega.squadre, lega.liberi, lega.regole.tetto, cx.tetto, cx.riferimento, lega.rnd,
+                                lega.stagione.conteggi)
+    allinea_intesa(lega, estate=True)
+
+
+def completamento(lega):
+    """19. Tagli sopra i 15 e completamento delle rose (LEG025-LEG026), piani che non valgono più tolti (LEG076),
+    riassunto, poi la stagione dopo."""
+    st = lega.stagione
+    ordine = [lega.per_numero[k] for k in st.ordine_draft]
+    tagliati = []
+    for s in ordine:
+        tagliati += draft.taglia_esuberi(s, lega.rnd, lega.liberi)
+    lega.liberi, conte = draft.completa_rose(ordine, lega.liberi, lega.riserva, lega.rnd)
+    mc.completa_contratti(lega.squadre)
+    st.conteggi.update({"tagli": len(tagliati), **conte})
+    for s in lega.squadre:
+        al.pulisci(s, lega.giocatori, lega.contesto.medie_tre)
+    allinea_intesa(lega, estate=True)
+    st.problemi += lg.controlla(lega)
+    lega.storico.append(riassunto(lega))
+    lega.contesto.stagione += 1
+
+
+PASSI = (
+    ("inizio", inizio),
+    ("andata", andata),
+    ("final_eight", final_eight),
+    ("meta_stagione", meta_stagione),
+    ("ritorno", ritorno),
+    ("playoff", playoff),
+    ("salute_e_premi", salute_e_premi),
+    ("rendimenti", rendimenti),
+    ("conoscenza", conoscenza),
+    ("allenamento", allenamento),
+    ("invecchiamento", invecchiamento),
+    ("cassa", cassa),
+    ("tecnici", tecnici),
+    ("staff", staff),
+    ("contratti", contratti),
+    ("draft", draft_annuale),
+    ("scambi", scambi),
+    ("svincolati", svincolati),
+    ("completamento", completamento),
+)
+NOMI_PASSI = tuple(nome for nome, _ in PASSI)
+
+
+def esegui(lega, fino=None):
+    """Esegue i passi dal prossimo in poi, fino al passo «fino» compreso o alla fine della stagione.
+    Restituisce il nome dell'ultimo passo eseguito."""
+    if fino is not None and fino not in NOMI_PASSI:
+        raise ValueError(f"passo sconosciuto: {fino}")
+    while True:
+        nome, passo = PASSI[lega.contesto.passo]
+        passo(lega)
+        lega.contesto.passo = (lega.contesto.passo + 1) % len(PASSI)
+        if nome == fino or lega.contesto.passo == 0:
+            return nome
+
+
+def gioca_stagione(lega):
+    """Tutti i passi che restano della stagione in corso."""
+    return esegui(lega)
+
+
+# ---------------------------------------------------------------- riassunto
+
+def riassunto(lega):
+    """Numeri della stagione per lo storico e per i controlli (non applica regole)."""
+    st = lega.stagione
+    rose = [len(s.rosa) for s in lega.squadre]
+    eta = [g.eta for s in lega.squadre for g in s.rosa]
+    forze_rose = list(st.forze_rose.values())
+    finale = st.playoff[-1][0]
+    tabella = st.tabella
+    vittorie = [tabella[k]["vinte"] / (tabella[k]["vinte"] + tabella[k]["perse"]) for k in st.classifica]
+    # DEC27: col motore la correlazione si misura sulla forza media della formazione che gioca ogni gara di regular
+    # season; senza motore non ci sono assenti né scelte del tecnico e si usa la forza della rosa di inizio stagione
+    def media(somme):
+        return ([somme[k][0] / somme[k][1] for k in st.classifica] if somme
+                else [st.forze_rose[k] + 0.0 for k in st.classifica])
+    formazioni, disponibili = media(st.forze_gare), media(st.forze_disponibili)
+    in_panchina = [s.tecnico for s in lega.squadre if s.tecnico is not None]
+    return {
+        "stagione": st.numero,
+        "campione": st.campione,
+        "finalista": finale.perdente,
+        "final_eight": st.final_eight[-1][0].vincente,
+        "classifica": list(st.classifica),
+        "forze": dict(st.forze_rose),
+        "forza_media": statistics.fmean(forze_rose),
+        "forza_dev": statistics.pstdev(forze_rose),
+        "vittorie_dev": statistics.pstdev(vittorie),
+        "correlazione_inizio": statistics.correlation([st.forze_rose[k] + 0.0 for k in st.classifica], vittorie),
+        "correlazione_disponibili": statistics.correlation(disponibili, vittorie),
+        "correlazione": statistics.correlation(formazioni, vittorie),
+        "eta_media": statistics.fmean(eta),
+        "rosa_min": min(rose), "rosa_max": max(rose), "rosa_media": statistics.fmean(rose),
+        "ritiri": len(st.ritirati),
+        "ritiri_in_rosa": sum(1 for g in st.ritirati if st.minutaggi.get(g.id) is not None),
+        "classe": len(st.classe),
+        "scelte": len(st.scelte),
+        "lotteria": list(st.estratte),
+        "ordine_draft": list(st.ordine_draft),
+        "prima_scelta": st.scelte[0][3] if st.scelte else None,
+        "svincolati": len(lega.liberi),
+        "riserva": len(lega.riserva),
+        "tecnici_liberi": len(tc.liberi(lega.tecnici)),
+        "tecnici_riserva": sum(1 for t in lega.tecnici if t.stato == tc.RISERVA),
+        "senza_tecnico": len(lega.squadre) - len(in_panchina),
+        "indice_panchine": statistics.fmean(tc.indice(s.tecnico) for s in lega.squadre),
+        "ex_in_panchina": sum(1 for t in in_panchina if t.ex_giocatore),
+        "fiducia_media": statistics.fmean(s.direttore.fiducia for s in lega.squadre),
+        "premi": dict(st.premi),
+        "indice_staff": statistics.fmean(sf.indice_club(s) or 0.0 for s in lega.squadre),
+        **partite(st),
+        **salute_stagione(lega),
+        **tattica_stagione(lega),
+        **allenamento_stagione(lega),
+        **mercato_stagione(lega),
+        **st.conteggi,
+        "problemi": list(st.problemi),
+    }
+
+
+def mercato_stagione(lega):
+    """Monti, tetto, tassa, cassa, stipendi e scambi della stagione (a fine estate, dopo il completamento)."""
+    st, cx, modo = lega.stagione, lega.contesto, lega.regole.tetto
+    monti = [s.monte() for s in lega.squadre]
+    casse = [s.cassa for s in lega.squadre]
+    soglia = ct.soglia_tassa(modo, cx.tetto)
+    stipendi = [g.contratto.stipendio for s in lega.squadre for g in s.rosa]
+    scambi_fatti = [x for _, x in st.scambi]
+    return {
+        "tetto": cx.tetto,
+        "riferimento": cx.riferimento,
+        "monte_medio": statistics.fmean(monti),
+        "monte_max": max(monti), "monte_min": min(monti),
+        "sopra_tetto": sum(1 for m in monti if m > cx.tetto + 1e-9),
+        "sopra_soglia": sum(1 for m in monti if m > soglia + 1e-9),
+        "tasse_pagate": len(st.tasse),
+        "tassa_totale": sum(x[0] for x in st.tasse.values()),
+        "tassa_mancante": sum(x[1] for x in st.tasse.values()),
+        "cassa_media": statistics.fmean(casse), "cassa_min": min(casse),
+        "casse_vuote": sum(1 for v in casse if v < 0.5),
+        "stipendio_medio": statistics.fmean(stipendi),
+        "stipendio_max": max(stipendi),
+        "al_minimo": sum(1 for g in (g for s in lega.squadre for g in s.rosa) if g.contratto.stipendio <= ct.MINIMO),
+        "esordienti": sum(1 for s in lega.squadre for g in s.rosa if g.contratto.esordiente),
+        "stipendio_tecnici": statistics.fmean(s.tecnico.contratto.stipendio for s in lega.squadre
+                                              if s.tecnico is not None),
+        "scambi": len(scambi_fatti),
+        "scambi_crediti": sum(1 for x in scambi_fatti if x["crediti"] > 0),
+        "scambi_vero_min": min((min(x["vero_da"], x["vero_a"]) for x in scambi_fatti), default=0.0),
+        "scambi_vero_medio": (statistics.fmean(x["vero_da"] + x["vero_a"] for x in scambi_fatti) / 2
+                              if scambi_fatti else 0.0),
+        "scambi_senso_unico": sum(1 for x in scambi_fatti if min(x["vero_da"], x["vero_a"]) < -SENSO_UNICO),
+    }
+
+
+def allenamento_stagione(lega):
+    """Piani, intensità, fattori dell'allenamento e conoscenza della stagione."""
+    st = lega.stagione
+    tipi = [p.tipo for s in lega.squadre for p in s.piani.values()]
+    regular = [x[2] for x in st.intensita if x[0] == REGULAR]
+    fattori = list(st.fattori.values())
+    livelli = [s.conoscenza.livello(g) for s in lega.squadre for x in lega.squadre if x is not s for g in x.rosa]
+    return {
+        **{f"piani_{t}": tipi.count(t) for t in al.TIPI},
+        "posizioni_imparate": sum(1 for x in st.imparate if x[2] == al.POSIZIONE),
+        "tre_allenato": sum(x[3] for x in st.imparate if x[2] == al.TRE),
+        "fattore_crescita": statistics.fmean(f[0] for f in fattori) if fattori else 1.0,
+        "fattore_declino": statistics.fmean(f[1] for f in fattori) if fattori else 1.0,
+        **{f"intensita_{k}": regular.count(k) / max(1, len(regular)) for k in al.INTENSITA},
+        "conoscenza_avversari": statistics.fmean(livelli) if livelli else 0.0,
+    }
+
+
+def tattica_stagione(lega):
+    """Intesa, adesione, mandati, piano partita, priorità, discorsi e morale della stagione (vuoto senza motore)."""
+    st, x = lega.stagione, lega.intesa
+    if not lega.regole.motore:
+        return {}
+    coppie = list(x.coppie.values())
+    giocatori = [g for s in lega.squadre for g in s.rosa]
+    spostamenti = [abs(v) for g in giocatori for v in g.spostamenti.values()]
+    mandati = list(st.mandati.values())
+    esiti = {k: [e[k] for _, e in mandati if k in e] for k in ("quintetto", "dimensione", "giovani")}
+    regular = [p for p in st.piani if p[0] == REGULAR]
+    riposo = [p for p in st.priorita if p[2] == tt.RIPOSO]
+    stelle = st.condizioni_stelle
+    return {
+        "intesa_media": statistics.fmean(coppie) if coppie else 0.0,
+        "intesa_alta": sum(1 for v in coppie if v >= 50) / max(1, len(coppie)),
+        "familiarita_media": statistics.fmean(x.familiarita.values()) if x.familiarita else 0.0,
+        "spostamento_tendenze": statistics.fmean(spostamenti) if spostamenti else 0.0,
+        "adesione_media": st.adesioni[0] / max(1, st.adesioni[1]),
+        "adesione_bassa": st.adesioni[2] / max(1, st.adesioni[1]),
+        "mandati": len(mandati),
+        **{f"mandati_{k}": len(v) for k, v in esiti.items()},
+        **{f"accettati_{k}": statistics.fmean(v) if v else 0.0 for k, v in esiti.items()},
+        "piano_giusto": sum(p[3] for p in regular) / max(1, len(regular)),
+        "piano_rallenta": sum(p[2] == tt.RALLENTARE for p in regular) / max(1, len(regular)),
+        "piano_accelera": sum(p[2] == tt.ACCELERARE for p in regular) / max(1, len(regular)),
+        "priorita_massima": sum(1 for p in st.priorita if p[2] == tt.MASSIMA),
+        "priorita_riposo": len(riposo),
+        "riposi_stelle": sum(p[3] for p in riposo),
+        "riposi_stanchi": sum(p[3] for p in st.priorita if p[2] == tt.NORMALE),
+        "stelle_condizione": statistics.median(stelle) if stelle else 0.0,
+        "stelle_condizione_1": statistics.quantiles(stelle, n=100)[0] if len(stelle) > 1 else 0.0,
+        "stelle_sotto_95": sum(1 for v in stelle if v < 95.0) / max(1, len(stelle)),
+        "discorsi": len(st.discorsi),
+        "discorso_medio": statistics.fmean(d[4] for d in st.discorsi) if st.discorsi else 0.0,
+        "morale_fine": statistics.fmean(s.morale for s in lega.squadre),
+        "morale_dev": statistics.pstdev(s.morale for s in lega.squadre),
+    }
+
+
+def salute_stagione(lega):
+    """Infortuni e squalifiche della stagione giocata dal motore (vuoto senza motore)."""
+    st = lega.stagione
+    if not lega.regole.motore:
+        return {}
+    giocatori = sum(len(s.rosa) for s in lega.squadre)
+    regular = [x for x in st.infortuni if x[0] == REGULAR]
+    gravi = sum(1 for x in st.infortuni if x[4] in ("grave", "gravissimo"))
+    return {
+        "infortuni": len(st.infortuni),
+        "infortuni_giocatore": len(regular) / giocatori,
+        "indisponibili": st.conteggi.get("assenze_infortunio", 0) / max(1, st.conteggi.get("gare_squadra", 1)),
+        "quota_gravi": gravi / max(1, len(st.infortuni)),
+        "infortuni_partita": sum(1 for x in st.infortuni if x[3] == "partita") / max(1, len(st.infortuni)),
+        "giornate_squalifica": sum(x[3] for x in st.squalifiche),
+        "squalificati": len({x[2] for x in st.squalifiche}),
+    }
+
+
+def partite(st):
+    """Medie a squadra della regular season giocata dal motore (vuoto senza motore)."""
+    regular = st.statistiche.get(REGULAR)
+    if regular is None or not regular.partite:
+        return {}
+    righe = list(regular.giocatori.values())
+    somma = {v: sum(x[v] for x in righe) for v in ("punti", "t3t", "t3f", "tlt", "assist", "palle_perse")}
+    gare_squadra = 2 * regular.partite
+    marcatori = [x["punti"] / x["partite"] for x in righe
+                 if x["partite"] >= sts.QUOTA_PREMI * regular.squadre[x["squadra"]]["giocate"]]
+    return {
+        "punti_media": somma["punti"] / gare_squadra,
+        "tre_tentati": somma["t3t"] / gare_squadra,
+        "tre_percentuale": 100.0 * somma["t3f"] / somma["t3t"] if somma["t3t"] else 0.0,
+        "liberi_tentati": somma["tlt"] / gare_squadra,
+        "assist_media": somma["assist"] / gare_squadra,
+        "palle_perse_media": somma["palle_perse"] / gare_squadra,
+        "miglior_marcatore": max(marcatori, default=0.0),
+    }
