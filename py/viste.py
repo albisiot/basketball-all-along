@@ -649,15 +649,43 @@ def giocatore_premio(car, gid, numero_club=None):
     return {"id": gid, "nome": g.nome, "numero": numero_club, "club": car.nome(numero_club)}
 
 
+VOCI_PREMIO = ("punti", "rimbalzi", "assist", "recuperi", "stoppate", "valutazione")
+
+
+def cifre_premio(x):
+    """Le cifre a partita del premiato nella competizione del premio, a un decimale (restano nella storia)."""
+    p = max(1, x["partite"])
+    righe = dict(x, rimbalzi=x["rimbalzi_offensivi"] + x["rimbalzi_difensivi"])
+    return {"partite": x["partite"]} | {v: round(righe[v] / p, 1) for v in VOCI_PREMIO}
+
+
+def cifra_notizia(k, voce):
+    """Nella notizia dei premi: i punti del miglior marcatore e la crescita del più migliorato."""
+    x = voce.get("cifre") or {}
+    virgola = lambda v: f"{v:.1f}".replace(".", ",")    # noqa: E731
+    if k == "marcatore" and x:
+        return f", {virgola(x['punti'])} punti a partita"
+    if k == "migliorato" and "valutazione_prima" in x:
+        return f", valutazione da {virgola(x['valutazione_prima'])} a {virgola(x['valutazione'])}"
+    return ""
+
+
 def premi_stagione(car):
-    """I premi della stagione in corso, con il club in cui il giocatore li ha vinti (quello della competizione)."""
+    """I premi della stagione in corso, con il club in cui il giocatore li ha vinti (quello della competizione) e le sue
+    cifre a partita lì: regular season, Final Eight o finali; per il più migliorato anche la valutazione media della
+    stagione prima."""
     st = car.lega.stagione
     competizioni = {"mvp_final_eight": sg.FINAL_EIGHT, "mvp_finali": sg.FINALI}
 
     def premio(gid, k):
         stat = st.statistiche.get(competizioni.get(k, sg.REGULAR))
         x = stat.giocatori.get(gid) if stat is not None else None
-        return giocatore_premio(car, gid, x["squadra"] if x else None)
+        voce = giocatore_premio(car, gid, x["squadra"] if x else None)
+        if x:
+            voce["cifre"] = cifre_premio(x)
+            if k == "migliorato" and gid in (st.valutazioni_prima or {}):
+                voce["cifre"]["valutazione_prima"] = round(st.valutazioni_prima[gid], 1)
+        return voce
     return {k: premio(v, k) if isinstance(v, str) else [premio(i, k) for i in v]
             for k, v in (st.premi or {}).items() if v}
 

@@ -627,8 +627,8 @@ class Carriera:
         self.archivia_stagione()
         if premi:
             self.notizia("Premi della stagione: " + "; ".join(
-                f"{vs.nome_premio(k, self.formato)} {v['nome']} ({v['club']})" for k, v in premi.items()
-                if isinstance(v, dict))
+                f"{vs.nome_premio(k, self.formato)} {v['nome']} ({v['club']}{vs.cifra_notizia(k, v)})"
+                for k, v in premi.items() if isinstance(v, dict))
                 + ".", "lega")
         self.riepilogo = {"stagione": st.numero, "posizione": posizione, "obiettivo": list(st.obiettivi[self.numero]),
                           "fiducia_prima": round(fiducia), "fiducia": round(u.direttore.fiducia),

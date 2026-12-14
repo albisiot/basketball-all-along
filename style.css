@@ -136,6 +136,7 @@ body:not(:has(#schede:not([hidden]))) main { padding-bottom: 28px; }
 .voce .corpo { flex: 1; min-width: 0; }
 .voce .nome { font-weight: 700; overflow-wrap: anywhere; }
 .voce .dett { color: var(--tenue); font-size: 13px; }
+.voce .premiato + .premiato { margin-top: 6px; }
 .cifre { display: grid; grid-template-columns: repeat(auto-fit, minmax(72px, 1fr)); gap: 8px; margin: 10px 0; }
 .cifra { background: var(--carta2); border-radius: 12px; padding: 8px; text-align: center; min-width: 0; }
 .cifra b { display: block; font-size: 17px; font-weight: 800; }

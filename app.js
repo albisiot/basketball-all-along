@@ -960,7 +960,7 @@ function cartaRiepilogo(r) {
   const [a, b] = r.obiettivo;
   const giudizio = r.posizione < a ? "fatto meglio" : r.posizione <= b ? "centrato" : "mancato";
   const premi = Object.entries(r.premi || {}).map(([k, v]) => `<div class="voce"><div class="corpo"><div class="nome">${esc(nomePremio(k))}</div>
-    <div class="dett">${(Array.isArray(v) ? v : [v]).map((x) => `<button class="link" data-giocatore="${esc(x.id)}">${esc(x.nome)}</button> (${esc(x.club)})`).join(", ")}</div></div></div>`).join("");
+    <div class="dett">${righePremio(k, v)}</div></div></div>`).join("");
   return `<div class="carta in-evidenza"><h2>Stagione ${r.stagione}: ${r.posizione}° posto</h2>
       <p>Obiettivo ${dalN(a)} al ${b}° posto: ${giudizio}. Fiducia della proprietà da ${r.fiducia_prima} a ${r.fiducia}.</p>
       <div class="cifre">${cifra("campione", esc(r.campione))}${cifra(COPPA(), esc(r.final_eight))}</div></div>
@@ -1603,6 +1603,23 @@ function tabellaClassifica(cl) {
 
 const turniTabellone = (nomi, turni) => turni.map((t, i) => `<div class="carta"><h3>${esc(nomi[i])}</h3><div class="risultati">${t.map(rigaSerie).join("")}</div></div>`);
 const premiato = (x) => (x ? `<button class="link" data-giocatore="${esc(x.id)}">${esc(x.nome)}</button> <span class="tenue">(${esc(x.club)})</span>` : "–");
+// Le cifre a partita del premiato nella competizione del premio (le stagioni giocate prima non le hanno).
+const CIFRE_PREMIO = {
+  marcatore: (s) => `${num(s.punti)} punti a partita`,
+  difensore: (s) => `${num(s.recuperi)} REC · ${num(s.stoppate)} STO · ${num(s.rimbalzi)} RIM · ${num(s.valutazione)} VAL`,
+  migliorato: (s) => (s.valutazione_prima != null ? `valutazione da ${num(s.valutazione_prima)} a ${num(s.valutazione)} · ` : "")
+    + `${num(s.punti)} PT · ${num(s.rimbalzi)} RIM · ${num(s.assist)} AST`,
+};
+const cifrePremio = (k, x) => {
+  const s = x && x.cifre;
+  if (!s) return "";
+  const testo = CIFRE_PREMIO[k] ? CIFRE_PREMIO[k](s) : `${num(s.punti)} PT · ${num(s.rimbalzi)} RIM · ${num(s.assist)} AST · ${num(s.valutazione)} VAL`;
+  return `${testo} · ${s.partite} ${s.partite === 1 ? "partita" : "partite"}`;
+};
+const righePremio = (k, v) => (Array.isArray(v) ? v : [v]).map((x) => {
+  const c = cifrePremio(k, x);
+  return `<div class="premiato">${premiato(x)}${c ? `<div class="tenue piccolo">${c}</div>` : ""}</div>`;
+}).join("");
 
 const SEZIONI_LEGA_F = {
   async classifica() {
@@ -1672,7 +1689,7 @@ const SEZIONI_LEGA_F = {
     if (!stagioniP.some(([n]) => n === p.stagione)) stagioniP.push([p.stagione, `Stagione ${p.stagione}`]);
     const righe = Object.keys(SC().premi).filter((k) => p.premi[k]).map((k) => {
       const v = p.premi[k];
-      return `<div class="voce"><div class="corpo"><div class="nome">${esc(nomePremio(k))}</div><div class="dett">${(Array.isArray(v) ? v : [v]).map(premiato).join(", ")}</div></div></div>`;
+      return `<div class="voce"><div class="corpo"><div class="nome">${esc(nomePremio(k))}</div><div class="dett">${righePremio(k, v)}</div></div></div>`;
     }).join("");
     return `<div class="carta"><h3>Premi della stagione ${p.stagione}</h3>${stagioniP.length > 1 ? `<select id="premi-stagione" aria-label="Stagione">${opzioniSelect(stagioniP.reverse(), p.stagione)}</select>` : ""}
       <div class="lista">${righe}</div></div>`;
