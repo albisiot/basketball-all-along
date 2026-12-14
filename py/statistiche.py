@@ -119,13 +119,26 @@ def per_partita(x, voce):
     return x[voce] / x["partite"] if x["partite"] else 0.0
 
 
-def premi(stat, giocatori, matricole):
+def concorrenti(stat):
+    """LEG120: chi concorre ai premi: almeno il 60% delle partite della sua squadra. {id: voci}."""
+    return {i: x for i, x in stat.giocatori.items()
+            if x["partite"] >= QUOTA_PREMI * stat.squadre[x["squadra"]]["giocate"]}
+
+
+def valutazioni(stat):
+    """La valutazione media in regular season di chi concorre ai premi: a inizio stagione si tiene quella della
+    stagione prima, per il premio del più migliorato. {id: valutazione a partita}."""
+    return {i: per_partita(x, "valutazione") for i, x in concorrenti(stat).items()} if stat is not None else {}
+
+
+def premi(stat, giocatori, matricole, prima=None):
     """LEG120: premi della regular season: {premio: id} (primo quintetto: elenco di id). matricole: id al primo anno dopo
-    il draft annuale. Chi non ha giocato almeno il 60% delle partite della squadra non concorre."""
-    ammessi = {i: x for i, x in stat.giocatori.items() if i in giocatori
-               and x["partite"] >= QUOTA_PREMI * stat.squadre[x["squadra"]]["giocate"]}
+    il draft annuale; prima: valutazioni medie della stagione prima (valutazioni()). Chi non ha giocato almeno il 60%
+    delle partite della squadra non concorre; per il più migliorato serve il 60% anche nella stagione prima."""
+    ammessi = {i: x for i, x in concorrenti(stat).items() if i in giocatori}
     if not ammessi:
         return {}
+    prima = prima or {}
     subiti = {k: s["subiti"] / s["giocate"] for k, s in stat.squadre.items() if s["giocate"]}
     media_subiti = statistics.fmean(subiti.values())
 
@@ -138,11 +151,14 @@ def premi(stat, giocatori, matricole):
         return per36 + PESO_DIFESA_SQUADRA * (media_subiti - subiti[x["squadra"]])
 
     valutazione = lambda x: per_partita(x, "valutazione")   # noqa: E731
+    migliorati = [i for i in ammessi if i in prima and valutazione(ammessi[i]) > prima[i]]
     esito = {
         "mvp": migliore(ammessi, lambda x: valutazione(x) * (0.5 + percentuale(stat, x["squadra"]))),
+        "marcatore": migliore(ammessi, lambda x: per_partita(x, "punti")),
         "difensore": migliore(ammessi, difesa),
         "matricola": migliore((i for i in ammessi if i in matricole), valutazione),
         "sesto_uomo": migliore((i for i, x in ammessi.items() if 2 * x["partenze"] < x["partite"]), valutazione),
+        "migliorato": max(migliorati, key=lambda i: (valutazione(ammessi[i]) - prima[i], i)) if migliorati else None,
     }
     quintetto = []
     for ruolo, n in QUINTETTO.items():

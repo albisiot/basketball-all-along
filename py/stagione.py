@@ -855,10 +855,11 @@ def inizio(lega):
     (LEG076, LEG078), intesa, morale e mandati. Le matricole sono le scelte del draft annuale della stagione appena
     finita."""
     matricole = {x[3] for x in lega.stagione.scelte} if lega.stagione is not None else set()
+    prima = sts.valutazioni(lega.stagione.statistiche.get(REGULAR)) if lega.stagione is not None else {}
     if lega.stagione is not None:
         for g in [g for s in lega.squadre for g in s.rosa] + lega.liberi:
             sl.pausa_estiva(g)
-    st = lega.stagione = lg.Stagione(numero=lega.contesto.stagione, matricole=matricole)
+    st = lega.stagione = lg.Stagione(numero=lega.contesto.stagione, matricole=matricole, valutazioni_prima=prima)
     for s in lega.squadre:
         cs.paga(s)
         dovuta = ct.tassa(lega.regole.tetto, lega.contesto.tetto, s.monte())
@@ -1027,7 +1028,7 @@ def salute_e_premi(lega):
             dr.premia(lega.per_numero[serie.vincente].direttore, dr.PREMIO_SERIE)
     dr.premia(lega.per_numero[st.campione].direttore, dr.PREMIO_TITOLO)
     if lega.regole.motore:
-        st.premi = sts.premi(st.statistiche[REGULAR], lega.giocatori, st.matricole)
+        st.premi = sts.premi(st.statistiche[REGULAR], lega.giocatori, st.matricole, st.valutazioni_prima)
         st.premi["mvp_final_eight"] = sts.mvp_squadra(st.statistiche[FINAL_EIGHT], finale.vincente)
         st.premi["mvp_finali"] = sts.mvp_squadra(st.statistiche[FINALI], st.campione)
 

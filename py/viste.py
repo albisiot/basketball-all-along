@@ -53,8 +53,9 @@ FASI_DRAFT = ("draft_iniziale", "draft")
 FASI_INIZIALI = ("tecnico_iniziale", "staff_iniziale", "draft_iniziale")   # prima del draft iniziale: il bacino
 FASI_MERCATO = ("svincolati", "completamento")
 VOCI_CARRIERA = ("partite", "partenze") + sts.VOCI   # righe delle stagioni passate (gioco.Carriera.carriere)
-NOMI_PREMI = {"mvp": "MVP", "difensore": "Difensore dell'anno", "matricola": "Matricola dell'anno",
-              "sesto_uomo": "Sesto uomo", "quintetto": "Quintetto ideale", "mvp_final_eight": "MVP della Final Eight",
+NOMI_PREMI = {"mvp": "MVP", "marcatore": "Miglior marcatore", "difensore": "Difensore dell'anno",
+              "matricola": "Matricola dell'anno", "sesto_uomo": "Sesto uomo", "migliorato": "Giocatore più migliorato",
+              "quintetto": "Quintetto ideale", "mvp_final_eight": "MVP della Final Eight",
               "mvp_finali": "MVP delle finali"}
 TRADUZIONI = str.maketrans({"đ": "d", "ð": "d", "ł": "l", "ø": "o", "æ": "ae", "œ": "oe", "ı": "i", "þ": "th"})
 

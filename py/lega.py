@@ -142,6 +142,7 @@ class Stagione:
     quadro: object = None                             # scambi.Quadro della finestra aperta
     scambi: list = field(default_factory=list)        # (momento, scambio tra club del computer) (LEG095)
     matricole: set = field(default_factory=set)       # id scelti nel draft annuale della stagione prima
+    valutazioni_prima: dict = None                    # id → valutazione media della regular season prima (LEG120)
     premi: dict = field(default_factory=dict)
     classe: list = field(default_factory=list)
     ritirati: list = field(default_factory=list)
