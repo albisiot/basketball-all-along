@@ -171,6 +171,8 @@ TENDENZA_TIRO = 45.0          # tendenza (TND001, TND002) che lascia invariata l
 ESPONENTE_TENDENZA_TIRO = 1.3
 STOPPATA = {FERRO: 0.11, VICINO: 0.08, MEDIA: 0.028, TRE_ANGOLO: 0.012, TRE_FRONTALE: 0.012, DISPERATO: 0.0}
 K_STOPPATA = 0.03
+K_STOPPATORE = 0.02           # in area chi prova la stoppata: peso della posizione × exp(0,02·(protezione − 70))
+STOPPATA_AREA = 1.125         # e la probabilità × questo: chi prova è in media meno forte, le stoppate restano quelle
 FALLO_TIRO = {FERRO: 0.23, VICINO: 0.125, MEDIA: 0.045, TRE_ANGOLO: 0.02, TRE_FRONTALE: 0.02, DISPERATO: 0.0}
 AIUTO_FALLO = 0.2
 CANESTRO_CON_FALLO = 0.45     # probabilità di canestro, rispetto al tiro libero da contatto, quando c'è fallo
@@ -204,6 +206,8 @@ K_PALLE_PERSE = (0.03, 0.012)   # per punto di sicurezza dell'attacco e di recup
 RISCHIO_RECUPERO = 0.01       # per punto di TND009 media dei difensori sopra 50
 PRESSIONE_TECNICO = 0.005     # per punto della dimensione «pressione difensiva» sopra 50
 RECUPERO = 0.55               # palla rubata
+K_LADRO = 0.02                # chi ruba palla: exp(0,02·(recuperi − 70))
+ESPONENTE_RISCHIO = 0.5       # × radice della tendenza al rischio (TND009)
 SFONDAMENTO = 0.25            # delle palle perse senza recupero: fallo in attacco
 VIOLAZIONE_24 = 1.0           # secondi sotto i quali il tiro forzato diventa violazione
 
@@ -599,8 +603,10 @@ class Lato:
                               * tendenza(g.t_rimbalzo) for g in campo]
         self.pesi_rimb_dif = [POSIZIONE_RIMBALZISTA[g.scala] * math.exp(K_RIMBALZISTA * (g.rimb_dif - CENTRO))
                               for g in campo]
-        self.pesi_stoppata = [g.peso_rimbalzo * math.exp(0.08 * (g.d_ferro - CENTRO)) for g in campo]
-        self.pesi_recupero = [math.exp(0.05 * (g.d_recupero - CENTRO)) * tendenza(g.rischio) for g in campo]
+        self.pesi_ferro = [g.peso_rimbalzo * math.exp(0.08 * (g.d_ferro - CENTRO)) for g in campo]   # falli in area
+        self.pesi_stoppatore = [g.peso_rimbalzo * math.exp(K_STOPPATORE * (g.d_ferro - CENTRO)) for g in campo]
+        self.pesi_recupero = [math.exp(K_LADRO * (g.d_recupero - CENTRO)) * tendenza(g.rischio) ** ESPONENTE_RISCHIO
+                              for g in campo]
         self.pesi_passaggio = [math.exp(0.05 * (g.passaggio - CENTRO)) * tendenza(g.t_passa) for g in campo]
         self.migliori = sorted(campo, key=lambda g: -g.valore)[:2]
         self.stella = max(campo, key=lambda g: g.valore)
@@ -1269,7 +1275,7 @@ class Partita:
             self.contatto(A, g)
         # fallo sul tiro (in area una volta su cinque lo fa chi protegge il ferro)
         if tiro in IN_AREA and r() < AIUTO_FALLO:
-            colpevole = D.campo[scegli(D.pesi_stoppata, r())]
+            colpevole = D.campo[scegli(D.pesi_ferro, r())]
         else:
             colpevole = difensore
         if r() < FALLO_TIRO[tiro] * g.fallo_subito * colpevole.fallo_fatto * D.fisicita * prudenza(colpevole):
@@ -1306,10 +1312,12 @@ class Partita:
         # stoppata
         if STOPPATA[tiro] > 0:
             if tiro in IN_AREA:
-                stoppatore = D.campo[scegli(D.pesi_stoppata, r())]
+                stoppatore = D.campo[scegli(D.pesi_stoppatore, r())]
+                base = STOPPATA[tiro] * STOPPATA_AREA
             else:
                 stoppatore = difensore
-            if r() < STOPPATA[tiro] * math.exp(K_STOPPATA * (stoppatore.d_ferro - CENTRO)):
+                base = STOPPATA[tiro]
+            if r() < base * math.exp(K_STOPPATA * (stoppatore.d_ferro - CENTRO)):
                 A.tiri[tiro][2] += 1
                 stoppatore.stp += 1
                 D.stat["stoppate"] += 1
