@@ -1,16 +1,16 @@
 // Service worker (SPECIFICA, sezione 8, «Funzionamento offline»): dopo il primo avvio l'app si apre e si gioca senza
-// rete. Tre cache: i file dell'app (cambia a ogni versione), Pyodide (si scarica una volta sola) e il font Manrope.
+// rete. Tre cache: i file dell'app (cambia a ogni versione), Pyodide (si scarica una volta sola) e il font Space Grotesk.
 // All'installazione si precarica tutto e si passa subito alla versione nuova; la pagina mostra allora
 // «Nuova versione pronta» (app.js, controllerchange).
 
 // Le tre righe seguenti le scrive strumenti/crea_pwa.py (DEC16): non vanno cambiate a mano.
 const PYODIDE = "314.0.8";
 const LOCALI = ["./", "index.html", "app.js", "style.css", "worker.js", "manifest.webmanifest", "icons/apple-touch-icon.png", "icons/icon-192.png", "icons/icon-512.png", "icons/icon-maskable.png", "dati/pacchetto.bin", "py/avvio.py", "py/allenamento.py", "py/calendario.py", "py/cassa.py", "py/club.py", "py/conoscenza.py", "py/contratti.py", "py/costanti.py", "py/direttore.py", "py/draft.py", "py/formazione.py", "py/giocatori.py", "py/gioco.py", "py/intesa.py", "py/lega.py", "py/mercato.py", "py/nomi.py", "py/partita.py", "py/salute.py", "py/scambi.py", "py/staff.py", "py/stagione.py", "py/statistiche.py", "py/tattica.py", "py/tecnici.py", "py/viste.py"];
-const VERSIONE = "5359953d69ea";
+const VERSIONE = "b88367ccc2f7";
 
 const CACHE = "baa-" + VERSIONE;
 const CACHE_PYODIDE = "baa-pyodide-v" + PYODIDE;   // separata: non si riscarica a ogni versione del gioco
-const CACHE_FONT = "baa-font-manrope-1";           // il foglio di Google Fonts e i file del font, salvati al primo uso
+const CACHE_FONT = "baa-font-space-grotesk-1";    // il foglio di Google Fonts e i file del font, salvati al primo uso
 const BASE_PYODIDE = `https://cdn.jsdelivr.net/pyodide/v${PYODIDE}/full/`;
 const REMOTI = ["pyodide.mjs", "pyodide.asm.mjs", "pyodide.asm.wasm", "python_stdlib.zip", "pyodide-lock.json"]
   .map((f) => BASE_PYODIDE + f);

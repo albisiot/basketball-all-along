@@ -151,6 +151,59 @@ const fasciaB = (f) => (f ? `<span class="fascia f-${esc(f)}">${esc(f)}</span>` 
 const cifra = (nome, valore) => `<div class="cifra"><b>${valore}</b><span>${esc(nome)}</span></div>`;
 const tettoT = (x) => (x == null ? "nessuno" : cr(x));
 
+// ------------------------------------------------------------ colori del club (stile «Tabellone», DEC36)
+// L'app prende le sfumature dai due colori del club dell'utente e le scrive come variabili CSS sulla radice.
+// Il primo colore (o il secondo, se il primo è troppo chiaro) diventa l'accento, scurito finché lo scritto bianco
+// sopra ha contrasto 4,5; il secondo fa il «lampo» della striscia e la pillola della barra, con il lime o il bianco
+// di riserva quando non si vede. Ogni scritto resta leggibile: contrasto WCAG almeno 4,5 (3,2 per il campo).
+const INCHIOSTRO = "#0b1220", BIANCO = "#ffffff", LIME = "#d4ff3a";
+const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+const esa = (c) => "#" + c.map((v) => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, "0")).join("");
+const mescola = (a, b, t) => { const y = rgb(b); return esa(rgb(a).map((v, i) => v * (1 - t) + y[i] * t)); };
+const luce = (h) => rgb(h).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; })
+  .reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0);
+const contrasto = (a, b) => { const x = luce(a), y = luce(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+// Il primo colore tra h e meta (a passi del 4%) che ha almeno quel contrasto con «contro»
+function verso(h, meta, contro, quanto) {
+  for (let i = 0; i <= 25; i++) { const c = mescola(h, meta, i / 25); if (contrasto(c, contro) >= quanto) return c; }
+  return meta;
+}
+
+function temaClub(uno, due) {
+  let p = uno, s = due;
+  if (contrasto(p, BIANCO) < 3 && contrasto(s, BIANCO) >= 3) [p, s] = [due, uno];
+  const accento = verso(p, INCHIOSTRO, BIANCO, 4.5);
+  let lampo = s;
+  if (contrasto(lampo, accento) < 1.6) lampo = contrasto(LIME, accento) >= 1.6 ? LIME : BIANCO;
+  const barra = mescola(p, INCHIOSTRO, 0.82);
+  let pillola = s;
+  if (contrasto(pillola, barra) < 3) pillola = contrasto(LIME, barra) >= 3 ? LIME : BIANCO;
+  const sfondo = mescola("#eef1f6", p, 0.06), tenue = mescola(BIANCO, p, 0.1);
+  const scuro = luce(sfondo) < luce(tenue) ? sfondo : tenue;
+  return {
+    "--accento": accento, "--accento-testo": verso(accento, INCHIOSTRO, scuro, 4.5), "--accento-tenue": tenue,
+    "--evidenza": mescola(BIANCO, p, 0.3), "--lampo": lampo, "--campo": verso(p, INCHIOSTRO, BIANCO, 3.2),
+    "--sfondo": sfondo, "--carta2": mescola("#f2f4f8", p, 0.04), "--bordo": mescola("#dde2ea", p, 0.08),
+    "--barra-sfondo": barra, "--barra-testo": verso("#b9c0cc", BIANCO, barra, 4.5), "--pillola": pillola,
+    "--pillola-icona": contrasto(pillola, INCHIOSTRO) >= contrasto(pillola, BIANCO) ? INCHIOSTRO : BIANCO,
+    "--pillola-testo": verso(pillola, BIANCO, barra, 4.5),
+  };
+}
+
+// Scrive i colori del club sulla radice; senza colori validi (la copertina) tornano quelli di base di style.css
+let temaScritto = "";
+function applicaTema(colori) {
+  const validi = Array.isArray(colori) && colori.length === 2 && colori.every((c) => /^#[0-9a-f]{6}$/i.test(String(c)));
+  const chiave = validi ? colori.join("").toLowerCase() : "";
+  if (chiave === temaScritto) return;
+  temaScritto = chiave;
+  const radice = document.documentElement.style;
+  const tema = validi ? temaClub(colori[0].toLowerCase(), colori[1].toLowerCase()) : temaClub(BIANCO, BIANCO);
+  for (const [nome, valore] of Object.entries(tema)) {
+    if (validi) radice.setProperty(nome, valore); else radice.removeProperty(nome);
+  }
+}
+
 // ------------------------------------------------------------ testata e schede
 function sottotitolo(s) {
   const parti = [`Stagione ${s.stagione}`];
@@ -173,6 +226,7 @@ function testata() {
   const h = $("#testata");
   h.hidden = !stato;
   $("#schede").hidden = !stato;
+  applicaTema(stato ? stato.club.colori : null);
   if (!stato) return;
   $("#stemma").innerHTML = stemma(stato.club.colori, stato.club.sigla);
   $("#nome-club").textContent = stato.club.nome;
@@ -350,8 +404,8 @@ function moduloNuova() {
     <div class="campo"><label for="n-nome">Nome del tuo club</label>
       <input id="n-nome" maxlength="${o.nome_massimo}" autocomplete="off" placeholder="Vuoto: un nome a caso"></div>
     <div class="due">
-      <div class="campo"><label for="n-c1">Primo colore</label><input id="n-c1" type="color" value="#e8590c"></div>
-      <div class="campo"><label for="n-c2">Secondo colore</label><input id="n-c2" type="color" value="#1a140f"></div>
+      <div class="campo"><label for="n-c1">Primo colore</label><input id="n-c1" type="color" value="#1d4ed8"></div>
+      <div class="campo"><label for="n-c2">Secondo colore</label><input id="n-c2" type="color" value="#d4ff3a"></div>
     </div>
     <div class="due">
       <div class="campo"><label for="n-squadre">Squadre</label><select id="n-squadre">${o.squadre.map((n) =>
@@ -549,6 +603,8 @@ document.addEventListener("input", (ev) => {
     timerMercato = setTimeout(caricaMercato, 250);
     return;
   }
+  // nella nuova carriera l'app prova subito i colori scelti
+  if (ev.target.id === "n-c1" || ev.target.id === "n-c2") return applicaTema([$("#n-c1").value, $("#n-c2").value]);
   if (ev.target.id !== "cerca") return;
   clearTimeout(timerCerca);
   const testo = ev.target.value;
