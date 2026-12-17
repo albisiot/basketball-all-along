@@ -46,7 +46,7 @@ CRONACHE_UTENTE = 10       # gare dell'utente che tengono cronaca e andamento (l
 VOCI_TABELLINO = ("minuti", "punti", "t2f", "t2t", "t3f", "t3t", "tlf", "tlt", "rimbalzi_offensivi",
                   "rimbalzi_difensivi", "assist", "recuperi", "stoppate", "palle_perse", "falli", "piu_meno",
                   "valutazione")
-DURATE_UTENTE = (1, 2, 3)                       # LEG032, LEG051: stagioni dei contratti di tecnico e staff dell'utente
+DURATE_UTENTE = (1, 2, 3, 4, 5)                 # LEG032, LEG051, DEC41: stagioni dei contratti di tecnico e staff
 # LEG069: errore del direttore nel prevedere l'effetto di una richiesta, con competenza 0 (punti di valore)
 ERRORE_MANDATO = 0.8
 QUINTETTI_MANDATO = ("Classico", "Piccolo", "Due lunghi")   # «Senza ruoli» lo sceglie solo il tecnico
@@ -654,15 +654,16 @@ def accetta_proposta(lega, u, indice):
     return sc.accetta_ricevuta(lega.stagione.quadro, u, lega.per_numero, f, indice)
 
 
-def rinnovo_anticipato(lega, s, gid, conferma=True):
-    """LEG087: rinnovo anticipato dell'utente, in estate dopo le scadenze o a metà stagione. Con conferma=False
-    restituisce solo le condizioni. Solleva ValueError se non si può."""
+def rinnovo_anticipato(lega, s, gid, conferma=True, anni=None):
+    """LEG087: rinnovo anticipato dell'utente, in estate dopo le scadenze o a metà stagione, per anni stagioni (DEC41;
+    None = la durata proposta). Con conferma=False restituisce solo le condizioni. Solleva ValueError se non si
+    può."""
     quando = momento_mercato(lega)
     if quando is None:
         raise ValueError("I rinnovi anticipati si fanno in estate, dopo le scadenze, o a metà stagione")
     g = lega.giocatori[gid]
     nuovo, motivo = mc.anticipato(g, s, 2 if quando == "meta" else 1, lega.contesto.stagione, lega.regole.tetto,
-                                  lega.contesto.tetto, lega.contesto.riferimento)
+                                  lega.contesto.tetto, lega.contesto.riferimento, anni)
     if nuovo is None:
         raise ValueError(motivo)
     if conferma:
@@ -680,14 +681,20 @@ def scegli_rinnovi(lega, s, ids):
     s.rinnovi = {i: True for i in ids}
 
 
-def offri(lega, s, gid, stipendio):
-    """LEG088: offerta dell'utente a uno svincolato per la sessione del mercato (passo 18). La durata dipende dall'età."""
+def offri(lega, s, gid, stipendio, anni=None):
+    """LEG088, DEC41: offerta dell'utente a uno svincolato per la sessione del mercato (passo 18), per anni stagioni:
+    da 1 al massimo per la sua età (None = la durata di mercato)."""
     g = lega.giocatori.get(gid)
     if g is None or g.squadra is not None or g not in lega.liberi:
         raise ValueError(f"non è svincolato: {gid}")
     if stipendio < ct.MINIMO - 1e-9:
         raise ValueError(f"lo stipendio minimo è {ct.MINIMO:g}".replace(".", ","))
+    massimo = ct.durata_massima(g.eta_effettiva)
+    anni = ct.durata(g.eta_effettiva) if anni is None else int(anni)
+    if not 1 <= anni <= massimo:
+        raise ValueError(f"alla sua età il contratto dura da 1 a {massimo} stagioni")
     s.offerte[gid] = round(stipendio, 2)
+    s.durate[gid] = anni
 
 
 def firma_minimo(lega, s, gid):
@@ -713,8 +720,8 @@ def cifra(x):
 
 
 def controlla_anni(anni):
-    """LEG032, LEG051: l'utente firma tecnico e staff da 1 a 3 stagioni."""
-    anni = ct.DURATA_TECNICO_IA if anni is None else int(anni)
+    """LEG032, LEG051, DEC41: l'utente firma tecnico e staff da 1 a 5 stagioni."""
+    anni = ct.DURATA_PROPOSTA if anni is None else int(anni)
     if anni not in DURATE_UTENTE:
         raise ValueError(f"Il contratto dura da {DURATE_UTENTE[0]} a {DURATE_UTENTE[-1]} stagioni")
     return anni
@@ -747,7 +754,7 @@ def tecnico_libero(lega, tid):
 
 
 def prendi_tecnico(lega, s, tid, anni=None):
-    """L'utente prende un tecnico libero per 1-3 stagioni allo stipendio di mercato (LEG091). Chi c'era lascia il
+    """L'utente prende un tecnico libero per 1-5 stagioni allo stipendio di mercato (LEG091). Chi c'era lascia il
     posto: con il contratto in corso è un esonero, e il club paga l'uscita (LEG090). A stagione iniziata il nuovo
     tecnico costa subito metà stipendio e familiarità e intesa si riallineano."""
     anni = controlla_anni(anni)
@@ -771,7 +778,7 @@ def persona_libera(lega, pid):
 
 
 def prendi_staff(lega, s, pid, anni=None):
-    """L'utente prende una persona libera dello staff per 1-3 stagioni (LEG051, LEG091); chi c'era nel ruolo lascia
+    """L'utente prende una persona libera dello staff per 1-5 stagioni (LEG051, LEG091); chi c'era nel ruolo lascia
     il posto, con l'uscita anticipata se il contratto è in corso."""
     anni = controlla_anni(anni)
     p = persona_libera(lega, pid)
@@ -786,7 +793,7 @@ def prendi_staff(lega, s, pid, anni=None):
 
 def rinnova_scaduto(lega, s, chi, anni=None):
     """L'utente rinnova il contratto scaduto del tecnico (chi = "tecnico") o di una persona dello staff (chi = il
-    ruolo) allo stipendio di oggi, per 1-3 stagioni, se la cassa lo paga (LEG091)."""
+    ruolo) allo stipendio di oggi, per 1-5 stagioni, se la cassa lo paga (LEG091)."""
     anni = controlla_anni(anni)
     x = s.tecnico if chi == "tecnico" else s.staff.get(chi)
     if x is None or in_corso(x) is not None:
@@ -822,6 +829,7 @@ def lascia_utente(s):
     s.conoscenza.seme = None
     s.rinnovi.clear()
     s.offerte.clear()
+    s.durate.clear()
     s.incarichi = []
     s.priorita = tt.NORMALE
 

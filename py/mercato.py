@@ -196,10 +196,12 @@ def rinnovi_anticipati(squadre, modo, valore_tetto, rif, rnd, conteggi):
             conteggi["anticipati"] = conteggi.get("anticipati", 0) + 1
 
 
-def anticipato(g, s, restano, stagione, modo, valore_tetto, rif):
+def anticipato(g, s, restano, stagione, modo, valore_tetto, rif, anni=None):
     """LEG087: il rinnovo anticipato che l'utente può fare, in estate dopo le scadenze (restano 1) o a metà stagione
     (restano 2), una volta a stagione per giocatore, se il contratto in corso era di almeno 2 stagioni e il nuovo è
-    più lungo. Restituisce ({stipendio, anni}, None) oppure (None, motivo)."""
+    più lungo. L'utente sceglie la durata (DEC41): da una stagione più di quelle che restano al massimo per l'età;
+    anni None = la durata di mercato, se sta lì in mezzo. Restituisce ({stipendio, anni, minimo, massimo, bird},
+    None) oppure (None, motivo)."""
     k = g.contratto
     if g.squadra != s.numero or k is None:
         return None, "Non è nella tua rosa"
@@ -209,13 +211,17 @@ def anticipato(g, s, restano, stagione, modo, valore_tetto, rif):
         return None, "Il contratto in corso era di una sola stagione"
     if k.anni < restano:
         return None, "È all'ultima stagione di contratto: si decide alla scadenza"
-    nuovo, anni = max(richiesta(g, rif), k.stipendio), ct.durata(g.eta_effettiva)
-    if anni <= k.anni:
+    nuovo, minimo, massimo = max(richiesta(g, rif), k.stipendio), k.anni + 1, ct.durata_massima(g.eta_effettiva)
+    if massimo < minimo:
         return None, "Alla sua età il nuovo contratto non sarebbe più lungo di quello in corso"
+    anni = max(minimo, min(massimo, ct.durata(g.eta_effettiva))) if anni is None else int(anni)
+    if not minimo <= anni <= massimo:
+        return None, f"Il nuovo contratto dura da {minimo} a {massimo} stagioni"
     monte = s.monte() - k.stipendio
     if nuovo > k.stipendio + EPS and not ct.firma_ammessa(modo, valore_tetto, monte, nuovo, eccezione(g, s)):
         return None, "Il nuovo stipendio non entra nel tetto ingaggi"
-    return {"stipendio": nuovo, "anni": anni, "bird": monte + nuovo > valore_tetto + EPS}, None
+    return {"stipendio": nuovo, "anni": anni, "minimo": minimo, "massimo": massimo,
+            "bird": monte + nuovo > valore_tetto + EPS}, None
 
 
 def rinnova_anticipato(g, nuovo, stagione):
@@ -392,14 +398,16 @@ def svincolati(squadre, liberi, modo, valore_tetto, rif, rnd, conteggi):
         conteggi["ritorni"] = conteggi.get("ritorni", 0) + (g.ex_squadra == s.numero)
         conteggi["firme_bird"] = conteggi.get("firme_bird", 0) + (ecc == ct.BIRD)
         conteggi["firme_minimo"] = conteggi.get("firme_minimo", 0) + (ecc == ct.AL_MINIMO)
-        anni = ct.durata(g.eta_effettiva)
+        anni = s.durate.get(g.id, ct.durata(g.eta_effettiva))   # DEC41: l'utente sceglie la durata delle sue offerte
         firma(g, s, ct.Contratto(stipendio=offerta, durata=anni, anni=anni, bird=ecc == ct.BIRD,
                                  minimo=offerta <= ct.MINIMO + EPS))
         s.offerte.pop(g.id, None)
+        s.durate.pop(g.id, None)
         firmati.add(g.id)
         stati[s.numero].aggiorna()
     for s in squadre:
         s.offerte.clear()
+        s.durate.clear()
     return [g for g in liberi if g.id not in firmati] + tagliati
 
 

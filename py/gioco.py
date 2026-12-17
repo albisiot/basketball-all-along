@@ -796,10 +796,10 @@ class Carriera:
         sg.taglia(self.lega, self.u, id)
         self.notizia(f"Hai tagliato {g.nome}: metà del suo stipendio resta nel monte della stagione.", "utente")
 
-    def rinnova_anticipato(self, id):
+    def rinnova_anticipato(self, id, anni=None):
         self.in_fase(*FASI_ANTICIPATO)
         g = self.lega.giocatori[id]
-        k = sg.rinnovo_anticipato(self.lega, self.u, id)
+        k = sg.rinnovo_anticipato(self.lega, self.u, id, anni=anni)
         self.notizia(f"{g.nome} rinnova in anticipo: {k['anni']} stagioni a {cifra(k['stipendio'])} crediti.",
                      "utente")
 
@@ -896,16 +896,18 @@ class Carriera:
 
     # ------------------------------------------------------------ svincolati e completamento
 
-    def offri(self, id, stipendio):
+    def offri(self, id, stipendio, anni=None):
         self.in_fase("svincolati")
         try:
             stipendio = float(str(stipendio).replace(",", "."))
+            anni = None if anni in (None, "") else int(anni)
         except ValueError:
-            raise ValueError("Stipendio non valido") from None
-        sg.offri(self.lega, self.u, id, stipendio)
+            raise ValueError("Stipendio o durata non validi") from None
+        sg.offri(self.lega, self.u, id, stipendio, anni)
 
     def ritira_offerta(self, id):
         self.in_fase("svincolati")
+        self.u.durate.pop(id, None)
         if self.u.offerte.pop(id, None) is None:
             raise ValueError("Nessuna offerta per questo giocatore")
 
@@ -1020,7 +1022,8 @@ class Carriera:
                                "massimo": f.massimo, "fatte": dict(f.proposte)}
         if self.fase == "svincolati":
             esito["offerte"] = dict(u.offerte)
-            esito["trattative"] = [{**vs.breve(self, L.giocatori[gid]), "offerta": x} for gid, x in u.offerte.items()]
+            esito["trattative"] = [{**vs.breve(self, L.giocatori[gid]), "offerta": x, "anni_offerta": u.durate.get(gid)}
+                                   for gid, x in u.offerte.items()]
         if self.fase == "completamento":
             esito["mancanti"] = {r: max(0, c.MINIMI[r] - u.conta(r)) for r in c.RUOLI}
         return esito
@@ -1252,6 +1255,9 @@ class Carriera:
         u = self.u
         if u.utente and u.conoscenza.seme is None:
             u.conoscenza.seme = f"{self.lega.seme}|utente"
+        # salvataggi di prima delle durate scelte dall'utente (DEC41)
+        for s in self.lega.squadre:
+            s.__dict__.setdefault("durate", {})
 
 
 def persona_ruolo(lega, pid):
@@ -1284,7 +1290,7 @@ def opzioni():
                        "posti_piani": al.POSTI, "piano_posizione": al.POSIZIONE, "incarichi": cn.INCARICHI,
                        "ruoli_staff": dict(sf.NOMI_RUOLI),
                        "competenze_staff": dict(sf.NOMI_COMPETENZE), "anni": list(sg.DURATE_UTENTE),
-                       "anni_predefiniti": ct.DURATA_TECNICO_IA, "gioca": list(GIOCA),
+                       "anni_predefiniti": ct.DURATA_PROPOSTA, "gioca": list(GIOCA),
                        "gioca_playoff": list(GIOCA_PLAYOFF), "ordini": list(vs.ORDINI), "premi": dict(vs.NOMI_PREMI),
                        "fasi_anticipato": list(FASI_ANTICIPATO), "leader": list(vs.VOCI_LEADER),
                        "competizioni": list(vs.COMPETIZIONI)}}

@@ -433,7 +433,8 @@ def scheda(car, id):
         d["tendenze"] = {k: round(v) for k, v in g.tendenze_attuali().items()}
     if g.squadra is None and not g.ritirato and car.fase in FASI_MERCATO:
         d["svincolato"] = {"richiesta": richiesta(car, g, valore), "durata": ct.durata(g.eta_effettiva),
-                           "offerta": u.offerte.get(g.id), "bird": mc.bird(g, u), "ex": g.ex_squadra == u.numero}
+                           "massimo": ct.durata_massima(g.eta_effettiva), "offerta": u.offerte.get(g.id),
+                           "anni_offerta": u.durate.get(g.id), "bird": mc.bird(g, u), "ex": g.ex_squadra == u.numero}
     if car.fase in FASI_DRAFT:
         dr = draft_in_corso(car)
         if dr is not None and not dr.finito and car.tocca_utente(dr):
@@ -450,7 +451,8 @@ def contratto_giocatore(car, g):
     if g.squadra == car.numero:
         try:
             nuovo = sg.rinnovo_anticipato(car.lega, car.u, g.id, conferma=False)
-            d["anticipato"] = {"stipendio": round(nuovo["stipendio"], 2), "anni": nuovo["anni"]}
+            d["anticipato"] = {"stipendio": round(nuovo["stipendio"], 2), "anni": nuovo["anni"],
+                               "minimo": nuovo["minimo"], "massimo": nuovo["massimo"]}
         except ValueError as e:
             d["anticipato"] = {"motivo": str(e)}
     return d
@@ -961,6 +963,7 @@ def elenco(car, pos=None, ruolo=None, testo=None, ordine="stima"):
             r.update(prospetto(car, g, s, indice))
         if tipo == "svincolati":
             r.update(richiesta=prezzi[g.id], durata=ct.durata(g.eta_effettiva), offerta=u.offerte.get(g.id),
+                     anni_offerta=u.durate.get(g.id),
                      bird=mc.bird(g, u), ex=g.ex_squadra == u.numero)
         if turno:
             r["ammesso"] = draft.perche_no(d, u, g) is None

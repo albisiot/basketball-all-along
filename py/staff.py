@@ -42,7 +42,8 @@ ETA_INGRESSO = (30, 50, 38)    # triangolare (minimo, massimo, moda)
 RITIRO = (65, 72)
 # LEG051: scelta, contratto e rinnovo
 CAMBIO = 10.0                  # il computer cambia solo per almeno tanti punti stimati in più
-DURATA_IA = 2
+DURATE_IA = ((80, 5), (70, 4), (60, 3))   # DEC41: dall'indice in su il computer firma per tante stagioni...
+DURATA_IA = 2                             # ...e sotto per 2
 STIPENDIO = (0.5, 55.0, 15.0)  # round(0,5 · 2^((indice − 55)/15), 2)
 VALORE_ASSENTE = 60.0          # valore usato dagli effetti quando il posto è vuoto (circa la media dello staff assunto)
 
@@ -120,9 +121,15 @@ def utilita(s, p, stima, par):
     return stima - cs.PREZZO_STAFF * cs.peso_credito(s, par) * stipendio(p)
 
 
-def prendi(s, p, anni=DURATA_IA):
-    """La persona p entra nel club s con un contratto; chi c'era nel ruolo torna libero (senza costo d'uscita: chi lo
-    sostituisce a contratto in corso lo paga prima con cassa.esci)."""
+def durata_ia(p):
+    """DEC41: il computer firma più a lungo chi vale di più: 5 stagioni da 80 di indice, 4 da 70, 3 da 60, poi 2."""
+    return next((anni for minimo, anni in DURATE_IA if p.indice >= minimo), DURATA_IA)
+
+
+def prendi(s, p, anni=None):
+    """La persona p entra nel club s con un contratto (anni None = la durata del computer); chi c'era nel ruolo torna
+    libero (senza costo d'uscita: chi lo sostituisce a contratto in corso lo paga prima con cassa.esci)."""
+    anni = durata_ia(p) if anni is None else anni
     lascia(s, p.ruolo)
     p.stato, p.squadra = SQUADRA, s.numero
     p.contratto = contratti.Contratto(stipendio=stipendio(p), durata=anni, anni=anni)

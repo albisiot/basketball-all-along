@@ -32,6 +32,8 @@ RITIRO = {64: 0.10, 65: 0.15, 66: 0.20, 67: 0.25, 68: 0.30, 69: 0.35, 70: 0.45, 
 ETA_MASSIMA = 72
 # LEG032: rinnovo del contratto scaduto se nessun libero vale più dell'attuale + 2
 CAMBIO_TECNICO = 2.0
+DURATE_IA = {"S": 5, "A": 4, "B": 3}   # DEC41: stagioni del contratto che il computer firma, per fascia...
+DURATA_IA_MINIMA = 2                   # ...e per le altre fasce
 # LEG091: stipendio = round(2·2^((indice − media degli indici del catalogo)/8), 2)
 STIPENDIO = (2.0, 8.0)
 # LEG016: ritorno da tecnico degli ex giocatori
@@ -244,8 +246,9 @@ def liberi(tecnici):
 
 def assumi(squadre, tecnici, rnd, par, media):
     """LEG032, LEG091: le squadre, nell'ordine dato, prendono tra i liberi che possono pagare quello con l'utilità
-    migliore (indice stimato meno il costo); chi non può pagarne nessuno resta con il traghettatore. Contratto di 2
-    stagioni; a stagione iniziata si paga subito metà stipendio. Restituisce quante hanno assunto."""
+    migliore (indice stimato meno il costo); chi non può pagarne nessuno resta con il traghettatore. Contratto da 2 a
+    5 stagioni secondo la fascia (DEC41); a stagione iniziata si paga subito metà stipendio. Restituisce quante hanno
+    assunto."""
     assunti = 0
     for s in squadre:
         disponibili = liberi(tecnici)
@@ -260,8 +263,14 @@ def assumi(squadre, tecnici, rnd, par, media):
     return assunti
 
 
-def firma(s, t, media, anni=contratti.DURATA_TECNICO_IA):
-    """Il tecnico t entra nel club s con un contratto allo stipendio di mercato."""
+def durata_ia(t):
+    """DEC41: il computer firma i tecnici più bravi più a lungo: S 5 stagioni, A 4, B 3, gli altri 2."""
+    return DURATE_IA.get(t.fascia, DURATA_IA_MINIMA)
+
+
+def firma(s, t, media, anni=None):
+    """Il tecnico t entra nel club s con un contratto allo stipendio di mercato; anni None = la durata del computer."""
+    anni = durata_ia(t) if anni is None else anni
     t.stato, t.squadra, t.contratto = SQUADRA, s.numero, contratti.firma_tecnico(stipendio(t, media), anni)
     s.tecnico = t
     cs.firma(s, t.contratto.stipendio, f"Metà stipendio di {t.nome}")
@@ -369,7 +378,7 @@ def contratti_scaduti(squadre, tecnici, rnd, par, media):
             pagabili = [x for x in liberi(tecnici) if cs.accessibile(s, stipendio(x, media))]
             migliore = max((utilita(s, x, valuta(s, x, rnd), par, media) for x in pagabili), default=float("-inf"))
             if migliore <= utilita(s, t, t.indice, par, media) + CAMBIO_TECNICO:
-                t.contratto = contratti.firma_tecnico(stipendio(t, media))
+                t.contratto = contratti.firma_tecnico(stipendio(t, media), durata_ia(t))
                 rinnovi += 1
                 continue
         libera(s)

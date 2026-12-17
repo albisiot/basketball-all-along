@@ -9,7 +9,7 @@ rose (DEC04: nel calcio le funzioni del tetto erano due e non sapevano delle ecc
 import math
 from dataclasses import dataclass
 
-DURATA_TECNICO_IA = 2   # LEG032: il computer firma il tecnico per 2 stagioni
+DURATA_PROPOSTA = 2     # LEG032, LEG051: la durata che l'app propone all'utente per tecnico e staff
 
 # LEG083: stipendio di mercato = max(0,3; 2^((valore atteso − RIF)/6)); durata secondo l'età effettiva
 MINIMO = 0.3
@@ -18,6 +18,8 @@ PESO_ATTESO = 0.5             # valore atteso = valore + 0,5·(crescita che manc
 STAGIONI_ATTESO = 2
 DURATE = ((26, 4), (29, 3), (32, 2))   # fino a quell'età effettiva tante stagioni; oltre 1
 DURATA_INIZIALE = (1, 4)      # draft iniziale: scadenze sfalsate
+# DEC41: nelle sue offerte agli svincolati e nei rinnovi anticipati l'utente sceglie la durata, fino a un massimo
+DURATE_MASSIME = ((24, 5), (26, 4), (29, 3), (32, 2))   # fino a quell'età effettiva al massimo tante; oltre 1
 # LEG084: esordienti del draft annuale, opzione del club, prelazione
 DURATA_ESORDIENTE = 3
 ESORDIENTE_MASSIMO = 1.5      # la prima scelta; l'ultima prende il minimo
@@ -57,7 +59,7 @@ class Contratto:
         self.anni -= 1
 
 
-def firma_tecnico(stipendio=0.0, durata=DURATA_TECNICO_IA):
+def firma_tecnico(stipendio, durata):
     return Contratto(stipendio=stipendio, durata=durata, anni=durata)
 
 
@@ -69,7 +71,17 @@ def stipendio_mercato(atteso, riferimento):
 
 def durata(eta_effettiva):
     """LEG083: 4 stagioni fino a 26 anni, 3 fino a 29, 2 fino a 32, poi 1."""
-    for eta, stagioni in DURATE:
+    return _per_eta(DURATE, eta_effettiva)
+
+
+def durata_massima(eta_effettiva):
+    """DEC41: la durata più lunga che l'utente può offrire: 5 stagioni fino a 24 anni, poi come la durata di mercato
+    (4 fino a 26, 3 fino a 29, 2 fino a 32, poi 1)."""
+    return _per_eta(DURATE_MASSIME, eta_effettiva)
+
+
+def _per_eta(scala, eta_effettiva):
+    for eta, stagioni in scala:
         if eta_effettiva <= eta:
             return stagioni
     return 1

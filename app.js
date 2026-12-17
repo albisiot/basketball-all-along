@@ -479,7 +479,7 @@ function voceGiocatore(g, destra = null, nota = "") {
     g.squalifica && `<span class="etichetta rossa">squalificato</span>`,
     g.piano && `<span class="etichetta">piano: ${esc((SC().piani[g.piano] || g.piano).toLowerCase())}</span>`,
     g.osservato && `<span class="etichetta">osservato</span>`,
-    g.offerta != null && `<span class="etichetta verde">offerta ${cr(g.offerta)}</span>`,
+    g.offerta != null && `<span class="etichetta verde">offerta ${cr(g.offerta)}${g.anni_offerta ? ` per ${stagioni(g.anni_offerta)}` : ""}</span>`,
     g.bird && `<span class="etichetta">diritti Bird</span>`,
     g.ex && `<span class="etichetta gialla">tuo ex</span>`,
     g.bloccato && `<span class="etichetta">appena arrivato</span>`,
@@ -1207,8 +1207,13 @@ function azioniGiocatore(g) {
   }
   if (a.includes("offri") && g.svincolato) {
     const v = g.svincolato;
-    parti.push(`<div class="campo"><label for="offerta">Offerta in crediti a stagione, per ${stagioni(v.durata)} (secondo te chiede circa ${cr(v.richiesta)})</label>
-      <input id="offerta" inputmode="decimal" autocomplete="off" value="${cr(v.offerta ?? v.richiesta)}"></div>
+    // DEC41: la durata la scegli tu, fino al massimo per la sua età
+    const anniOfferta = v.anni_offerta ?? v.durata;
+    parti.push(`<div class="due"><div class="campo"><label for="offerta">Offerta in crediti a stagione</label>
+        <input id="offerta" inputmode="decimal" autocomplete="off" value="${cr(v.offerta ?? v.richiesta)}"></div>
+      <div class="campo"><label for="offerta-anni">Durata</label><select id="offerta-anni">${Array.from({ length: v.massimo }, (_, i) => i + 1)
+        .map((n) => `<option value="${n}" ${n === anniOfferta ? "selected" : ""}>${stagioni(n)}</option>`).join("")}</select></div></div>
+      <p class="tenue piccolo">Secondo te chiede circa ${cr(v.richiesta)} a stagione per ${stagioni(v.durata)}; alla sua età puoi offrire fino a ${stagioni(v.massimo)}.</p>
       <div class="bottoni"><button class="bottone" data-azione="offri" data-id="${esc(g.id)}">${v.offerta != null ? "Cambia l'offerta" : "Fai l'offerta"}</button>
       ${v.offerta != null ? `<button class="bottone secondario" data-azione="ritira-offerta" data-id="${esc(g.id)}">Ritira l'offerta</button>` : ""}</div>`);
   }
@@ -1233,8 +1238,14 @@ function azioniGiocatore(g) {
   return parti.length ? `<div class="azioni-scheda">${parti.join("")}</div>` : "";
 }
 
-const bottoneAnticipato = (g, x, classe = "") => `<button class="bottone secondario ${classe}" data-azione="rinnova-anticipato" data-id="${esc(g.id)}" data-nome="${esc(g.nome)}"
-  data-testo="${stagioni(x.anni)} a ${cr(x.stipendio)} crediti">Rinnova in anticipo: ${stagioni(x.anni)} a ${cr(x.stipendio)}</button>`;
+// LEG087, DEC41: la durata del rinnovo anticipato si sceglie tra minimo e massimo
+function bottoneAnticipato(g, x, classe = "") {
+  const scelta = x.massimo > x.minimo ? `<select class="anni-anticipato" data-id="${esc(g.id)}" aria-label="Durata del rinnovo di ${esc(g.nome)}">${
+    Array.from({ length: x.massimo - x.minimo + 1 }, (_, i) => x.minimo + i)
+      .map((n) => `<option value="${n}" ${n === x.anni ? "selected" : ""}>${stagioni(n)}</option>`).join("")}</select>` : "";
+  return `${scelta}<button class="bottone secondario ${classe}" data-azione="rinnova-anticipato" data-id="${esc(g.id)}" data-nome="${esc(g.nome)}"
+    data-anni="${x.anni}" data-stipendio="${cr(x.stipendio)}">Rinnova in anticipo${scelta ? "" : `: ${stagioni(x.anni)}`} a ${cr(x.stipendio)}</button>`;
+}
 
 const etichetteContratto = (k) => [k.esordiente && "esordiente", k.opzione && "con opzione", k.prelazione && "con prelazione",
   k.minimo && "al minimo", k.bird && "firmato con i diritti Bird", k.diritti_bird && "diritti Bird"].filter(Boolean)
@@ -1249,7 +1260,7 @@ function cartaContratto(g) {
   }
   if (v) {
     return `<div class="carta"><h3>Svincolato</h3><p class="piccolo">Secondo te chiede circa ${cr(v.richiesta)} crediti a stagione per ${stagioni(v.durata)}.
-      ${v.offerta != null ? ` La tua offerta: <b>${cr(v.offerta)}</b>.` : ""}</p>
+      ${v.offerta != null ? ` La tua offerta: <b>${cr(v.offerta)}</b>${v.anni_offerta ? ` per ${stagioni(v.anni_offerta)}` : ""}.` : ""}</p>
       ${v.bird || v.ex ? `<div class="etichette">${v.bird ? '<span class="etichetta">diritti Bird con te</span>' : ""}${v.ex ? '<span class="etichetta gialla">tuo ex</span>' : ""}</div>` : ""}</div>`;
   }
   return "";
@@ -1883,7 +1894,8 @@ async function mercatoContratti() {
   const giocatoriC = c.giocatori.map((g) => {
     const x = g.anticipato || {};
     const et = etichetteContratto(g);
-    const rinnovo = !aperto ? "" : x.stipendio != null ? `rinnovo anticipato possibile: ${stagioni(x.anni)} a ${cr(x.stipendio)}` : x.motivo ? esc(x.motivo) : "";
+    const durate = x.massimo > x.minimo ? `da ${x.minimo} a ${stagioni(x.massimo)}` : stagioni(x.anni);
+    const rinnovo = !aperto ? "" : x.stipendio != null ? `rinnovo anticipato possibile: ${durate} a ${cr(x.stipendio)}` : x.motivo ? esc(x.motivo) : "";
     return `<div class="con-bottoni"><button class="voce" data-giocatore="${esc(g.id)}">${posB(g.pos)}<div class="corpo"><div class="nome">${esc(g.nome)}</div>
         <div class="dett">${g.eta} anni · firmato per ${stagioni(g.durata)}, ancora ${stagioni(g.anni)}</div>${rinnovo ? `<div class="dett">${maiuscola(rinnovo)}</div>` : ""}
         ${et ? `<div class="etichette">${et}</div>` : ""}</div><div class="valore">${cr(g.stipendio)}<small>a stagione</small></div></button>
@@ -2050,13 +2062,19 @@ const AZIONI_PAGINA = {
   "accetta-contro": (el) => confirm("Accettare la controproposta?") && fatto("accetta_controproposta", { club: Number(el.dataset.club) }, "Scambio fatto"),
   "rifiuta-contro": (el) => azione("rifiuta_controproposta", { club: Number(el.dataset.club) }, null),
   "chiudi-scambi": () => azione("chiudi_scambi"),
-  offri: (el) => fatto("offri", { id: el.dataset.id, stipendio: $("#offerta").value.trim() }, "Offerta fatta: la risposta arriva quando chiudi il mercato"),
+  offri: (el) => fatto("offri", { id: el.dataset.id, stipendio: $("#offerta").value.trim(), anni: Number($("#offerta-anni").value) },
+    "Offerta fatta: la risposta arriva quando chiudi il mercato"),
   "ritira-offerta": (el) => fatto("ritira_offerta", { id: el.dataset.id }, "Offerta ritirata"),
   "chiudi-mercato": () => confirm("Chiudere il mercato? Gli svincolati scelgono tra le offerte.") && azione("chiudi_mercato", {}, "Gli svincolati scelgono…"),
   "firma-minimo": (el) => fatto("firma_minimo", { id: el.dataset.id }, "Firmato al minimo per una stagione"),
   "completa-minimi": () => azione("completa_minimi"),
   taglia: (el) => confirm(`Tagliare ${el.dataset.nome}? Metà del suo stipendio resta nel monte della stagione.`) && fatto("taglia", { id: el.dataset.id }, `${el.dataset.nome} tagliato`),
-  "rinnova-anticipato": (el) => confirm(`Rinnovare in anticipo ${el.dataset.nome}: ${el.dataset.testo}?`) && fatto("rinnova_anticipato", { id: el.dataset.id }, "Contratto rinnovato"),
+  "rinnova-anticipato": (el) => {
+    const scelta = document.querySelector(`.anni-anticipato[data-id="${CSS.escape(el.dataset.id)}"]`);
+    const anni = Number(scelta ? scelta.value : el.dataset.anni);
+    return confirm(`Rinnovare in anticipo ${el.dataset.nome}: ${stagioni(anni)} a ${el.dataset.stipendio} crediti?`)
+      && fatto("rinnova_anticipato", { id: el.dataset.id, anni }, "Contratto rinnovato");
+  },
   "vai-notizie": () => { scheda = "notizie"; vistaStoria = false; window.scrollTo(0, 0); disegna(); },
   // schede Rosa, Lega, Mercato e Notizie
   "mostra-tutto": (el) => { el.parentElement.querySelectorAll("tbody.altri").forEach((x) => (x.hidden = false)); el.remove(); },

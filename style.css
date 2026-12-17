@@ -300,6 +300,10 @@ button.voce {
   background: var(--carta); width: 100%;
 }
 .carta > select { margin-top: 8px; }
+.anni-anticipato {
+  min-width: 0; font-size: 16px; padding: 7px 10px; border: 1px solid var(--bordo-forte); border-radius: var(--raggio-piccolo);
+  background: var(--carta);
+}
 .bottone.piccolo { padding: 7px 12px; font-size: 13px; }
 .bottone.pericolo { color: var(--rosso); border-color: #f5c2c2; }
 .mostra-altri { width: 100%; margin-top: 8px; }
