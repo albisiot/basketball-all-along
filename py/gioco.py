@@ -109,6 +109,44 @@ def sigla(nome):
     return (parole[-1] if parole else "?")[:3].upper()
 
 
+def nomi_scelti(nome, nomi, squadre):
+    """DEC39: il nome del club dell'utente e quelli degli altri club, ripuliti e controllati (al massimo 40 caratteri,
+    nessun nome due volte, maiuscole comprese). Restituisce i nomi degli altri club, uno per club ("" = un nome a
+    caso)."""
+    nome = (nome or "").strip()
+    nomi = [] if nomi is None else nomi
+    if not isinstance(nomi, (list, tuple)) or not all(isinstance(x, str) for x in nomi):
+        raise ValueError("I nomi degli altri club vanno dati come elenco")
+    if len(nomi) > squadre - 1:
+        raise ValueError(f"Gli altri club sono {squadre - 1}: troppi nomi")
+    nomi = [x.strip() for x in nomi] + [""] * (squadre - 1 - len(nomi))
+    if any(len(x) > NOME_MASSIMO for x in [nome, *nomi]):
+        raise ValueError(f"Il nome del club ha al massimo {NOME_MASSIMO} caratteri")
+    visti = set()
+    for x in (x for x in [nome, *nomi] if x):
+        if x.casefold() in visti:
+            raise ValueError(f"Due club con lo stesso nome: {x}")
+        visti.add(x.casefold())
+    return nomi
+
+
+def rinomina(lega, u, nome, nomi):
+    """DEC39: i club prendono i nomi scelti (l'utente il suo, gli altri nell'ordine dei numeri); un club rimasto con un
+    nome a caso uguale a uno scelto prende il primo dei 30 nomi del gioco che nessuno ha."""
+    altri = [s for s in lega.squadre if s is not u]
+    scelti = {s.numero: x for s, x in zip(altri, nomi) if x}
+    if nome:
+        scelti[u.numero] = nome
+    for s in lega.squadre:
+        s.nome = scelti.get(s.numero, s.nome)
+    presi = {x.casefold() for x in scelti.values()}
+    usati = {s.nome.casefold() for s in lega.squadre}
+    liberi = [x for x in c.NOMI_CLUB if x.casefold() not in usati]
+    for s in lega.squadre:
+        if s.numero not in scelti and s.nome.casefold() in presi:
+            s.nome = liberi.pop(0)
+
+
 class Carriera:
     """Una carriera dell'utente. Si salva con pickle senza i dati del catalogo, che si ricollegano al ripristino."""
 
@@ -130,10 +168,11 @@ class Carriera:
 
     @classmethod
     def nuova(cls, dati, nome="", colori=None, squadre=c.SQUADRE_BASE, livello="Normale", posizione=None,
-              esonero=True, tetto=ct.NBA, lotteria=True, inventati=False, seme=None, motore=True):
+              esonero=True, tetto=ct.NBA, lotteria=True, inventati=False, seme=None, motore=True, nomi=None):
         """Carriera nuova (sezione 6, «Il percorso del giocatore»): posizione nel draft iniziale da 1 a N, o None per
-        il sorteggio; inventati vero per giocatori e tecnici inventati (DEC37); motore falso solo per le prove
-        (risultati estratti dalla forza)."""
+        il sorteggio; inventati vero per giocatori e tecnici inventati (DEC37); nomi, i nomi degli altri club
+        nell'ordine dei loro numeri ("" o mancante = un nome a caso, DEC39); motore falso solo per le prove (risultati
+        estratti dalla forza)."""
         if dati is None:
             raise ValueError("Dati del gioco non caricati")
         nome = (nome or "").strip()
@@ -147,6 +186,7 @@ class Carriera:
             raise ValueError("Numero di squadre non valido") from None
         regole = lg.Regole(squadre=squadre, lotteria=bool(lotteria), livello=livello, motore=bool(motore),
                            tetto=tetto, esonero=bool(esonero), inventati=bool(inventati))
+        nomi = nomi_scelti(nome, nomi, squadre)
         seme = random.SystemRandom().randrange(2 ** 31) if seme is None else int(seme)
         if posizione in (None, "", "sorteggio"):
             posizione = random.Random(f"{seme}|posizione").randint(1, squadre)
@@ -156,11 +196,9 @@ class Carriera:
             raise ValueError("Posizione nel draft non valida") from None
         lega = lg.crea(regole, dati, seme, utente=posizione)
         u = lega.utente
-        if nome and any(s.nome.casefold() == nome.casefold() for s in lega.squadre if s is not u):
-            raise ValueError("C'è già un club con questo nome")
-        if nome:
-            u.nome = nome
+        # i colori vanno con il club: quelli del nome estratto, anche se l'utente lo cambia
         tavolozza = {s.numero: list(COLORI_CLUB.get(s.nome, ("#334155", "#f8fafc"))) for s in lega.squadre}
+        rinomina(lega, u, nome, nomi)
         if colori is not None:
             tavolozza[u.numero] = list(colori)
         carriera = cls(lega, u.numero, tavolozza)
@@ -624,6 +662,7 @@ class Carriera:
         u = self.u
         fiducia = u.direttore.fiducia
         tecnici = {s.numero: s.tecnico for s in L.squadre}
+        prima = {g.id: (g.valore, vs.stima(self, g)[0]) for g in u.rosa}   # DEC40: la rosa prima della fine stagione
         sg.esegui(L, "tecnici")
         posizione = st.classifica.index(self.numero) + 1
         premi = vs.premi_stagione(self)
@@ -636,7 +675,8 @@ class Carriera:
         self.riepilogo = {"stagione": st.numero, "posizione": posizione, "obiettivo": list(st.obiettivi[self.numero]),
                           "fiducia_prima": round(fiducia), "fiducia": round(u.direttore.fiducia),
                           "campione": self.nome(st.campione), "final_eight": self.nome(st.final_eight[-1][0].vincente),
-                          "premi": premi, "esonerato": st.esonero_utente is not None}
+                          "premi": premi, "esonerato": st.esonero_utente is not None,
+                          "squadra": vs.andamento_rosa(self, prima)}
         self.storia.append({"stagione": st.numero, "campione": self.nome(st.campione),
                             "final_eight": self.riepilogo["final_eight"], "premi": premi,
                             "utente": {"club": u.nome, "posizione": posizione}})

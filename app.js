@@ -396,6 +396,13 @@ function opzioniPosizione(squadre, scelta) {
     .map((n) => `<option value="${n}" ${String(n) === String(scelta) ? "selected" : ""}>${n}ª scelta</option>`).join("");
 }
 
+// DEC39: i nomi degli altri club, facoltativi; i valori scritti restano se cambia il numero di squadre
+function campiNomi(squadre, valori = []) {
+  return Array.from({ length: squadre - 1 }, (_, i) =>
+    `<input class="n-altro" maxlength="${opzioni.nome_massimo}" autocomplete="off" aria-label="Nome dell'altro club ${i + 1}"
+      placeholder="${i + 1}° club: a caso" value="${esc(valori[i] || "")}">`).join("");
+}
+
 function moduloNuova() {
   const o = opzioni, p = o.predefiniti;
   const livelli = Object.entries(o.livelli).map(([nome, comp]) =>
@@ -413,6 +420,9 @@ function moduloNuova() {
       <div class="campo"><label for="n-posizione">Posizione nel draft iniziale</label>
         <select id="n-posizione">${opzioniPosizione(p.squadre, p.posizione)}</select></div>
     </div>
+    <details class="nomi-altri"><summary>Nomi degli altri club</summary>
+      <p class="tenue piccolo">Scrivi solo quelli che vuoi: gli altri prendono un nome a caso tra i 30 del gioco. I colori di ogni club restano i suoi.</p>
+      <div id="n-nomi" class="campo nomi-griglia">${campiNomi(p.squadre)}</div></details>
     <div class="campo"><label for="n-inventati">Giocatori e tecnici</label><select id="n-inventati">
         <option value="veri" ${p.inventati ? "" : "selected"}>Veri: i grandi di tutte le epoche</option>
         <option value="inventati" ${p.inventati ? "selected" : ""}>Inventati: nomi e profili tutti nuovi</option></select>
@@ -445,6 +455,7 @@ async function nuovaCarriera() {
     livello: $("#n-livello").value, posizione: posizione ? Number(posizione) : null, tetto: $("#n-tetto").value,
     lotteria: $("#n-lotteria").value === "si", esonero: $("#n-esonero").checked,
     inventati: $("#n-inventati").value === "inventati",
+    nomi: [...document.querySelectorAll(".n-altro")].map((x) => x.value.trim()),
   };
   if (!confermaSostituzione("Creare una nuova lega?")) return;
   scheda = "ufficio";
@@ -475,7 +486,7 @@ function voceGiocatore(g, destra = null, nota = "") {
     g.potenziale && `<span class="etichetta verde">BOOM ${g.potenziale.boom}%</span><span class="etichetta rossa">BUST ${g.potenziale.bust}%</span>`,
   ].filter(Boolean).join("");
   const dett = [`${g.eta} anni`, (g.sec || []).join(", "), g.nome_club && g.club !== stato.club.numero ? g.nome_club : "",
-    `conoscenza ${g.conoscenza}`].filter(Boolean).map(esc).join(" · ");
+    g.conoscenza != null && `conoscenza ${g.conoscenza}`].filter(Boolean).map(esc).join(" · ");
   // Giocatori del draft (LEG028, LEG099): «Simile a» e il potenziale come lo vedi
   const prospetto = [g.simile && `simile a <b>${esc(g.simile.nome)}</b>`,
     g.potenziale && `potenziale ${g.potenziale.minimo}–${g.potenziale.massimo}`].filter(Boolean).join(" · ");
@@ -627,6 +638,7 @@ document.addEventListener("change", (ev) => {
     const sel = $("#n-posizione");
     const scelta = Number(sel.value) <= Number(ev.target.value) ? sel.value : "";
     sel.innerHTML = opzioniPosizione(Number(ev.target.value), scelta);
+    $("#n-nomi").innerHTML = campiNomi(Number(ev.target.value), [...document.querySelectorAll(".n-altro")].map((x) => x.value));
   }
   if (id === "n-tetto") $("#n-tetto-testo").textContent = TESTI_TETTO[ev.target.value] || "";
   if (id === "ordine") { filtro.ordine = ev.target.value; caricaElenco(); }
@@ -1030,7 +1042,26 @@ function cartaRiepilogo(r) {
   return `<div class="carta in-evidenza"><h2>Stagione ${r.stagione}: ${r.posizione}° posto</h2>
       <p>Obiettivo ${dalN(a)} al ${b}° posto: ${giudizio}. Fiducia della proprietà da ${r.fiducia_prima} a ${r.fiducia}.</p>
       <div class="cifre">${cifra("campione", esc(r.campione))}${cifra(COPPA(), esc(r.final_eight))}</div></div>
+    ${cartaAndamento(r.squadra)}
     ${premi ? `<div class="carta"><h3>Premi</h3><div class="lista">${premi}</div></div>` : ""}`;
+}
+
+// DEC40: chi della tua rosa sale e chi scende a fine stagione (le stagioni finite prima non l'hanno)
+function cartaAndamento(righe) {
+  if (!righe || !righe.length) return "";
+  const conta = (f) => righe.filter(f).length;
+  const su = conta((g) => g.variazione > 0), giu = conta((g) => g.variazione < 0), via = conta((g) => g.ritirato);
+  const sintesi = [su && `${su} ${su === 1 ? "sale" : "salgono"}`, giu && `${giu} ${giu === 1 ? "scende" : "scendono"}`,
+    via && `${via} ${via === 1 ? "si ritira" : "si ritirano"}`].filter(Boolean).join(", ");
+  const voci = righe.map((g) => {
+    const v = g.variazione > 0 ? "t-verde" : g.variazione < 0 ? "t-rossa" : "tenue";
+    const destra = g.ritirato ? `${g.prima}<small>si ritira</small>`
+      : `${g.dopo} <span class="variazione ${v}">${g.variazione ? segno(g.variazione, 0) : "="}</span><small>era ${g.prima}</small>`;
+    return voceGiocatore(g, destra, g.minutaggio ? ` · ${esc(g.minutaggio)}` : "");
+  }).join("");
+  return `<div class="carta"><h3>La tua squadra</h3>
+      <p class="tenue piccolo">${sintesi ? `${esc(sintesi[0].toUpperCase() + sintesi.slice(1))}. ` : ""}Quanto è cresciuto o calato ognuno in questa stagione, con quello che il club sa oggi; accanto all'età quanto ha giocato.</p>
+      <div class="lista">${voci}</div></div>`;
 }
 
 function ufficioFineStagione() {

@@ -2,7 +2,8 @@
 tecnici, classifica, calendario, Final Eight, playoff, partite e serie, leader, premi, elenchi del draft e degli
 svincolati, mercato, anteprima degli scambi, movimenti, contratti, tabellone del draft, prossima classe, lotteria,
 storia, notizie e il rapporto dell'analista (LEG098); per i giovani il potenziale (LEG028) e, nel draft e nelle
-carriere inventate, il giocatore vero più simile (LEG099).
+carriere inventate, il giocatore vero più simile (LEG099); nel riepilogo di fine stagione chi della rosa dell'utente
+sale e chi scende (DEC40).
 
 Ogni funzione riceve la carriera (gioco.Carriera) e restituisce dati pronti per JSON. Le letture non cambiano la
 carriera (DEC32): non estraggono dal caso della lega e non scrivono niente. Le stime sono quelle del club dell'utente
@@ -148,6 +149,30 @@ def breve(car, g, stat=None, s=None):
         d["partite"] = x["partite"]
         d.update({k: per_partita(x, voci) for k, voci in VOCI_LEADER.items()})
     return d
+
+
+def andamento_rosa(car, prima):
+    """DEC40: chi della rosa dell'utente sale e chi scende a fine stagione. «prima» dà per ogni giocatore il valore e
+    la stima del club prima dei passi di fine stagione (id → (valore, stima)). Le due stime, prima e dopo, sono con la
+    conoscenza di oggi: la variazione è la crescita o il declino della stagione (crescita, declino ed età), non
+    l'errore che il club ha corretto conoscendo meglio i suoi giocatori. È tra i numeri arrotondati, come l'app li
+    mostra. In ordine dalla salita più forte alla discesa più forte; chi si ritira va in fondo, con la stima di prima."""
+    L = car.lega
+    minutaggi = L.stagione.minutaggi
+    righe = []
+    for gid, (valore, stima_prima) in prima.items():
+        g = L.giocatori[gid]
+        if g.ritirato:
+            d = {"id": g.id, "nome": g.nome, "eta": g.eta, "pos": g.posizione, "sec": list(g.secondarie),
+                 "fascia": g.fascia, "ritirato": True, "prima": round(stima_prima)}
+        else:
+            d = breve(car, g)
+            d.update(prima=round(valore + car.u.conoscenza.vista(g)), dopo=d["stima"])
+            d["variazione"] = d["dopo"] - d["prima"]
+        d["minutaggio"] = minutaggi.get(gid)
+        righe.append(d)
+    righe.sort(key=lambda d: (d.get("ritirato", False), -d.get("variazione", 0), -d.get("dopo", 0), d["nome"]))
+    return righe
 
 
 def tecnico_breve(t):
