@@ -1,13 +1,15 @@
 """Letture dell'app (SPECIFICA, sezione 6, «Comandi del motore»; fase 10, blocco 2): rosa, schede di giocatori e
 tecnici, classifica, calendario, Final Eight, playoff, partite e serie, leader, premi, elenchi del draft e degli
 svincolati, mercato, anteprima degli scambi, movimenti, contratti, tabellone del draft, prossima classe, lotteria,
-storia, notizie e il rapporto dell'analista (LEG098).
+storia, notizie e il rapporto dell'analista (LEG098); per i giovani il potenziale (LEG028) e, nel draft e nelle
+carriere inventate, il giocatore vero più simile (LEG099).
 
 Ogni funzione riceve la carriera (gioco.Carriera) e restituisce dati pronti per JSON. Le letture non cambiano la
 carriera (DEC32): non estraggono dal caso della lega e non scrivono niente. Le stime sono quelle del club dell'utente
 (LEG079, LEG082), con il suo z fisso da seme e giocatore; il futuro tra 3 stagioni (LEG096) e la richiesta degli
 svincolati (LEG097) partono da queste stime, non dal valore vero.
 """
+import bisect
 import math
 import random
 import unicodedata
@@ -38,6 +40,7 @@ INFORTUNI_TENUTI = 12         # scheda: infortuni della carriera nella lega
 # LEG096: futuro tra 3 stagioni
 STAGIONI_FUTURO = 3
 INCERTEZZA_FUTURO = 0.3       # crescita e declino ±30%, meno con il rapporto sullo sviluppo dell'osservatore
+SIMILI_VICINI = 40            # LEG099: «Simile a» sceglie tra i 40 giocatori veri della posizione più vicini al livello
 VOCI_LEADER = {"punti": ("punti",), "rimbalzi": ("rimbalzi_offensivi", "rimbalzi_difensivi"), "assist": ("assist",),
                "recuperi": ("recuperi",), "stoppate": ("stoppate",), "valutazione": ("valutazione",)}
 # LEG098: rapporto dell'analista
@@ -180,6 +183,85 @@ def futuro(car, g, valore):
     return esito
 
 
+def potenziale(car, g, errore):
+    """LEG028: il potenziale di un giovane come lo vede l'utente: minimo e massimo del picco con l'errore della sua
+    stima, BOOM e BUST con l'errore della sua conoscenza, arrotondati a 5. None senza potenziale aperto."""
+    if not g.potenziale_aperto:
+        return None
+    boom, bust = car.u.conoscenza.boom_bust(g)
+    a = cn.ARROTONDA_BOOM
+    return {"minimo": round(g.potenziale[0] + errore), "massimo": round(g.potenziale[1] + errore),
+            "boom": a * round(boom / a), "bust": a * round(bust / a)}
+
+
+def indice_simili(car):
+    """LEG099: quello che serve a «Simile a», una volta per lettura: il catalogo vero (nelle carriere inventate quello
+    tenuto in Dati.veri), per posizione i suoi giocatori ordinati per livello, i pesi delle aree divisi per la somma e i
+    profili già calcolati."""
+    dati = car.lega.dati
+    veri = dati.veri if dati.veri is not None else dati
+    per_posizione = {p: [] for p in c.POSIZIONI}
+    for i, s in veri.giocatori.items():
+        per_posizione[s["posizione"]].append((s["livello"], i))
+    for elenco in per_posizione.values():
+        elenco.sort()
+    pesi = {p: [(a, w[p] / sum(x[p] for x in dati.pesi_aree.values())) for a, w in dati.pesi_aree.items()]
+            for p in c.POSIZIONI}
+    return {"catalogo": veri.giocatori, "per_posizione": per_posizione, "pesi": pesi, "profili": {}}
+
+
+def profilo(aree_giocatore, pesi):
+    """LEG099: lo scarto di ogni area dalla media pesata della posizione."""
+    media = sum(aree_giocatore[a] * w for a, w in pesi)
+    return {a: v - media for a, v in aree_giocatore.items()}
+
+
+def simile(car, g, valore, indice=None):
+    """LEG099: il giocatore vero più simile a quello che l'utente sa di g. Tra i 40 della stessa posizione con il
+    livello più vicino alla sua stima al picco (stima + crescita che manca + declino già avvenuto), quello con il
+    profilo delle aree (come le vede l'utente) più simile; mai g stesso. {id, nome}."""
+    indice = indice or indice_simili(car)
+    catalogo, pesi, profili = indice["catalogo"], indice["pesi"][g.posizione], indice["profili"]
+    livello = valore + g.deficit + g.declino
+    elenco = indice["per_posizione"][g.posizione]
+    k = bisect.bisect_left(elenco, (livello,))
+    vicini = sorted((x for x in elenco[max(0, k - SIMILI_VICINI - 1):k + SIMILI_VICINI + 1] if x[1] != g.id),
+                    key=lambda x: abs(x[0] - livello))[:SIMILI_VICINI]
+    if not vicini:
+        return None
+    mio = profilo(aree(g, valore - g.valore), pesi)
+
+    def distanza(x):
+        altro = profili.get(x[1])
+        if altro is None:
+            altro = profili[x[1]] = profilo(catalogo[x[1]]["aree"], pesi)
+        return sum((v - altro[a]) ** 2 for a, v in mio.items()), abs(x[0] - livello)
+    scelto = min(vicini, key=distanza)
+    return {"id": scelto[1], "nome": catalogo[scelto[1]]["nome"]}
+
+
+def prospetto(car, g, s, indice):
+    """LEG028, LEG099: quello che le righe del draft aggiungono: il potenziale (se aperto) e «Simile a»."""
+    d = {"simile": simile(car, g, s[0], indice)}
+    p = potenziale(car, g, s[0] - g.valore)
+    if p is not None:
+        d["potenziale"] = p
+    return d
+
+
+def nel_draft(car, g):
+    """Un giocatore della prossima classe, o un candidato del draft in corso (o del bacino del draft iniziale)."""
+    if g.squadra is not None or g.ritirato:
+        return False
+    L = car.lega
+    if L.stagione is not None and any(x.id == g.id for x in L.stagione.classe):
+        return True
+    d = draft_in_corso(car)
+    if d is not None:
+        return any(x.id == g.id for x in d.candidati.rimasti())
+    return car.fase in FASI_INIZIALI and any(x.id == g.id for x in L.inizio.get("bacino", ()))
+
+
 def richiesta(car, g, valore):
     """LEG097: lo stipendio che lo svincolato chiede, come lo stima il club dell'utente: lo stipendio di mercato
     (LEG083) con la sua stima al posto del valore vero."""
@@ -314,6 +396,11 @@ def scheda(car, id):
               "carriera": carriera_giocatore(car, g), "infortuni": infortuni_giocatore(car, g)})
     if not g.ritirato:
         d["futuro"] = futuro(car, g, valore)
+        p = potenziale(car, g, errore)
+        if p is not None:
+            d["potenziale"] = p
+        if L.inventati is not None or nel_draft(car, g):
+            d["simile"] = simile(car, g, valore)
     if cn.vede_capacita(con, g, mio):
         d["capacita"] = sorted(([k, round(max(1.0, min(99.0, v + errore)))]
                                 for k, v in g.capacita_attuali(L.dati.formule).items()), key=lambda x: (-x[1], x[0]))
@@ -841,9 +928,12 @@ def elenco(car, pos=None, ruolo=None, testo=None, ordine="stima"):
     prezzi = {g.id: richiesta(car, g, s[0]) for g, s in scelti} if tipo == "svincolati" else None
     ordina(scelti, ordine, prezzi)
     turno = d is not None and not d.finito and car.tocca_utente(d)
+    indice = indice_simili(car) if tipo == "draft" else None
     righe = []
     for g, s in scelti[:RIGHE]:
         r = breve(car, g, s=s)
+        if tipo == "draft":
+            r.update(prospetto(car, g, s, indice))
         if tipo == "svincolati":
             r.update(richiesta=prezzi[g.id], durata=ct.durata(g.eta_effettiva), offerta=u.offerte.get(g.id),
                      bird=mc.bird(g, u), ex=g.ex_squadra == u.numero)
@@ -1011,8 +1101,10 @@ def prossima_classe(car):
     st = car.lega.stagione
     fonte = [g for g in (st.classe if st is not None else []) if g.squadra is None]
     scelti = ordina(filtra(car, fonte), "stima")
+    indice = indice_simili(car)
     return {"stagione": st.numero if st is not None else None,
-            "giocatori": [breve(car, g, s=s) for g, s in scelti[:RIGHE]], "totale": len(scelti)}
+            "giocatori": [{**breve(car, g, s=s), **prospetto(car, g, s, indice)} for g, s in scelti[:RIGHE]],
+            "totale": len(scelti)}
 
 
 def lotteria(car):

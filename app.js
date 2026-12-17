@@ -413,6 +413,10 @@ function moduloNuova() {
       <div class="campo"><label for="n-posizione">Posizione nel draft iniziale</label>
         <select id="n-posizione">${opzioniPosizione(p.squadre, p.posizione)}</select></div>
     </div>
+    <div class="campo"><label for="n-inventati">Giocatori e tecnici</label><select id="n-inventati">
+        <option value="veri" ${p.inventati ? "" : "selected"}>Veri: i grandi di tutte le epoche</option>
+        <option value="inventati" ${p.inventati ? "selected" : ""}>Inventati: nomi e profili tutti nuovi</option></select>
+      <div class="tenue piccolo aiuto">Gli inventati hanno le stesse fasce e gli stessi ruoli del catalogo vero, ma nessuno è un giocatore o un tecnico esistito.</div></div>
     <div class="campo"><label for="n-livello">Difficoltà</label><select id="n-livello">${livelli}</select></div>
     <div class="campo"><label for="n-tetto">Tetto ingaggi</label><select id="n-tetto">${o.tetti.map((t) =>
       `<option ${t === p.tetto ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>
@@ -440,11 +444,13 @@ async function nuovaCarriera() {
     nome: $("#n-nome").value.trim(), colori: [$("#n-c1").value, $("#n-c2").value], squadre: Number($("#n-squadre").value),
     livello: $("#n-livello").value, posizione: posizione ? Number(posizione) : null, tetto: $("#n-tetto").value,
     lotteria: $("#n-lotteria").value === "si", esonero: $("#n-esonero").checked,
+    inventati: $("#n-inventati").value === "inventati",
   };
   if (!confermaSostituzione("Creare una nuova lega?")) return;
   scheda = "ufficio";
   durata = null;
-  if (await azione("nuova", args, "Creo la lega: giocatori, tecnici e club…")) dimenticaCopia();
+  const attesa = args.inventati ? "Invento giocatori e tecnici, poi creo la lega…" : "Creo la lega: giocatori, tecnici e club…";
+  if (await azione("nuova", args, attesa)) dimenticaCopia();
 }
 
 // ------------------------------------------------------------ pezzi comuni: voci, elenchi, carte
@@ -466,12 +472,16 @@ function voceGiocatore(g, destra = null, nota = "") {
     g.bird && `<span class="etichetta">diritti Bird</span>`,
     g.ex && `<span class="etichetta gialla">tuo ex</span>`,
     g.bloccato && `<span class="etichetta">appena arrivato</span>`,
+    g.potenziale && `<span class="etichetta verde">BOOM ${g.potenziale.boom}%</span><span class="etichetta rossa">BUST ${g.potenziale.bust}%</span>`,
   ].filter(Boolean).join("");
   const dett = [`${g.eta} anni`, (g.sec || []).join(", "), g.nome_club && g.club !== stato.club.numero ? g.nome_club : "",
     `conoscenza ${g.conoscenza}`].filter(Boolean).map(esc).join(" · ");
+  // Giocatori del draft (LEG028, LEG099): «Simile a» e il potenziale come lo vedi
+  const prospetto = [g.simile && `simile a <b>${esc(g.simile.nome)}</b>`,
+    g.potenziale && `potenziale ${g.potenziale.minimo}–${g.potenziale.massimo}`].filter(Boolean).join(" · ");
   return `<button class="voce" data-giocatore="${esc(g.id)}">${posB(g.pos)}
     <div class="corpo"><div class="nome">${esc(g.nome)} ${fasciaB(g.fascia)}</div>
-      <div class="dett">${dett}${nota}</div>${etichette ? `<div class="etichette">${etichette}</div>` : ""}</div>
+      <div class="dett">${dett}${nota}</div>${prospetto ? `<div class="dett">${prospetto}</div>` : ""}${etichette ? `<div class="etichette">${etichette}</div>` : ""}</div>
     <div class="valore">${destra ?? `${g.min}–${g.max}<small>stima</small>`}</div></button>`;
 }
 
@@ -1259,6 +1269,7 @@ function htmlGiocatore(g) {
   const squadre = (info.squadre || []).map(([n, da, a]) => `${esc(n)}${da ? ` (${da}${a && a !== da ? `–${a}` : ""})` : ""}`).join(", ");
   const club = g.nome_club ? esc(g.nome_club) : g.ritirato ? "ritirato" : "svincolato";
   const f = g.futuro;
+  const p = g.potenziale;
   const salute = [g.infortunio && `<p class="t-rossa piccolo">${esc(g.infortunio.descrizione)}: fuori da ${g.infortunio.stima[0]} a ${g.infortunio.stima[1]} partite secondo il medico.</p>`,
     g.squalifica && `<p class="t-rossa piccolo">Squalificato per ${g.squalifica === 1 ? "una partita" : `${g.squalifica} partite`}.</p>`].filter(Boolean).join("");
   const capacita = g.capacita ? `<div class="aree">${aPezzi(g.capacita.map(([k, v]) => barraValore(nomeCodice("capacita", k), v)), 10)}</div>`
@@ -1269,10 +1280,13 @@ function htmlGiocatore(g) {
   return `<div class="testa-giocatore">${campoPosizione(g.pos, g.sec || [])}
       <div class="scheda-testa">${posB(g.pos)}<h2>${esc(g.nome)} ${fasciaB(g.fascia)}</h2></div>
       <p class="tenue piccolo">${g.eta} anni · ${esc(g.ruolo)}${g.sec.length ? `, anche ${g.sec.join(", ")}` : ""} · ${club}</p>
-      ${fisico ? `<p class="piccolo">${esc(fisico)}</p>` : ""}${origine ? `<p class="tenue piccolo">${esc(origine)}</p>` : ""}</div>
+      ${fisico ? `<p class="piccolo">${esc(fisico)}</p>` : ""}${origine ? `<p class="tenue piccolo">${esc(origine)}</p>` : ""}
+      ${g.simile ? `<p class="piccolo">SIMILE A: <b>${esc(g.simile.nome)}</b></p>` : ""}</div>
     <div class="stima-grande"><b>${g.min}–${g.max}</b><span>la tua stima</span></div>
     <div class="conoscenza"><span>Conoscenza ${g.conoscenza}</span><div class="barra"><div style="width:${g.conoscenza}%"></div></div></div>
     ${salute}${azioniGiocatore(g)}
+    ${p ? `<div class="carta"><h3>Potenziale</h3><div class="cifre">${cifra("minimo", p.minimo)}${cifra("massimo", p.massimo)}${cifra("BOOM", `${p.boom}%`)}${cifra("BUST", `${p.bust}%`)}</div>
+      <p class="tenue piccolo">Il picco che può raggiungere, come lo vedi tu. BOOM: probabilità di avvicinarsi al massimo; BUST: di restare vicino al minimo. Dove arriva davvero dipende anche da quanto e come gioca fino a 25 anni.</p></div>` : ""}
     ${f ? `<div class="carta"><h3>Tra 3 stagioni</h3><div class="cifre">${cifra("prudente", f.prudente)}${cifra("probabile", f.probabile)}${cifra("ottimista", f.ottimista)}</div></div>` : ""}
     ${cartaContratto(g)}${cartaIntesa(g)}${cartaStatistiche(g)}
     <div class="carta"><h3>Aree</h3><div class="aree">${Object.entries(g.aree || {}).map(([a, v]) => barraValore(nomeCodice("aree", a), v)).join("")}</div></div>

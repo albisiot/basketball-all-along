@@ -97,11 +97,21 @@ def stima_pubblica(g):
 
 def stima(s, g, rnd):
     """LEG023, LEG079: valore visto dal club (errore di conoscenza e errore di giudizio del direttore) più la
-    proiezione sugli anni del suo orizzonte."""
+    proiezione sugli anni del suo orizzonte e quello che si aspetta ancora dal potenziale (LEG028)."""
     d = s.direttore
     if d is None:
         return g.valore + s.conoscenza.errore(g, rnd)
-    return g.proiezione(d.orizzonte) + d.errore_giudizio(g.id, rnd) + s.conoscenza.errore(g, rnd)
+    giudizio = d.errore_giudizio(g.id, rnd)
+    return g.proiezione(d.orizzonte) + giudizio + s.conoscenza.errore(g, rnd) + potenziale_atteso(s, g)
+
+
+def potenziale_atteso(s, g):
+    """LEG028: quanto il club si aspetta ancora dal potenziale di un giovane: lo scarto atteso dal picco secondo BOOM
+    e BUST come li vede, meno lo sviluppo già avvenuto (che è già nel valore)."""
+    if not g.potenziale_aperto:
+        return 0.0
+    boom, bust = s.conoscenza.boom_bust(g)
+    return cn.attesa_potenziale(boom, bust, g.larghezza) - g.sviluppo
 
 
 def stima_attuale(s, g, rnd):

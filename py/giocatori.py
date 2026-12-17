@@ -1,10 +1,14 @@
 """Giocatori della carriera: valore, età, crescita, declino per area, forma e ritiri (SPECIFICA, sezione 4,
 «Carriera dei giocatori»).
 
-Valore = picco − deficit − declino + deviazione. Il deficit dei giovani è uguale su tutte le aree; il declino no
-(DEC07): ogni area perde secondo il suo peso nella tabella del declino e secondo quanto il giocatore è forte lì
-rispetto alla media della sua posizione (DEC25). Il giocatore medio della posizione perde esattamente il declino
+Valore = picco − deficit − declino + deviazione + sviluppo. Il deficit dei giovani è uguale su tutte le aree; il
+declino no (DEC07): ogni area perde secondo il suo peso nella tabella del declino e secondo quanto il giocatore è forte
+lì rispetto alla media della sua posizione (DEC25). Il giocatore medio della posizione perde esattamente il declino
 della tabella, un atleta puro di più, un tiratore cerebrale di meno.
+
+Chi entra nella lega con meno di 25 anni ha un potenziale (LEG028, DEC38): una forbice attorno al picco, con un
+traguardo nascosto che il caso pesca secondo BOOM e BUST e che fino a 25 anni si sposta con i minuti e il rendimento;
+lo sviluppo (uguale su tutte le aree) va verso il traguardo fino a 29 anni.
 """
 from dataclasses import dataclass, field
 
@@ -37,6 +41,19 @@ PESO_RENDIMENTO = 0.25
 RENDIMENTO_MASSIMO = 2.5
 FORMA_PASSO = 1.0
 FORMA_MASSIMA = 4.0
+
+# LEG028 (DEC38): potenziale di chi entra nella lega con meno di 25 anni
+ETA_POTENZIALE = 25           # sotto quest'età all'ingresso il giocatore ha un potenziale
+FORBICE_BASE = 4.0            # larghezza = 4 + 1,3 per anno sotto i 25 + gauss(0; 1,5), entro 4–12
+FORBICE_ANNO = 1.3
+FORBICE_CASO = 1.5
+FORBICE_LIMITI = (4.0, 12.0)
+BOOM_BUST = (5, 45)           # percentuali di BOOM e di BUST, ognuna uniforme
+ETA_DESTINO = 25              # il traguardo si sposta a ogni fine stagione fino a quest'età
+PASSO_DESTINO = 0.1           # × larghezza × (M × max(0, 1 + 0,25·rendimento) × allenamento − riferimento)
+RIFERIMENTO_DESTINO = 0.84    # spinta media dei giovani in rosa col motore: in media non salgono né scendono
+CASO_DESTINO = 0.05           # × larghezza: deviazione standard del caso a ogni stagione
+PASSO_SVILUPPO = 2.0          # punti a stagione al massimo verso il traguardo, fino a ULTIMA_ETA_CRESCITA
 
 # LEG015: ritiro per età effettiva
 RITIRO = {32: 0.04, 33: 0.08, 34: 0.15, 35: 0.25, 36: 0.40, 37: 0.55, 38: 0.75, 39: 0.90}
@@ -86,10 +103,26 @@ class Giocatore:
     guadagno: float = 0.0         # valore in più dalle aree allenate (LEG076)
     apprese: tuple = ()           # posizioni imparate con i piani (LEG076)
     z_pubblico: float = 0.0       # errore fisso della stima pubblica (LEG079)
+    # LEG028: potenziale (i salvataggi di prima hanno i valori della classe: nessun potenziale)
+    potenziale: tuple | None = None   # (minimo, massimo) del picco
+    boom: int = 0                 # percentuale: traguardo nel terzo alto della forbice
+    bust: int = 0                 # percentuale: traguardo nel terzo basso
+    destino: float = 0.0          # traguardo nascosto, come scarto dal picco
+    sviluppo: float = 0.0         # quanto del traguardo è già nel valore
 
     @property
     def ruolo(self):
         return c.RUOLO[self.posizione]
+
+    @property
+    def potenziale_aperto(self):
+        """LEG028: ha un potenziale e lo sviluppo non è finito (fino a 29 anni)."""
+        return self.potenziale is not None and self.eta <= ULTIMA_ETA_CRESCITA
+
+    @property
+    def larghezza(self):
+        """LEG028: larghezza della forbice del potenziale (0 senza potenziale)."""
+        return self.potenziale[1] - self.potenziale[0] if self.potenziale else 0.0
 
     @property
     def eta_effettiva(self):
@@ -97,7 +130,7 @@ class Giocatore:
 
     @property
     def valore(self):
-        return self.picco - self.deficit - self.declino + self.deviazione + self.guadagno
+        return self.picco - self.deficit - self.declino + self.deviazione + self.guadagno + self.sviluppo
 
     def valore_in(self, posizione):
         return self.valore + c.scarto_posizione(self.posizione, self.secondarie, posizione)
@@ -127,8 +160,9 @@ class Giocatore:
         self.secondarie = tuple(self.secondarie) + (posizione,)
         self.apprese = tuple(self.apprese) + (posizione,)
 
-    def imposta_eta(self, eta):
-        """Età d'ingresso nella lega: crescita mancante e declino già avvenuto coerenti con l'età."""
+    def imposta_eta(self, eta, rnd=None):
+        """Età d'ingresso nella lega: crescita mancante e declino già avvenuto coerenti con l'età; con rnd, sotto i 25
+        anni, il potenziale (LEG028)."""
         self.eta = eta
         self.deficit = CRESCITA_ANNUA * max(0, ETA_PICCO - eta)
         self.declino = 0.0
@@ -136,6 +170,8 @@ class Giocatore:
         scarto = eta - self.eta_effettiva
         for e in range(ETA_PICCO + 1, eta + 1):
             self.aggiungi_declino(declino_annuo(e - scarto))
+        if rnd is not None and eta < ETA_POTENZIALE:
+            apri_potenziale(self, rnd)
 
     def tendenze_attuali(self):
         """Tendenze di oggi: quelle del catalogo più gli spostamenti verso i tecnici (LEG066), tra 0 e 100."""
@@ -145,7 +181,7 @@ class Giocatore:
 
     def delta_aree(self):
         """Valore attuale meno livello del catalogo, area per area (per il motore partita)."""
-        comune = self.picco - self.livello - self.deficit + self.deviazione
+        comune = self.picco - self.livello - self.deficit + self.deviazione + self.sviluppo
         return {a: comune - self.declino_aree.get(a, 0.0) + self.allenate.get(a, 0.0) for a in self.aree}
 
     def capacita_attuali(self, formule):
@@ -206,13 +242,45 @@ def quote_declino(aree, posizione, pesi, profili):
     return quote, fattore
 
 
-def crea(id_, scheda, rnd, pesi, profili):
-    """Istanza della carriera: stesso catalogo, picco leggermente diverso ogni volta (LEG010)."""
+def crea(id_, scheda, rnd, pesi, profili, copia=True):
+    """Istanza della carriera: stesso catalogo, picco leggermente diverso ogni volta (LEG010). Con copia falso aree,
+    tendenze e capacità sono quelle della scheda e non una copia (il motore non le cambia mai): così il catalogo
+    inventato, che si salva con la carriera, nel salvataggio non c'è due volte (LEG027)."""
     quote, fattore = quote_declino(scheda["aree"], scheda["posizione"], pesi, profili)
+    prendi = dict if copia else (lambda x: x)
     return Giocatore(id=id_, nome=scheda["nome"], fascia=scheda["fascia"], livello=scheda["livello"],
-                     posizione=scheda["posizione"], secondarie=tuple(scheda["secondarie"]), aree=dict(scheda["aree"]),
-                     tendenze=dict(scheda["tendenze"]), picco=scheda["livello"] + rnd.gauss(0, VARIAZIONE_PICCO),
-                     quote_declino=quote, fattore_declino=fattore, capacita=dict(scheda.get("capacita", {})))
+                     posizione=scheda["posizione"], secondarie=tuple(scheda["secondarie"]),
+                     aree=prendi(scheda["aree"]), tendenze=prendi(scheda["tendenze"]),
+                     picco=scheda["livello"] + rnd.gauss(0, VARIAZIONE_PICCO),
+                     quote_declino=quote, fattore_declino=fattore, capacita=prendi(scheda.get("capacita", {})))
+
+
+def apri_potenziale(g, rnd):
+    """LEG028: forbice attorno al picco, larga 4 + 1,3 per anno sotto i 25 + gauss(0; 1,5), entro 4–12; BOOM e BUST
+    uniformi tra 5 e 45; il traguardo cade nel terzo alto con probabilità BOOM, nel terzo basso con probabilità BUST,
+    altrimenti nel terzo di mezzo (uniforme dentro il terzo). Il valore d'ingresso non cambia: lo sviluppo parte da 0."""
+    larghezza = FORBICE_BASE + FORBICE_ANNO * (ETA_POTENZIALE - g.eta) + rnd.gauss(0, FORBICE_CASO)
+    larghezza = max(FORBICE_LIMITI[0], min(FORBICE_LIMITI[1], larghezza))
+    g.potenziale = (g.picco - larghezza / 2, g.picco + larghezza / 2)
+    g.boom, g.bust = rnd.randint(*BOOM_BUST), rnd.randint(*BOOM_BUST)
+    caso = rnd.random() * 100
+    terzo = 2 if caso < g.boom else 0 if caso < g.boom + g.bust else 1
+    g.destino = ((terzo + rnd.random()) / 3 - 0.5) * larghezza
+    g.sviluppo = 0.0
+
+
+def sviluppa(g, minutaggio, rendimento, per_crescita, rnd):
+    """LEG028, a fine stagione dopo il compleanno: fino a 25 anni il traguardo si sposta di 0,1 × larghezza ×
+    (M × max(0, 1 + 0,25·rendimento) × allenamento − 0,84) + gauss(0; 0,05 × larghezza), dentro la forbice; fino a
+    29 anni lo sviluppo va verso il traguardo di al massimo 2 punti."""
+    larghezza = g.larghezza
+    if g.eta <= ETA_DESTINO:
+        spinta = MINUTAGGIO_CRESCITA[minutaggio] * max(0.0, 1 + PESO_RENDIMENTO * rendimento) * per_crescita
+        g.destino += (PASSO_DESTINO * larghezza * (spinta - RIFERIMENTO_DESTINO)
+                      + rnd.gauss(0, CASO_DESTINO * larghezza))
+        g.destino = max(-larghezza / 2, min(larghezza / 2, g.destino))
+    if g.eta <= ULTIMA_ETA_CRESCITA:
+        g.sviluppo += max(-PASSO_SVILUPPO, min(PASSO_SVILUPPO, g.destino - g.sviluppo))
 
 
 def invecchia(giocatori, minutaggi, rnd, rendimenti=None, fattori=None):
@@ -241,6 +309,8 @@ def invecchia(giocatori, minutaggi, rnd, rendimenti=None, fattori=None):
             crescita = (CRESCITA_ANNUA * MINUTAGGIO_CRESCITA[minutaggio]
                         * max(0.0, 1 + PESO_RENDIMENTO * rendimento) * per_crescita)
             g.deficit = max(0.0, g.deficit - crescita)
+        if g.potenziale is not None:
+            sviluppa(g, minutaggio, rendimento, per_crescita, rnd)
         g.aggiungi_declino(declino_annuo(g.eta_effettiva) * MINUTAGGIO_DECLINO[minutaggio]
                            * max(0.0, 1 - PESO_RENDIMENTO * rendimento) * per_declino)
         g.deviazione = max(-FORMA_MASSIMA, min(FORMA_MASSIMA, g.deviazione + rnd.gauss(0, FORMA_PASSO)))

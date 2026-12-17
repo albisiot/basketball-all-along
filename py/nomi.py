@@ -1,6 +1,7 @@
 """Nomi inventati ma verosimili, per nazionalità: lo staff dei club (medici, preparatori, osservatori,
-analisti). Ripreso da nomi.py del calcio: elenchi di nomi e cognomi uguali; cambiano solo i pesi delle
-nazioni, presi dal basket (più Stati Uniti ed Europa del basket).
+analisti) e, nelle carriere con i giocatori inventati, giocatori e tecnici (LEG027, LEG035). Ripreso da nomi.py del
+calcio; per il basket gli elenchi americani sono rifatti (con quelli afroamericani), quelli dei paesi del basket
+allargati, e ci sono i paesi che il calcio non aveva (Lituania, Lettonia, Estonia, Sud Sudan…).
 
 Ogni nazione ha una o più origini con il loro peso. Un'origine è una coppia di elenchi (nomi propri, cognomi) e uno
 stile: nome e cognome; doppio cognome ispanico; soprannome brasiliano di una parola; cognome prima del nome per
@@ -21,7 +22,7 @@ def _elenco(testo):
 
 
 # ------------------------------------------------------------------ nomi propri
-NOMI = {k: _elenco(v) for k, v in {
+_NOMI_CALCIO = {k: _elenco(v) for k, v in {
     "italiani": """Alessandro Andrea Antonio Davide Daniele Federico Francesco Gabriele Giacomo Giorgio Giovanni
         Giuseppe Leonardo Lorenzo Luca Marco Matteo Mattia Michele Nicola Nicolò Paolo Pietro Riccardo Roberto Simone
         Stefano Tommaso Valerio Vincenzo Alberto Alessio Christian Claudio Cristian Diego Dario Domenico Edoardo
@@ -243,7 +244,7 @@ NOMI = {k: _elenco(v) for k, v in {
 }.items()}
 
 # ------------------------------------------------------------------ cognomi
-COGNOMI = {k: _elenco(v) for k, v in {
+_COGNOMI_CALCIO = {k: _elenco(v) for k, v in {
     "italiani": """Rossi Russo Ferrari Esposito Bianchi Romano Colombo Ricci Marino Greco Bruno Gallo Conti De_Luca
         Mancini Costa Giordano Rizzo Lombardi Moretti Barbieri Fontana Santoro Mariani Rinaldi Caruso Ferrara Galli
         Martini Leone Longo Gentile Martinelli Vitale Lombardo Serra Coppola De_Santis D'Angelo Marchetti Parisi
@@ -623,6 +624,278 @@ COGNOMI = {k: _elenco(v) for k, v in {
         Engonga Mbina Mouandza Ndong-Mba Oyono Zue Moussavou Nzamba Koumba""",
 }.items()}
 
+
+# ------------------------------------------------------------------ parco nomi del basket (LEG027)
+# Per i giocatori e i tecnici inventati servono migliaia di nomi diversi, quasi due terzi americani: gli elenchi
+# americani sono rifatti (con i nomi afroamericani, che mancavano), quelli dei paesi del basket allargati, e ci sono
+# gli elenchi dei paesi che mancavano (Lituania, Lettonia, Estonia, Sud Sudan, Caraibi ispanici, Armenia…).
+
+def _unisci(voci, testo):
+    """Aggiunge a un elenco le voci nuove del testo (quelle già presenti non si ripetono)."""
+    presenti = {v for v, _ in voci}
+    return voci + [x for x in _elenco(testo) if x[0] not in presenti]
+
+
+# nomi propri rifatti (americani) o nuovi per il basket: prendono il posto di quelli del calcio
+_NOMI_BASKET = {
+    "americani": """Michael:3 James:3 John:2 Robert:2 David:2 William:2 Christopher:2 Matthew:2 Joshua:2
+    Andrew:2 Daniel:2 Anthony:2 Kevin:2 Brandon:2 Ryan:2 Justin:2 Tyler:2 Eric:1.5 Jason:1.5 Brian:1.5 Mark:1.5
+    Aaron Adam Adrian Alan Alec Alex Alexander Allen Alvin Andre Andy Austin Avery Barry Beau Ben Benjamin Bennett
+    Billy Blake Bo Bobby Brad Bradley Brady Brendan Brent Brett Brock Brooks Bruce Bryce Bryson Byron Caleb Calvin
+    Cameron Carl Carlton Carson Carter Casey Chad Chance Chandler Charles Charlie Chase Chris Christian Clark Clay
+    Clayton Clint Clinton Cody Colby Cole Colin Collin Connor Corey Cory Craig Curtis Dale Dallas Dalton Damon Dan
+    Dane Danny Darren Dave Dean Dennis Derek Devin Dexter Dillon Dominic Don Donald Donovan Doug Douglas Drake Drew
+    Duane Dustin Dwight Dylan Earl Easton Eddie Edward Eli Elijah Elliott Ellis Emmett Ernest Ethan Eugene Evan
+    Everett Floyd Forrest Frank Franklin Fred Freddie Gabe Gabriel Garrett Gary Gavin Gene George Gerald Glen Glenn
+    Gordon Grady Graham Grant Grayson Greg Gregory Griffin Hal Hank Harold Harrison Harry Harvey Hayden Henry Herb
+    Howard Hudson Hunter Ian Isaac Isaiah Ivan Jack Jackson Jacob Jake Jameson Jared Jasper Jay Jeff Jeffrey
+    Jeremiah Jeremy Jerome Jerry Jesse Jim Jimmy Joe Joel Joey Johnny Jon Jonah Jonathan Jordan Joseph Josh Josiah
+    Julian Kane Keith Kelly Ken Kendall Kenneth Kenny Kent Kirk Kurt Kyle Lance Landon Lane Larry Lawrence Lee Leo
+    Leon Leonard Levi Lewis Liam Lincoln Logan Lonnie Louis Lucas Luke Luther Lyle Mack Malcolm Marcus Marshall
+    Martin Marvin Mason Matt Max Maxwell Melvin Micah Mike Miles Milo Mitch Mitchell Morgan Nate Nathan Nathaniel
+    Neal Neil Nelson Nicholas Nick Noah Nolan Norman Oliver Oscar Owen Parker Patrick Paul Perry Pete Peter Phil
+    Phillip Pierce Preston Quentin Quinn Ralph Randall Randy Ray Raymond Reed Reese Reid Rex Rhett Richard Rick
+    Ricky Riley Rob Rodney Roger Roland Ron Ronald Ronnie Ross Roy Russell Sam Samuel Sawyer Scott Sean Seth Shane
+    Shawn Sidney Silas Simon Spencer Stan Stanley Stephen Steve Steven Stuart Ted Terry Theo Thomas Tim Timothy
+    Toby Todd Tom Tommy Tony Travis Trent Trevor Troy Tucker Vance Vaughn Vernon Victor Vince Vincent Wade Walker
+    Wallace Walter Warren Wayne Wes Wesley Will Willie Wyatt Zach Zachary Zane Tanner Hunter Brenden Weston Paxton
+    Garrison Jaxon Kellen Kolby Landry Lawson Maddox Reggie Ryder Sterling Tate Thad Trace Tripp Wiley""",
+    "afroamericani": """Ahmad Akeem Alonzo Amari Andre:2 Antoine Antwan Antwon Ashton Bakari Bryant
+    Cedric Chauncey Cornell Corey Cortez Damarcus Damian Damien Damon Dante:2 Darian Darius:2 Darnell Darrell
+    Darren Darryl Dashawn Davion Davon Dayvon Dejuan Delonte DeAndre:2 DeAngelo DeMarco DeMarcus Demario Demetrius
+    Demond Denzel Deon Deonte Derrick:2 Deshawn:2 Desmond Devante Devin Devon Devontae Dewayne Donte Dorian
+    Dwayne:2 Elgin Elton Fredrick Isaiah:2 Jabari Jahlil Jaheim Jahmal Jakari Jalen:2 Jaleel Jamaal Jamal:2 Jamar
+    Jamari Jamario Jamel Jamison Jaquan Jarell Jaren Jarius Jarrell Jarvis Javon Jaylen:2 Jaylon Jayden Jermaine
+    Jerome Jevon Juwan Kareem Kavon Keandre Keenan Keion Keith Kendrick Kenyon Keon Keshawn Kevon Khalil Kwame
+    Lamar:2 Lamont Laquan Latrell Lavar Leon LeShawn Malachi Malik:2 Marcel Markell Marquel Marques Marquis
+    Marquise Marlon Maurice:2 Montrell Nehemiah Octavius Omari Orlando Otis Quincy Quintin Quinton Rashad Rashard
+    Rasheed Reggie Rodney Rondell Ronnell Roosevelt Shamar Sincere Stephon Sterling Taj Tariq Taurean Tavon
+    Terrance Terrell:2 Terrence Tevin Thaddeus Torrey Travon Trayvon Tremaine Trevon Trey:2 Tyquan Tyreek Tyrell
+    Tyrese:2 Tyrone Tyshawn Vashon Wendell Winston Xavier:2 Yusuf Zaire Zaid Kendall Marvin Cameron Jordan Marcus:2
+    Anthony James Michael Brandon Christopher Kevin Justin Jason Eric Chris Tony Willie Calvin Curtis Larry Jerry
+    Byron Clyde Elvin Fletcher Garrick Harlan Ivory Jarrett Kelvin Lonnell Mychal Nolan Percy Rayshawn Roderick
+    Sylvester Tremont Ulysses Vernell Wardell""",
+    "lituani": """Arvydas Mantas Tomas Lukas Paulius Darius Dovydas Domantas Ignas Jonas Karolis Kęstutis Linas
+        Marius Martynas Mindaugas Rokas Rimantas Saulius Šarūnas Tadas Vytautas Žygimantas Gediminas Andrius Arnas
+        Aurimas Deividas Donatas Edgaras Eimantas Erikas Gintaras Giedrius Justinas Kazys Laurynas Mantvydas Matas
+        Mykolas Nerijus Osvaldas Povilas Ramūnas Renaldas Ričardas Robertas Simas Steponas Tautvydas Vaidas Valdas
+        Vilius Virginijus Žydrūnas Artūras Augustas Benas Dainius Egidijus Evaldas Gytis Jurgis Kristupas Modestas
+        Rytis Rolandas Sigitas Arūnas Algirdas Audrius Eividas Gvidas Ernestas Julius Kipras Nojus Titas Vakaris""",
+    "lettoni": """Jānis Andris Kristaps Mārtiņš Artūrs Edgars Rihards Roberts Dāvis Kārlis Raivis Ainārs Aigars
+        Uģis Valdis Juris Pēteris Toms Rolands Reinis Aivis Armands Arvis Dairis Gatis Ivars Kaspars Krišjānis
+        Mareks Matīss Oskars Ralfs Rūdolfs Sandis Uldis Vilnis Zigmārs Aleksejs Dmitrijs Andrejs Sergejs Vitālijs
+        Nauris Klāvs Ernests Ingus Lauris Kristers Haralds Emīls Markuss Mikus Ritvars""",
+    "estoni": """Martin Kristjan Rain Siim Tanel Janar Kaspar Rasmus Sten Mihkel Märt Priit Tarmo Raido Rauno Kristo
+        Andres Indrek Margus Gert Ain Aivar Erki Hendrik Jaan Joonas Karl Kert Lauri Madis Marek Mattias Oliver Ott
+        Peeter Rene Risto Robin Silver Taavi Tõnis Urmas Valdo Villu Henri Kaarel Markus Rasmus Sander Tristan""",
+    "sudsudanesi": """Akol Ater Bol Chol Deng Garang Kuol Lual Majok Makur Manyang Mayen Thon Wol Aguer Akec Arop Dut
+        Gai Kuany Madut Mabior Ngor Peter John James Joseph Daniel Emmanuel Samuel Simon Stephen Mangok Thiik Ajou
+        Bior Dau Kuach Mading Malith Mawien Nhial""",
+    "dominicani": """Francisco Juan Rafael Pedro Ramón Luis Manny Yunior Wilfredo Starlin Yohan Eloy Edwin Geraldo
+        Anderson Johan Wander Yeison Ronny Félix Ángel Domingo Melvin Héctor Elvis Nelson Wilson Danilo Yoan
+        Lázaro Osmany Yordanis Reinier Alexei Yasmany Ernesto Alfredo Yuniel Eliézer Brayan Joel Yandel Amaury""",
+    "portoricani": """José Carlos Ángel Luis Javier Alex Christian Jean Gabriel Joel Edwin Héctor Ramón Orlando
+        Ricardo Rubén Víctor Iván Jorge Juan Raúl Gilberto Eddie Alfredo Bryan Jaime Gian Isaac Ismael Xavier""",
+    "armeni": """Aram Armen Arman Arsen Artur Ashot Davit Edgar Erik Gagik Garik Gevorg Hayk Hovhannes Karen Levon
+        Narek Samvel Sargis Tigran Vahe Vardan Varuzhan Gor Hrant Mher Ruben Suren Tatul Vazgen""",
+    "azeri": """Elvin Rashad Murad Orkhan Ruslan Farid Elnur Kamran Tural Vugar Anar Emil Ramil Ilkin Nijat Samir""",
+    "filippini": """Juan Jose Mark John Paolo Carlo Miguel Rafael Jericho Kiefer Marcio Ramon Arwind Japeth Gabe
+        Jayson Christian Ralph Jun Dondon Enrico Roger Vic Benjie Joaquin Dwight Allein Joshua Kevin Matthew""",
+    "indonesiani": """Arif Budi Dimas Eko Fajar Hendra Irfan Joko Rizky Agung Bayu Andika Teguh Wahyu Yudha Adi Rian""",
+    "mongoli": """Batbayar Ganbold Temuulen Enkhbat Tsogtbaatar Bat-Erdene Munkh-Erdene Ganzorig Altangerel Bilguun""",
+    "africani_est": """Brian David Dennis Emmanuel Eric Isaac Kevin Moses Peter Samuel Stephen Victor Juma Baraka
+        Abdallah Hamisi Jean-Claude Innocent Patrick Godfrey Geoffrey Ronald Joshua Elvis Collins Wycliffe Edwin""",
+    "etiopi": """Yonas Dawit Tesfaye Haile Abel Biniam Daniel Ermias Kidane Mekonnen Robel Samuel Senai Tewolde Yared
+        Amanuel Filmon Henok Natnael Yohannes""",
+}
+
+# nomi propri che si aggiungono agli elenchi del calcio, in fondo, senza ripetere quelli che ci sono
+_NOMI_IN_PIU = {
+    "caraibici": """Akeem Courtney Delroy Desmond Everton Garfield Junior Kirk
+    Lennox Nigel Omar Orville Shane Shawn Tevin Travis Trevor Wayne Winston Rasheed Dwight Dorian Keron Kerwin
+    Jevon Tishawn Jabari Kareem Odell Rondell Shaquan Tariq Trevon Vashawn Dexter Hilton Lionel Neville Sheldon""",
+    "croati": """Ivica Mladen Zoran Darko Siniša Stipe Nenad Boris Danijel Marijan
+    Bojan Jurica Krunoslav Neven Ozren Roko Sandro Vinko Zlatko Željko Ivo Jure Lovre Mate Mihovil Nikša Pero
+    Slaven Tvrtko Vjekoslav Damjan Emanuel Gabrijel Leon Mauro Patrik Teo Vito Antonio Toma""",
+    "serbi": """Boban Bojan Dalibor Dragoljub Dražen Duško Đorđije Jovan Kosta Milenko
+    Miodrag Momčilo Novica Obrad Pavle Radivoje Ratko Rade Ranko Relja Simo Siniša Spasoje Stevan Svetozar
+    Teodor Tihomir Vasilije Velimir Vuk Žarko Željko Živko Igor Dimitrije Mateja Novak Aleksa Vuk Andrej Viktor
+    Nebojša Miroslav Borislav Radomir Ljubodrag Milutin Budimir""",
+    "sloveni": """Anže Boštjan Damjan Erazem Gašper Grega Klemen Kristjan Luka Marko
+    Martin Matic Mitja Nik Primož Samo Sašo Simon Urban Uroš Vid Zoran Žan Bor Lenart Tine Vito Tadej Aleš Dejan""",
+    "greci": """Aris Apostolos Athanasios Efstathios Emmanouil Ilias Iraklis Kleanthis
+    Leonidas Loukas Miltos Minas Nektarios Nestoras Orestis Prodromos Rafail Stathis Stavros Stefanos Themis
+    Thodoris Tryfon Vlasis Yiannis Zisis Achilleas Angelos Chrysostomos Diamantis Filippos Gerasimos Grigoris
+    Isidoros Kosmas Lampros Makis Nikiforos Paraskevas Periklis Sakis Takis Tilemachos Vyron Xenofon""",
+    "russi": """Boris Eduard Evgeny Gleb Grigory Leonid Lev Makar Mark Miroslav Platon
+    Rostislav Semyon Stepan Svyatoslav Taras Tikhon Vasily Vsevolod Yaroslav Arkady Gennady Valentin Vitaly Pyotr
+    Savva Yegor Bogdan Demid Elisey Filipp German Ignat Innokenty Kuzma Luka Nazar Prokhor Radomir Rodion""",
+    "turchi": """Alper Anıl Arif Ataberk Aykut Baran Batu Bora Buğra Cem Doruk Ege Emir
+    Ercan Erkan Fatih Gökay Hüseyin İbrahim İlker Kadir Kemal Koray Levent Melih Metin Murat Nihat Orhan Recep
+    Rıdvan Sarp Sedat Serkan Sertaç Şahin Tarık Tayfun Tunç Yiğit Zafer Alperen Berkan Ceyhun Erdem Furkan
+    Göktuğ Harun Kaya Mithat Oktay Samet Şehmus Tuna Ufuk""",
+    "australiani": """Aaron Adam Andrew Angus Ash Ben Blake Bradley Brodie
+    Callum Cameron Chris Corey Darcy Dean Dylan Ethan Fletcher Flynn Hamish Hayden Isaac Jake James Jarrod Jesse
+    Joel Kane Kieran Liam Lincoln Logan Matthew Michael Nick Oliver Patrick Reece Rhys Rory Scott Shane Tyson Will
+    Xavier Zac Archie Bodie Clancy Darby Ewan Heath Jett Koby Lachie Marley Noah Ollie Tahj Taj""",
+    "francesi": """Evan Killian Mathis Nolan Timothé Théo Ilan Jordan Kylian Rudy
+    Joffrey Moustapha Sékou Ousmane Isaïa Matthias Yohan Joakim Rodrigue Boris Tony Nando Frank Mickaël""",
+}
+
+# cognomi rifatti o nuovi per il basket
+_COGNOMI_BASKET = {
+    "americani": """Smith:4 Johnson:4 Williams:4 Brown:3 Jones:3 Miller:2 Davis:3 Wilson:2
+    Anderson:2 Taylor:2 Thomas:2 Moore:2 Martin:2 Jackson:3 Thompson:2 White:2 Harris:2 Clark Lewis Robinson:2
+    Walker:2 Young Allen King Wright Scott Hill Green Adams Baker Nelson Carter Mitchell Roberts Turner Phillips
+    Campbell Parker Evans Edwards Collins Stewart Morris Murphy Cook Rogers Morgan Peterson Cooper Reed Bailey Bell
+    Kelly Howard Ward Cox Richardson Wood Watson Brooks Bennett Gray James Hughes Price Myers Long Foster Sanders
+    Ross Powell Sullivan Russell Jenkins Perry Butler Barnes Fisher Henderson Coleman Simmons Patterson Jordan
+    Reynolds Hamilton Graham Wallace Woods Cole West Owens Marshall Ellis Harrison Gibson McDonald Bryant Wells
+    Stevens Hunter Hayes Ford Hawkins Webb Grant Spencer Tucker Porter Hunt Black Mason Palmer Daniels Payne Pierce
+    Hicks Crawford Boyd Mills Warren Freeman Wagner Knight Rice Bishop Lane Holmes Dunn Willis Stone Austin Andrews
+    Armstrong Berry Carroll Duncan Elliott Ferguson Fox Gardner George Hart Hudson Lawrence Matthews Nichols Olson
+    Perkins Riley Robertson Shaw Snyder Weaver Burns Gordon Hoffman Jacobs Kennedy Lynch McCoy Medina Wheeler
+    Arnold Banks Barker Barrett Bates Beck Bowen Bowman Boyer Bradley Bridges Briggs Buchanan Burgess Burke Burton
+    Bush Byrd Caldwell Cannon Carpenter Carr Carson Chambers Chandler Chapman Christensen Cobb Cochran Combs Conley
+    Conner Copeland Craig Cummings Cunningham Curry Curtis Dalton Davidson Dawson Day Dean Dennis Dixon Douglas
+    Doyle Drake Dudley Duke Dyer Erickson Evans Farmer Fields Fleming Fletcher Floyd Fowler Francis Franklin
+    Frazier Fuller Gaines Garner Garrett Gates Gilbert Gill Glover Goodman Goodwin Graves Gregory Griffin Griffith
+    Guy Hale Hall Hammond Hampton Hancock Hanson Hardy Harmon Harper Harrington Hartman Harvey Hatfield Haynes
+    Hendricks Herring Higgins Hines Hodges Holland Holloway Holt Hopkins Horton Houston Howell Hubbard Huff Humphrey
+    Ingram Jefferson Jennings Johnston Keller Kemp Kirby Knox Lamb Lambert Landry Lang Larson Lawson Leonard Lindsey
+    Little Logan Love Lowe Lucas Lyons Mack Maddox Malone Mann Manning Marsh Massey Maxwell May McBride McCarthy
+    McClain McCormick McDaniel McGee McKenzie McKinney McLaughlin Meyer Middleton Miles Monroe Montgomery Moody
+    Morrison Morrow Moss Murray Nash Neal Newman Newton Norman Norris Norton Oliver O'Neal Osborne Owen Page Parks
+    Parsons Patrick Patton Pearson Peck Pennington Perez Peters Pittman Poole Pope Potter Powers Pratt Quinn Ramsey
+    Randall Ray Reese Reeves Rhodes Richards Riggs Rivers Roach Rowe Russo Salazar Sampson Saunders Savage Schmidt
+    Schneider Schultz Sharp Shelton Shepherd Sherman Short Simpson Sims Singleton Slater Sloan Small Solomon
+    Sparks Stafford Stanley Steele Stephens Strickland Summers Sutton Swanson Tate Terry Todd Townsend Tyler Vaughn
+    Wade Walsh Walters Walton Ware Washington:2 Waters Watkins Watts Webster Welch Whitaker Whitfield Wiggins
+    Wilcox Wilkerson Wilkins Willis Wise Wolfe Woodard Workman Wyatt Yates York Abbott Atkins Benson Blackwell
+    Blair Booker Boone Bradford Branch Brewer Calhoun Clay Cross Daugherty Dorsey Easley Faulkner Garland Gentry
+    Goldberg Hairston Hawthorne Hightower Hollins Jarrett Kincaid Lockhart Mayfield McClendon Merritt Moseley Ogden
+    Pettiford Rayford Redd Ridley Sanford Starks Stokes Talbert Truitt Upshaw Vance Whitlock Winfield
+    Womack Worthy Bledsoe Beasley Battle Blanton Bolden Bonner Bostic Burrell Carlisle Chatman Crenshaw Dabney
+    Darden Dukes Felder Gaither Gamble Grier Haywood Holiday Hooks Ivey Jeter Joyner Lattimore Littlejohn Mabry
+    McCray McNeil Mims Moten Outlaw Peoples Pruitt Rainey Royster Session Spears Spruill Swinson Tolliver Tubbs
+    Wardlaw Whitley Wingate Witherspoon Kowalski Novak Schultz Becker Fischer Weber Klein Holmes Gallagher
+    O'Brien Rossi Marino Ortega Castillo Flores Rivera Morales Kim Nguyen Patel Lindqvist Petersen Brennan Hogan
+    Callahan Donovan Flanagan Keane McGrath Nolan O'Connor Regan Sheridan""",
+    "afroamericani": """Washington:3 Jefferson:2
+    Jackson:3 Johnson:3 Williams:3 Brown:2 Jones:2 Robinson:2 Harris:2 Davis:2 Thomas:2 Moore Taylor Walker Wright
+    Scott Green Coleman Simmons Freeman Banks Bryant Hayes Jenkins Butler Brooks Bell Carter Mitchell Grant Gaines
+    Booker Blackwell Bolden Bonner Battle Bridges Burrell Chatman Crenshaw Dorsey Dukes Gamble Grier Hairston
+    Haywood Hightower Holiday Hollins Ivey Jeter Joyner Lattimore Littlejohn Mabry McCray McNeil Mims Moten Outlaw
+    Pettiford Pruitt Rainey Rayford Redd Royster Starks Stokes Tolliver Upshaw Whitley Witherspoon Womack
+    Worthy Bledsoe Beasley Dabney Darden Felder Gaither Hooks Session Spears Spruill Swinson Tubbs Wardlaw Wingate
+    Ellis Ford Gibson Hunter Lewis Marshall Owens Richardson Sanders Tucker Warren Watkins Wiggins Wilkins Young
+    Allen Barnes Boyd Clark Dixon Edwards Fields Franklin Glover Graves Hall Hill Holmes Howard Hudson Jordan King
+    Lee Mack Mason McDaniel Murray Nelson Parker Perry Pierce Porter Reed Rivers Roberts Russell Shaw Stephens
+    Thompson Turner Ward Watson Wells White Wilson Woods Anderson Armstrong Baker Bowman Carroll Cooper Daniels
+    Dawson Douglas Foster Gordon Hamilton Harper Hawkins Henderson Hicks Hopkins Hubbard Ingram James Lawson Little
+    Lucas Mann Manning McCoy McKinney Miles Monroe Morris Myers Newton Patterson Payne Powell Ray Rhodes Ross Sims
+    Spencer Terry Walton Ware Waters Webb Wheeler Whitaker Wilkerson Williamson Hargrove Lockett Merriweather
+    Overton Pickett Quarles Tillman Toliver Vinson Abernathy Alston Ammons Bivens Cofield Dupree Funderburk
+    Gilliam Goins Huggins McKnight Mosley Nesbitt Odom Ruffin Shabazz Smalls Strayhorn Thigpen Wimbley""",
+    "lituani": """Kazlauskas Jankauskas Petrauskas Stankevičius Vasiliauskas Žukauskas Butkus Paulauskas Urbonas
+        Kavaliauskas Balčiūnas Navickas Ramanauskas Ivanauskas Mikalauskas Rimkus Sabaliauskas Šimkus Vaitkus
+        Lukoševičius Bernotas Grigas Kairys Adomaitis Baranauskas Bielskis Budrys Černiauskas Daukša Dirgėla
+        Gudaitis Gustaitis Jakubauskas Jasiūnas Juknevičius Jurevičius Kalvaitis Kačinskas Kubilius Kuzma
+        Lapinskas Lebedys Lukauskas Matulionis Mažeika Narbutas Norkus
+        Orlovas Pakalnis Petraitis Pocius Radzevičius Rakauskas Rutkauskas Sakalauskas Savickas Sinkevičius
+        Skučas Stasiulis Steponavičius Strazdas Šalkauskas Šeškus Šliogeris Tamulis Tamošiūnas Urbonavičius
+        Valančius Vaškelis Venckus Vilkas Zabielskas Žemaitis Žilinskas Andriuškevičius Babrauskas Blažys
+        Dambrauskas Galdikas Gedvilas Girdžius Jočys Nemanis
+        Ožiūnas Pečiukas Petrulis Sirvydis Vasiliauskas Vilkišius Zdanavičius""",
+    "lettoni": """Bērziņš Kalniņš Ozoliņš Jansons Ozols Liepiņš Krūmiņš Balodis Eglītis Zariņš Pētersons Vītols
+        Kļaviņš Kārkliņš Vanags Lācis Strautiņš Zvirbulis Siliņš Grīnbergs Āboliņš Ziediņš Dombrovskis Šmits
+        Freimanis Lapiņš Rozenbergs Kalējs Feldmanis Jaunzems Krastiņš Miezis Puriņš Skrastiņš         Meiers Upenieks Grauds Ruņģis Vējiņš Avotiņš Bērzs Kronbergs Lūsis Mednis Rudzītis Sproģis Tomsons Vilks
+        Zeltiņš Blūms Dārziņš Gailītis Ivanovs Jurkāns Kazāks Laiviņš Mežulis Niedra Petrovs Rubenis Saulītis
+        Tālbergs Urbāns Vasiļevskis Zālītis""",
+    "estoni": """Tamm Saar Sepp Mägi Kask Kukk Rebane Ilves Pärn Koppel Lepik Kuusk Raudsepp Vaher Kallas Ots Lill
+        Kütt Luik Põder Kivi Laur Org Teder Kase Kõiv Lõhmus Mets Paju Rand Soosaar Tamme Uibo Vällik Kuusik Liiv
+        Mölder Nõmm Pihl Roos Sild Toom Valk Veski Aavik Jõgi Kangur Kruus Laas Mänd Oja Pukk Ruus Sults Treial
+        Vaino Allik Hunt Järv Kaasik Lember Männik Nurk Peterson Raud Sarapuu Tilk Vares""",
+    "sudsudanesi": """Deng Garang Bol Majok Malual Akech Mading Kuol Ajak Ayuel Chol Dut Lual Makuei Mayom Ngor Nyok
+        Thon Wol Yak Akol Arok Atem Lado Manyang Mawien Riak Agok Mabil Kuany Achiek Bior Maker Diing
+        Gatluak Jok Kot Lam Ruot""",
+    "dominicani": """de_la_Rosa Encarnación Familia Peralta Polanco Santana Tejada Valdez Almonte Batista Cabrera
+        Castillo Guerrero Lantigua Liriano Mejía Mota Núñez Paulino Rosario Severino Soriano Taveras Ventura
+        Pimentel Reyes Rodríguez Martínez Pérez Jiménez Feliz Abreu Beltré Cordero Díaz Espinal Frías Gómez
+        Hidalgo Lugo Marte Ortiz Pichardo Quezada Ramírez Suero Ureña Vásquez""",
+    "armeni": """Grigoryan Harutyunyan Sargsyan Hovhannisyan Khachatryan Vardanyan Petrosyan Karapetyan Gevorgyan
+        Hakobyan Mkrtchyan Avetisyan Ghazaryan Manukyan Martirosyan Melkonyan Poghosyan Simonyan Stepanyan Davtyan
+        Galstyan Mnatsakanyan Babayan Arakelyan Asatryan Danielyan Mikayelyan Nazaryan Torosyan Zakaryan""",
+    "azeri": """Aliyev Mammadov Hasanov Huseynov Guliyev Ismayilov Abbasov Rzayev Babayev Karimov Rahimov Nasirov
+        Sultanov Valiyev Jafarov Bayramov""",
+    "filippini": """Santos Reyes Cruz Bautista Ocampo Garcia Mendoza Torres Tomas Andrada Castillo Flores Villanueva
+        Ramos Castro Rivera Aquino Navarro Salazar Mercado Dela_Cruz De_Leon Manalo Pascual Soriano Lim Tan Co Yap
+        """,
+    "indonesiani": """Pratama Saputra Wijaya Hidayat Nugroho Kurniawan Santoso Setiawan Gunawan Susanto Halim
+        Siregar Simanjuntak Nasution Hutapea Sitorus Lubis Wibowo""",
+    "mongoli": """Ganbaatar Bold Batbold Tsend Sukhbaatar Dorj Enkhtuvshin Otgonbayar Erdenebat Purevdorj""",
+    "africani_est": """Otieno Ochieng Odhiambo Mwangi Kamau Njoroge Kiprop Kiprotich Wanjala Mutua Musoke Okello
+        Ssekandi Mugisha Habimana Niyonzima Uwimana Nshimiyimana Mbwana Massawe Mushi Mrisho Kimaro Onyango Wekesa
+        Kipchumba Ndayishimiye Ntwari Byaruhanga Kato""",
+    "etiopi": """Tesfay Haile Gebre Mehari Berhane Tekle Kidane Woldemariam Alemu Ghebremedhin Tsegay Yohannes Negash
+        Asfaha Habte Abraha Desta Mekonnen Tadesse Zerihun""",
+}
+
+# cognomi che si aggiungono agli elenchi del calcio
+_COGNOMI_IN_PIU = {
+    "slavi_sud": """Jovanović Nikolić Đorđević Ilić Pavlović Stojanović
+    Popović Živković Todorović Ristić Lukić Stanković Milošević Simić Kostić Mitrović Obradović Savić Lazić Đukić
+    Milenković Radović Vasić Tomić Kovač Zorić Bošković Janković Perić Filipović Dragić Rakić Bogdanović Milić
+    Stefanović Marjanović Gajić Mladenović Antić Lalić Krstić Mihajlović Nedeljković Vujić Šarić Mijatović Bjelica
+    Radulović Vujović Šćepanović Vučinić Dubljević Bajić Kecman Tadić Bulatović Krivokapić Raičević Dedović
+    Matović Vukčević Ćorić Pejić Tošić Mrkonjić Grbić Spasojević Đurić Ivković Kalinić Bogićević Gligorić Grujić
+    Jakovljević Jevtić Jočić Kojić Komnenić Kuzmanović Lekić Lončar Maksimović Marinković Milutinović Momčilović
+    Nenadović Ostojić Pantelić Petković Prodanović Radisavljević Rašković Rodić Rajković Sekulić Stamenković
+    Stevanović Stojković Tasić Trifunović Urošević Vesić Vidić Vlahović Zec Zečević Živanović Bašić Begić Delić
+    Hodžić Hadžić Mehmedović Ramić Selimović Avdić Čolić Kurtović Muratović Omerović Šabić Ademović Jukić Bilić
+    Brkić Ćosić Galić Grgić Lovrić Mandić Martinović Mikulić Pavić Pranjić Rukavina Šimić Tolić Vidović Vlašić
+    Bilan Ćurić Kalember Krstanović Mrđen Ninković Smiljanić Topić Vranješ Žižić Bjelić Gavrić
+    Lučić Marinović Nakić Oreb Skelin Tabak Zupčić Čubrilo Dobrić Jerković""",
+    "sloveni": """Bizjak Hribar Kavčič Kern Kolar Koren Kozole Lesjak Lipovšek
+    Majcen Mavrič Medved Oblak Pečnik Perko Pirc Rozman Sever Skubic Štrukelj Tomažič Urbanc Vovk Zorko Žagar
+    Blažič Čeh Dolenc Erjavec Ferjan Gorenc Hočevar Jereb Kastelic Lavrič Mežnar Murn Primožič Rupnik Šuštar""",
+    "greci": """Pappas Galanis Karagiannis Alexiou Christodoulou Dimitriou
+    Ioannou Kotsiras Lazaridis Makris Mavridis Michailidis Nikolaou Panagiotopoulos Papanikolaou Pavlidis Petridis
+    Sarantis Stavropoulos Theodorou Triantafyllou Tsakalidis Vlachos Angelopoulos Apostolou Athanasiou Chatzis
+    Daskalakis Economou Fragkos Gerakaris Gkikas Kanellopoulos Karalis Kavvadas Kokkinos Kontos Kostopoulos
+    Kyriakou Lambrou Manolas Marinos Mitropoulos Moraitis Nikas Panagiotou Papadimitriou Papazoglou Raptis Samaras
+    Sideris Stathopoulos Tsiamis Vasilakis Xanthopoulos Zografos Alexandropoulos Andreou Charalambous Diamantopoulos
+    Efthymiou Gavalas Kalogeropoulos Karamanos Koutsoukos Lymperopoulos Mantzouranis Oikonomidis Pagonis Rallis
+    Siskos Tzanakis Vergos Zervas""",
+    "russi": """Lebedev Kozlov Pavlov Semenov Golubev Vinogradov Bogdanov Vorobyov
+    Belyaev Tarasov Belov Komarov Orlov Kiselyov Makarov Andreyev Kovalyov Ilyin Gusev Titov Kuzmin Kudryavtsev
+    Baranov Kulikov Alekseyev Stepanov Yakovlev Sorokin Sergeyev Romanov Zakharov Borisov Korolyov Gerasimov
+    Ponomaryov Grigoryev Lazarev Medvedev Yershov Nikitin Sobolev Ryabov Polyakov Tsvetkov Danilov Zhukov Frolov
+    Zhuravlev Nikolayev Krylov Maksimov Sidorov Osipov Belousov Fedotov Yegorov Matveyev Bobrov Dmitriyev Kalinin
+    Anisimov Antonov Timofeyev Nikiforov Veselov Filippov Markov Bolshakov Mironov Aleksandrov Konovalov Kazakov
+    Yefimov Denisov Gromov Fomin Davydov Melnikov Shcherbakov Kolesnikov Karpov Afanasyev Vlasov Maslov Isakov
+    Tikhonov Gavrilov Rodionov Kotov Bykov Zuev Tretyakov Panov Rybakov Abramov Voronov Arkhipov Trofimov Martynov
+    Chernov Nazarov Lukin Potapov Naumov Vorontsov Yermakov Drozdov Ignatyev Savin Loginov Kirillov Moiseyev
+    Prokhorov Nesterov Kharitonov Laptev Ustinov Sharov """,
+    "turchi": """Akın Akbaş Aktaş Altın Ateş Avcı Bayram Bozkurt Bulut Coşkun Çakır
+    Çetin Demirci Erdem Eren Erol Güler Güneş Gür Işık Kara Karaca Kaplan Keskin Koç Korkmaz Kurt Kuş Metin Oral
+    Özcan Özer Özkan Polat Sarı Savaş Sönmez Taş Tekin Toprak Türk Uçar Ünal Uysal Yalçın Yavuz Yazıcı Yiğit
+    Yüksel Zengin Acar Akgün Alkan Arıkan Ayhan Balcı Başaran Bilgin Duman Durmaz Ekinci Erkan Gündoğdu Karakaya
+    Kocabaş Kılınç Oğuz Önal Sezer Şen Tunç Turan Tuncer Yaman Yıldızoğlu Akyol Aydoğan Bilgiç Cansız Dinçer
+    Ertürk Gümüş Kahraman Mutlu Sağlam Soylu Tüfekçi Yurt""",
+    "australiani": """Walker King Wright Robinson Thompson Hall Clarke Lee
+    Harris Ryan Kelly Mitchell Young Campbell Wood Roberts Edwards Turner Hughes Morris Murray Stewart Scott Watson
+    Collins Baker Cooper Green Hill Kennedy Lewis Marshall Moore Phillips Russell Ward Bell Bennett Carter Davies
+    Evans Fraser Grant Hunter Jackson Johnston Lawson McDonald McKenzie Morgan Nicholson O'Brien Parker Reid
+    Richards Shaw Simpson Sullivan Wallace Webb West Wilkinson Barlow Hodgson     Petrie Rigby Trimble Vickers Wheeler Yaxley""",
+}
+
+NOMI = {**{k: _unisci(v, _NOMI_IN_PIU.get(k, "")) for k, v in _NOMI_CALCIO.items()},
+        **{k: _elenco(v) for k, v in _NOMI_BASKET.items()}}
+COGNOMI = {**{k: _unisci(v, _COGNOMI_IN_PIU.get(k, "")) for k, v in _COGNOMI_CALCIO.items()},
+           **{k: _elenco(v) for k, v in _COGNOMI_BASKET.items()}}
+assert set(_NOMI_IN_PIU) <= set(_NOMI_CALCIO) and set(_COGNOMI_IN_PIU) <= set(_COGNOMI_CALCIO)
+
 # sillabe dei nomi coreani: due, unite da un trattino (Min-jae, Seung-woo...)
 SILLABE_COREANE = (("Min Seung Ji Hyun Jun Sung Dong Jae Young Woo Tae Sang Hyeon Joon Ki Chang Kyung Jin Hoon Do "
                     "Yeon Ho Myung In Su Han Il Gyu Won Se Hee Yong Jong Byung Kang Eun Hwan Bum Chan Moon Kwang "
@@ -692,10 +965,13 @@ NAZIONI = {
     "Ecuador": (0.1, [(1.0, "andini", [(0.6, "andini"), (0.4, "ispanici")], "ispanico")]),
     "Venezuela": (0.1, [(0.85, "andini", [(0.5, "andini"), (0.5, "ispanici")], "ispanico"), (0.15, "andini", "italiani", "nc")]),
     "Costa Rica": (0.1, [(1.0, "messicani", "messicani", "ispanico")]),
-    "Stati Uniti": (30.0, [(0.75, "americani", "americani", "nc"), (0.2, "messicani", "messicani", "nc"),
-                          (0.05, "ghanesi", "ghanesi", "nc")]),
-    "Canada": (2.0, [(0.7, "americani", "americani", "nc"), (0.15, "francesi", "francesi", "nc"),
-                     (0.15, "ghanesi", "ghanesi", "nc")]),
+    "Stati Uniti": (30.0, [(0.46, "americani", "americani", "nc"),
+                          (0.38, "afroamericani", [(0.6, "afroamericani"), (0.4, "americani")], "nc"),
+                          (0.07, "messicani", "messicani", "nc"), (0.04, "nigeriani", "nigeriani", "nc"),
+                          (0.03, "caraibici", "americani", "nc"), (0.02, "ghanesi", "ghanesi", "nc")]),
+    "Canada": (2.0, [(0.5, "americani", "americani", "nc"), (0.15, "afroamericani", "americani", "nc"),
+                     (0.15, "francesi", "francesi", "nc"), (0.1, "caraibici", "inglesi", "nc"),
+                     (0.05, "nigeriani", "nigeriani", "nc"), (0.05, "ghanesi", "ghanesi", "nc")]),
     "Australia": (1.5, [(1.0, "australiani", "australiani", "nc")]),
     "Nigeria": (0.6, [(1.0, "nigeriani", "nigeriani", "nc")]),
     "Ghana": (0.1, [(1.0, "ghanesi", "ghanesi", "nc")]),
@@ -734,7 +1010,40 @@ NAZIONI = {
     "Togo": (0.1, [(1.0, "togolesi", "togolesi", "nc")]),
     "Gabon": (0.1, [(1.0, "africani_centro", "gabonesi", "nc")]),
     "Nuova Zelanda": (0.3, [(1.0, "inglesi", "australiani", "nc")]),
+    # paesi del basket che il calcio non aveva (LEG027)
+    "Lituania": (1.5, [(1.0, "lituani", "lituani", "nc")]),
+    "Lettonia": (0.5, [(0.85, "lettoni", "lettoni", "nc"), (0.15, "russi", "russi", "nc")]),
+    "Estonia": (0.3, [(0.85, "estoni", "estoni", "nc"), (0.15, "russi", "russi", "nc")]),
+    "Sudan del Sud": (0.1, [(1.0, "sudsudanesi", "sudsudanesi", "nc")]),
+    "Repubblica Dominicana": (0.2, [(1.0, "dominicani", [(0.5, "dominicani"), (0.5, "ispanici")], "ispanico")]),
+    "Porto Rico": (0.2, [(0.6, "portoricani", "ispanici", "ispanico"), (0.4, "americani", "ispanici", "nc")]),
+    "Cuba": (0.1, [(1.0, "dominicani", "ispanici", "ispanico")]),
+    "Armenia": (0.1, [(1.0, "armeni", "armeni", "nc")]),
+    "Azerbaigian": (0.1, [(1.0, "azeri", "azeri", "nc")]),
+    "Filippine": (0.1, [(1.0, "filippini", "filippini", "nc")]),
+    "Indonesia": (0.1, [(1.0, "indonesiani", "indonesiani", "nc")]),
+    "Mongolia": (0.1, [(1.0, "mongoli", "mongoli", "nc")]),
+    "Kenya": (0.1, [(1.0, "africani_est", "africani_est", "nc")]),
+    "Eritrea": (0.1, [(1.0, "etiopi", "etiopi", "nc")]),
+    "Bahamas": (0.1, [(0.7, "caraibici", "inglesi", "nc"), (0.3, "afroamericani", "afroamericani", "nc")]),
+    "Suriname": (0.1, [(1.0, "caraibici", "olandesi", "nc")]),
 }
+
+# Paesi senza elenchi propri: prendono i nomi da quelli di un paese vicino per lingua (LEG027). La nazione resta la loro.
+SIMILI = {
+    "Repubblica Democratica del Congo": "RD Congo", "Repubblica del Congo": "RD Congo",
+    "Repubblica Centrafricana": "RD Congo", "Guinea Equatoriale": "Gabon", "Irlanda": "Repubblica d'Irlanda",
+    "Regno Unito": "Inghilterra", "Bielorussia": "Russia", "Kazakistan": "Russia", "Uzbekistan": "Russia",
+    "Moldavia": "Romania", "Kosovo": "Albania", "Libano": "Arabia Saudita", "Giordania": "Arabia Saudita",
+    "Bahrein": "Arabia Saudita", "Sudan": "Arabia Saudita", "Ciad": "Arabia Saudita", "Libia": "Marocco",
+    "Liberia": "Ghana", "Sierra Leone": "Ghana", "Gambia": "Senegal", "Benin": "Togo", "Guinea-Bissau": "Angola",
+    "Cipro": "Grecia", "Lussemburgo": "Belgio", "Andorra": "Spagna", "Zimbabwe": "Sudafrica", "Uganda": "Kenya",
+    "Tanzania": "Kenya", "Ruanda": "Kenya", "Etiopia": "Eritrea", "Nicaragua": "Messico", "Guatemala": "Messico",
+    "Antigua e Barbuda": "Giamaica", "Belize": "Giamaica", "Trinidad e Tobago": "Giamaica", "Guyana": "Giamaica",
+    "Saint Vincent e Grenadine": "Giamaica", "Santa Lucia": "Giamaica", "Dominica": "Giamaica",
+    "Isole Vergini americane": "Giamaica", "Barbados": "Giamaica", "Taiwan": "Cina",
+}
+assert all(v in NAZIONI for v in SIMILI.values()) and not set(SIMILI) & set(NAZIONI)
 _ELENCO_NAZIONI = list(NAZIONI)
 _PESI_NAZIONI = [NAZIONI[n][0] for n in _ELENCO_NAZIONI]
 
@@ -791,11 +1100,16 @@ def _componi(rnd, nomi, cognomi, stile):
     return f"{nome} {cognome}"
 
 
+def conosciuta(nazione):
+    """Vero se la nazione ha elenchi di nomi, propri o di un paese simile (SIMILI)."""
+    return nazione in NAZIONI or nazione in SIMILI
+
+
 def genera(rnd, nazione=None, vietati=frozenset(), usati=None, tentativi=40):
-    """(nome, nazione): nome verosimile per la nazione (casuale se None), diverso da quelli vietati e già usati
-    (insiemi di forme normalizzate; `usati` si aggiorna)."""
+    """(nome, nazione): nome verosimile per la nazione (casuale se None; quelle di SIMILI prendono i nomi dal paese
+    simile), diverso da quelli vietati e già usati (insiemi di forme normalizzate; `usati` si aggiorna)."""
     nazione = nazione or nazione_casuale(rnd)
-    origini = NAZIONI[nazione][1]
+    origini = NAZIONI[SIMILI.get(nazione, nazione)][1]
     nome = chiave = None
     pesi = [o[0] for o in origini]
     for _ in range(tentativi):

@@ -9,7 +9,8 @@ la conoscenza cresce. I giovani hanno un margine in più: il loro futuro non è 
 - LEG080: fine stagione: i propri giocatori quasi esatti, chi ha giocato nella lega un poco (secondo l'analista), chi
   non si vede perde conoscenza fino alla partenza;
 - LEG081: incarichi del capo osservatore (valutazione attuale, specialità, valutazione dello sviluppo);
-- LEG082: cosa vede l'utente.
+- LEG082: cosa vede l'utente;
+- LEG028: BOOM e BUST del potenziale dei giovani come li vede il club.
 
 Il modulo non sa niente di club e staff: riceve i valori delle competenze come numeri (stagione.py li legge).
 
@@ -41,6 +42,9 @@ CANDIDATI_INIZIALI = 400       # draft iniziale: i club osservano tra i migliori
 # LEG082: l'utente vede
 VEDE_CAPACITA = 60
 VEDE_TENDENZE = 40
+# LEG028: BOOM e BUST visti dal club
+ERRORE_BOOM = 12.0             # deviazione standard dell'errore con conoscenza zero (a 100 nessun errore)
+ARROTONDA_BOOM = 5             # l'app li mostra arrotondati a 5
 # Aree delle specialità (le stesse di staff.AREE_OSSERVATORI), secondo le nazioni del giocatore
 NORD_AMERICA, EUROPA, RESTO = "Nord America", "Europa", "Resto del mondo"
 NAZIONI_AREA = {
@@ -74,6 +78,17 @@ def partenza(g):
 def deviazione(livello, eta, giovani=1.0):
     """LEG079: 5·(1 − livello/100) + 0,3·max(0; 25 − età)·fattore giovani."""
     return ERRORE_MASSIMO * (1 - livello / 100.0) + giovani * ERRORE_GIOVANI * max(0, ETA_INCERTA - eta)
+
+
+def errore_boom(livello):
+    """LEG028: deviazione dell'errore su BOOM e BUST: 12·(1 − conoscenza/100)."""
+    return ERRORE_BOOM * (1 - livello / 100.0)
+
+
+def attesa_potenziale(boom, bust, larghezza):
+    """LEG028: scarto atteso del traguardo dal picco secondo BOOM e BUST: (BOOM − BUST)/3 della larghezza (il terzo
+    alto vale +1/3, quello basso −1/3, quello di mezzo 0)."""
+    return (boom - bust) / 300.0 * larghezza
 
 
 def resa(competenza):
@@ -131,6 +146,20 @@ class Conoscenza:
 
     def stima(self, g, rnd):
         return g.valore + self.errore(g, rnd)
+
+    def boom_bust(self, g):
+        """LEG028: BOOM e BUST come li vede il club, veri più un errore fisso entro 0–100. L'utente ha due scarti dal
+        seme della carriera e dal giocatore (DEC32); un club del computer usa lo scarto della sua stima, in più su BOOM
+        e in meno su BUST (chi sopravvaluta un giocatore ne sopravvaluta anche il potenziale; zero se non lo ha ancora
+        stimato)."""
+        e = errore_boom(self.livello(g))
+        if self.seme is not None:
+            r = random.Random(f"{self.seme}|{g.id}|potenziale")
+            z_boom, z_bust = r.gauss(0, 1), r.gauss(0, 1)
+        else:
+            z_boom = self.scarti.get(g.id, 0.0)
+            z_bust = -z_boom
+        return max(0.0, min(100.0, g.boom + z_boom * e)), max(0.0, min(100.0, g.bust + z_bust * e))
 
     def osserva(self, g, punti, minimo=0, sviluppo=None):
         """Più conoscenza (fino a 100), almeno «minimo»; con il rapporto sullo sviluppo, meno incertezza sui giovani."""

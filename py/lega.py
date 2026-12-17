@@ -18,6 +18,7 @@ import direttore as dr
 import draft
 import giocatori as gm
 import intesa as it
+import inventati as inv
 import mercato as mc
 import staff as sf
 import tattica as tt
@@ -34,6 +35,7 @@ class Regole:
     motore: bool = False         # partite giocate dal motore; False = risultati estratti dalla forza (LEG018)
     tetto: str = ct.NBA          # modo del tetto ingaggi (DEC04, LEG085)
     esonero: bool = True         # la proprietà può esonerare l'utente (LEG042)
+    inventati: bool = False      # giocatori e tecnici inventati al posto di quelli veri (LEG027, LEG035, DEC37)
 
     def __post_init__(self):
         if not c.SQUADRE_MINIME <= self.squadre <= c.SQUADRE_MASSIME:
@@ -77,6 +79,7 @@ class Dati:
     info: dict = field(default_factory=dict)       # id → nazione, anno, mano, altezza, peso, circuito, squadre (app)
     info_tecnici: dict = field(default_factory=dict)   # id → nazione, nascita, periodo, stile, note (app)
     nomi: dict = field(default_factory=dict)       # aree, capacita, tendenze, compiti, dimensioni… → {codice: nome}
+    veri: object = None    # nelle carriere inventate, i Dati veri: «Simile a» cerca lì (LEG099)
 
     @classmethod
     def da_pacchetto(cls, p):
@@ -177,6 +180,7 @@ class Lega:
     stagione: Stagione | None = None
     storico: list = field(default_factory=list)
     inizio: dict = field(default_factory=dict)   # creazione: ordine del draft iniziale, tappa, turni; poi le scelte
+    inventati: dict | None = None   # catalogo inventato della carriera (inventati.genera), None con quello vero
 
     @property
     def utente(self):
@@ -187,12 +191,17 @@ class Lega:
 def crea(regole, dati, seme, utente=None):
     """Prima tappa di una carriera nuova: giocatori della carriera, club con i direttori, bacino, tecnici del mercato,
     ordine sorteggiato del draft iniziale, prima entrata della cassa e mercato dello staff. utente: posizione nel draft
-    iniziale del club dell'utente (da 1 a N), o None; il suo direttore è quello dell'utente (LEG040)."""
+    iniziale del club dell'utente (da 1 a N), o None; il suo direttore è quello dell'utente (LEG040). Con
+    regole.inventati giocatori e tecnici sono quelli inventati dal seme della carriera (LEG027, LEG035): dati resta il
+    catalogo vero, la carriera usa quello inventato."""
+    veri = dati
+    inventati = inv.genera(veri, seme) if regole.inventati else None
+    dati = inv.dati_carriera(veri, inventati)
     rnd = random.Random(seme)
     media_tecnici = statistics.fmean(t["indice"] for t in dati.tecnici)
     ids = sorted(dati.giocatori)
     profili = gm.profili_medi([dati.giocatori[i] for i in ids], dati.pesi_aree)
-    giocatori = {i: gm.crea(i, dati.giocatori[i], rnd, dati.pesi_aree, profili) for i in ids}
+    giocatori = {i: gm.crea(i, dati.giocatori[i], rnd, dati.pesi_aree, profili, copia=inventati is None) for i in ids}
     for i in ids:
         giocatori[i].z_pubblico = rnd.gauss(0, 1)
     nomi = list(c.NOMI_CLUB)
@@ -212,8 +221,8 @@ def crea(regole, dati, seme, utente=None):
         u = ordine[utente - 1]
         u.utente, u.direttore = True, dr.utente()
         u.conoscenza.seme = f"{seme}|utente"     # DEC32: le stime dell'utente non usano il caso della lega
-    mercato = sf.crea(len(squadre), seme, vietati=[x["nome"] for x in dati.giocatori.values()]
-                      + [t["nome"] for t in dati.tecnici])
+    vietati = {x["nome"] for d in (dati, veri) for x in list(d.giocatori.values()) + list(d.tecnici)}
+    mercato = sf.crea(len(squadre), seme, vietati=vietati)
     contesto = Contesto(soglie_tecnici=tc.soglie_fasce(dati.tecnici), medie_filosofia=tc.medie_filosofia(dati.tecnici),
                         medie_tendenze=tt.medie_tendenze([dati.giocatori[i] for i in ids]),
                         medie_tre=medie_area([dati.giocatori[i] for i in ids], al.AREA_TRE),
@@ -223,7 +232,8 @@ def crea(regole, dati, seme, utente=None):
                 per_numero={s.numero: s for s in squadre}, giocatori=giocatori, liberi=[], riserva=riserva,
                 tecnici=tecnici, staff=mercato,
                 inizio={"ordine": [s.numero for s in ordine], "passo": 0, "bacino": bacino,
-                        "turni_tecnici": list(turni), "turni_staff": list(turni), "draft": None})
+                        "turni_tecnici": list(turni), "turni_staff": list(turni), "draft": None},
+                inventati=inventati)
 
 
 def ordine_iniziale(lega):

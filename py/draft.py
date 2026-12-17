@@ -37,7 +37,7 @@ def estrai_bacino(giocatori, rnd):
         bacino += elenco[:n]
         riserva += elenco[n:]
     for g in bacino:
-        g.imposta_eta(round(rnd.triangular(*ETA_BACINO)))
+        g.imposta_eta(round(rnd.triangular(*ETA_BACINO)), rnd)
     return bacino, riserva
 
 
@@ -234,7 +234,7 @@ def estrai_classe(riserva, squadre, giri, rnd):
     classe = riserva[:richiesti]
     del riserva[:len(classe)]
     for g in classe:
-        g.imposta_eta(round(rnd.triangular(*ETA_CLASSE)))
+        g.imposta_eta(round(rnd.triangular(*ETA_CLASSE)), rnd)
     return classe
 
 
@@ -302,7 +302,7 @@ def completa_rose(ordine, liberi, riserva, rnd):
                     continue
                 g = min(dalla_riserva, key=lambda g: (g.picco, g.id))
                 riserva.remove(g)
-                g.imposta_eta(round(rnd.triangular(*ETA_CLASSE)))
+                g.imposta_eta(round(rnd.triangular(*ETA_CLASSE)), rnd)
                 conte["integrazioni"] += 1
             prendi(s, g)
             mosse += 1

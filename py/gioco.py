@@ -33,6 +33,7 @@ import contratti as ct
 import costanti as c
 import direttore as dr
 import draft
+import inventati as inv
 import lega as lg
 import staff as sf
 import stagione as sg
@@ -129,9 +130,10 @@ class Carriera:
 
     @classmethod
     def nuova(cls, dati, nome="", colori=None, squadre=c.SQUADRE_BASE, livello="Normale", posizione=None,
-              esonero=True, tetto=ct.NBA, lotteria=True, seme=None, motore=True):
+              esonero=True, tetto=ct.NBA, lotteria=True, inventati=False, seme=None, motore=True):
         """Carriera nuova (sezione 6, «Il percorso del giocatore»): posizione nel draft iniziale da 1 a N, o None per
-        il sorteggio; motore falso solo per le prove (risultati estratti dalla forza)."""
+        il sorteggio; inventati vero per giocatori e tecnici inventati (DEC37); motore falso solo per le prove
+        (risultati estratti dalla forza)."""
         if dati is None:
             raise ValueError("Dati del gioco non caricati")
         nome = (nome or "").strip()
@@ -144,7 +146,7 @@ class Carriera:
         except (TypeError, ValueError):
             raise ValueError("Numero di squadre non valido") from None
         regole = lg.Regole(squadre=squadre, lotteria=bool(lotteria), livello=livello, motore=bool(motore),
-                           tetto=tetto, esonero=bool(esonero))
+                           tetto=tetto, esonero=bool(esonero), inventati=bool(inventati))
         seme = random.SystemRandom().randrange(2 ** 31) if seme is None else int(seme)
         if posizione in (None, "", "sorteggio"):
             posizione = random.Random(f"{seme}|posizione").randint(1, squadre)
@@ -162,7 +164,8 @@ class Carriera:
         if colori is not None:
             tavolozza[u.numero] = list(colori)
         carriera = cls(lega, u.numero, tavolozza)
-        carriera.notizia(f"Nasce la lega: {squadre} squadre, {regole.tetto}, difficoltà {livello}. Scegli per "
+        carriera.notizia(f"Nasce la lega: {squadre} squadre, {regole.tetto}, difficoltà {livello}"
+                         f"{', giocatori e tecnici inventati' if regole.inventati else ''}. Scegli per "
                          f"{posizione}° nel draft iniziale.", "utente")
         lg.tecnici_iniziali(lega, fino_all_utente=True)
         return carriera
@@ -1196,7 +1199,10 @@ class Carriera:
         self.__dict__.update(stato)
         if SESSIONE.dati is None:
             raise ValueError("Dati del gioco non caricati")
-        self.lega.dati = SESSIONE.dati
+        # salvataggi di prima dei giocatori inventati (DEC37): Regole è congelata, il campo si aggiunge nel __dict__
+        self.lega.__dict__.setdefault("inventati", None)
+        self.lega.regole.__dict__.setdefault("inventati", False)
+        self.lega.dati = inv.dati_carriera(SESSIONE.dati, self.lega.inventati)
         # salvataggi del blocco 1 della fase 10
         for nome, vuoto in (("carriere", {}), ("infortuni", {}), ("movimenti", [])):
             self.__dict__.setdefault(nome, vuoto)
@@ -1225,7 +1231,7 @@ def opzioni():
     delle fasi, posizioni e ruoli, i nomi dei codici del catalogo (aree, capacità, tendenze, compiti…)."""
     firma = inspect.signature(Carriera.nuova).parameters
     predefiniti = {k: firma[k].default for k in ("nome", "squadre", "livello", "posizione", "esonero", "tetto",
-                                                 "lotteria")}
+                                                 "lotteria", "inventati")}
     dati = SESSIONE.dati
     return {"squadre": list(range(c.SQUADRE_MINIME, c.SQUADRE_MASSIME + 1)),
             "livelli": dict(dr.LIVELLI), "tetti": list(ct.TETTI), "nome_massimo": NOME_MASSIMO,
