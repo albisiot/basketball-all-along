@@ -250,10 +250,18 @@ function testata() {
 
 function disegna() {
   testata();
-  if (!stato) return vistaIniziale();
+  if (!stato) {
+    strada = [];
+    pagina = null;
+    aggiornaIndietro();
+    return vistaIniziale();
+  }
   const mio = ++giro;
+  const alto = segnaPagina();
   const vista = { ufficio: vistaUfficio, rosa: vistaRosa, mercato: vistaMercato, lega: vistaLega, notizie: vistaNotizie }[scheda];
-  Promise.resolve(vista($("#vista"), mio)).catch((e) => avviso(e.message));
+  Promise.resolve(vista($("#vista"), mio))
+    .then(() => { if (alto != null && mio === giro) window.scrollTo(0, alto); })
+    .catch((e) => avviso(e.message));
 }
 
 document.querySelectorAll("#schede button").forEach((b) => b.addEventListener("click", () => {
@@ -263,16 +271,105 @@ document.querySelectorAll("#schede button").forEach((b) => b.addEventListener("c
   disegna();
 }));
 
+// ------------------------------------------------------------ DEC50: tornare indietro
+// La pagina ricorda da dove si è arrivati: le pagine lasciate (scheda, sezione, club della rosa) e i fogli aperti
+// uno sopra l'altro. La freccia ‹ (nella testata per le pagine, nel foglio per i fogli) e il tasto Indietro del
+// telefono o del browser tornano alla schermata di prima: prima i fogli, dal più recente, poi le pagine, ognuna
+// scorsa dov'era. La croce chiude tutti i fogli. Il browser tiene una sola voce in più finché c'è dove tornare.
+const PAGINE_RICORDATE = 30;
+let strada = [];        // le pagine lasciate, dalla più vecchia: {pos, alto}
+let fogliSotto = [];    // i fogli coperti da quello aperto, dal più vecchio: {nodi, alto, contesto}
+let pagina = null;      // la posizione della pagina disegnata
+let altoPagina = 0;     // quanto è scorsa la pagina disegnata
+let ritorno = null;     // {alto}: il prossimo disegno torna a una pagina lasciata
+let saltaPop = false;   // il prossimo popstate l'ha chiesto la pagina, non l'utente
+
+const posizione = () => JSON.stringify({ scheda, rosaClub, sezioneLega, sezioneMercato, vistaStoria });
+// Ogni cambio di pagina parte da un tocco: lo scorrimento si legge lì, prima che il tocco riporti la pagina in cima
+document.addEventListener("click", () => { altoPagina = window.scrollY; }, true);
+if ("scrollRestoration" in history) history.scrollRestoration = "manual";   // lo scorrimento lo rimette la pagina
+
+// Ricorda la pagina lasciata; se si sta tornando indietro, dice dove riportare lo scorrimento
+function segnaPagina() {
+  const p = posizione();
+  if (ritorno) {
+    const { alto } = ritorno;
+    ritorno = null;
+    pagina = p;
+    aggiornaIndietro();
+    return alto;
+  }
+  if (pagina && p !== pagina) {
+    strada.push({ pos: pagina, alto: altoPagina });
+    if (strada.length > PAGINE_RICORDATE) strada.shift();
+  }
+  pagina = p;
+  aggiornaIndietro();
+  return null;
+}
+
+const fogliAperti = () => !$("#foglio").hidden;
+const puoTornare = () => !!stato && (fogliAperti() || strada.length > 0);
+
+function indietro() {
+  if (fogliAperti()) {
+    if (fogliSotto.length) rimettiFoglio(fogliSotto.pop());
+    else chiudiFoglio();
+  } else if (strada.length) {
+    const { pos, alto } = strada.pop();
+    ({ scheda, rosaClub, sezioneLega, sezioneMercato, vistaStoria } = JSON.parse(pos));
+    ritorno = { alto };
+    disegna();
+  }
+  aggiornaIndietro();
+}
+
+// Le frecce si vedono quando servono; il browser ha una voce in più solo se c'è dove tornare
+function aggiornaIndietro() {
+  $("#indietro").hidden = !stato || !strada.length;
+  $("#foglio-indietro").hidden = !fogliSotto.length;
+  const voce = !!(history.state && history.state.baa);
+  if (puoTornare() && !voce) history.pushState({ baa: true }, "");
+  else if (!puoTornare() && voce && !saltaPop) {
+    saltaPop = true;
+    history.back();
+  }
+}
+
+window.addEventListener("popstate", () => {
+  if (saltaPop) {
+    saltaPop = false;
+    return aggiornaIndietro();
+  }
+  if (!$("#attesa").hidden) return aggiornaIndietro();   // mentre il motore lavora si resta dove si è
+  if (puoTornare()) indietro();
+});
+
 // ------------------------------------------------------------ foglio che sale dal basso
+// Un foglio aperto sopra un altro lo copre: quello sotto resta com'era (anche le scelte fatte) e la freccia ci torna
 function apriFoglio(html) {
-  $("#foglio-contenuto").innerHTML = html;
+  const c = $("#foglio-contenuto");
+  if (fogliAperti() && c.firstChild) {
+    const nodi = document.createDocumentFragment();
+    while (c.firstChild) nodi.appendChild(c.firstChild);
+    fogliSotto.push({ nodi, alto: $(".foglio-corpo").scrollTop, contesto: { graficati, partitaAperta, confrontoDa } });
+  }
+  c.innerHTML = html;
   $("#foglio").hidden = false;
   document.body.classList.add("foglio-aperto");
   $(".foglio-corpo").scrollTop = 0;
+  aggiornaIndietro();
+}
+function rimettiFoglio(f) {
+  $("#foglio-contenuto").replaceChildren(f.nodi);
+  ({ graficati, partitaAperta, confrontoDa } = f.contesto);
+  $(".foglio-corpo").scrollTop = f.alto;
 }
 function chiudiFoglio() {
   $("#foglio").hidden = true;
   document.body.classList.remove("foglio-aperto");
+  fogliSotto = [];
+  aggiornaIndietro();
 }
 $("#foglio").addEventListener("click", (ev) => { if (ev.target.closest("[data-chiudi]")) chiudiFoglio(); });
 
@@ -448,6 +545,14 @@ function moduloNuova() {
       <div class="campo"><label for="n-posizione">Posizione nel draft iniziale</label>
         <select id="n-posizione">${opzioniPosizione(p.squadre, p.posizione)}</select></div>
     </div>
+    <div class="due">
+      <div class="campo"><label for="n-playoff">Squadre ai playoff</label>
+        <select id="n-playoff">${opzioniPlayoff(p.squadre, p.play_in, p.playoff)}</select></div>
+      <div class="campo"><label for="n-playin">Play-in</label><select id="n-playin">
+        <option value="si" ${p.play_in ? "selected" : ""}>Sì, per gli ultimi due posti</option>
+        <option value="no" ${p.play_in ? "" : "selected"}>No</option></select></div>
+    </div>
+    <div id="n-playoff-testo" class="tenue piccolo aiuto">${testoFormatoPlayoff(p.squadre, playoffScelti(p.squadre, p.play_in, p.playoff), p.play_in)}</div>
     <details class="nomi-altri"><summary>Nomi degli altri club</summary>
       <p class="tenue piccolo">Scrivi solo quelli che vuoi: gli altri prendono un nome a caso tra i 30 del gioco. I colori di ogni club restano i suoi.</p>
       <div id="n-nomi" class="campo nomi-griglia">${campiNomi(p.squadre)}</div></details>
@@ -464,6 +569,35 @@ function moduloNuova() {
         <option value="no" ${p.lotteria ? "" : "selected"}>Inverso alla classifica, senza lotteria</option></select></div>
     <label class="spunta"><input type="checkbox" id="n-esonero" ${p.esonero ? "checked" : ""}> La proprietà può esonerarti</label>
     <div class="bottoni"><button class="bottone" data-azione="nuova">Crea la lega</button></div></div>`;
+}
+
+// DEC51: quante squadre ai playoff, tra quelle possibili con questo numero di squadre (almeno una resta fuori). Finché
+// l'utente non sceglie vale quella predefinita; se la sua scelta non è più possibile, la più grande sotto di essa.
+function playoffScelti(squadre, conPlayIn, scelta) {
+  const o = opzioni.playoff[squadre];
+  const possibili = o[conPlayIn ? "con" : "senza"];
+  if (!scelta) return possibili.includes(o.base) ? o.base : possibili[possibili.length - 1];
+  return [...possibili].reverse().find((k) => k <= Number(scelta)) || possibili[0];
+}
+function opzioniPlayoff(squadre, conPlayIn, scelta) {
+  const n = playoffScelti(squadre, conPlayIn, scelta);
+  return opzioni.playoff[squadre][conPlayIn ? "con" : "senza"]
+    .map((k) => `<option value="${k}" ${k === n ? "selected" : ""}>${k} squadre</option>`).join("");
+}
+function testoFormatoPlayoff(squadre, n, conPlayIn) {
+  const fuori = squadre - (conPlayIn ? n + 2 : n);
+  const playoff = conPlayIn ? `Prime ${n - 2} dirette ai playoff, play-in tra ${n - 1}ª e ${n + 2}ª per gli ultimi due posti`
+    : `Prime ${n} ai playoff`;
+  return `${playoff}; ${fuori === 1 ? "resta fuori l'ultima" : `restano fuori le altre ${fuori}`}.${n === 16 ? " Si comincia dagli ottavi." : ""}
+    La coppa di metà stagione resta ${squadre >= 16 ? "la Final Eight" : "la Final Four"}.`;
+}
+function aggiornaPlayoff(scelta) {
+  const sel = $("#n-playoff");
+  if (scelta) sel.dataset.scelta = sel.value;
+  const squadre = Number($("#n-squadre").value), conPlayIn = $("#n-playin").value === "si";
+  const n = playoffScelti(squadre, conPlayIn, sel.dataset.scelta);
+  $("#n-playoff").innerHTML = opzioniPlayoff(squadre, conPlayIn, n);
+  $("#n-playoff-testo").textContent = testoFormatoPlayoff(squadre, n, conPlayIn);
 }
 
 function vistaIniziale() {
@@ -483,6 +617,7 @@ async function nuovaCarriera() {
     livello: $("#n-livello").value, posizione: posizione ? Number(posizione) : null, tetto: $("#n-tetto").value,
     lotteria: $("#n-lotteria").value === "si", esonero: $("#n-esonero").checked,
     inventati: $("#n-inventati").value === "inventati",
+    playoff: Number($("#n-playoff").value), play_in: $("#n-playin").value === "si",
     nomi: [...document.querySelectorAll(".n-altro")].map((x) => x.value.trim()),
   };
   scheda = "ufficio";
@@ -675,6 +810,7 @@ document.addEventListener("change", (ev) => {
     sel.innerHTML = opzioniPosizione(Number(ev.target.value), scelta);
     $("#n-nomi").innerHTML = campiNomi(Number(ev.target.value), [...document.querySelectorAll(".n-altro")].map((x) => x.value));
   }
+  if (id === "n-squadre" || id === "n-playin" || id === "n-playoff") aggiornaPlayoff(id === "n-playoff");
   if (id === "n-tetto") $("#n-tetto-testo").textContent = TESTI_TETTO[ev.target.value] || "";
   if (id === "ordine") { filtro.ordine = ev.target.value; caricaElenco(); }
   if (id === "piano-tipo" && $("#piano-pos")) $("#piano-pos").hidden = ev.target.value !== SC().piano_posizione;
@@ -1950,7 +2086,7 @@ function tabellaClassifica(cl) {
     <td>${esc(r.striscia)}</td><td>${r.ultime[0]}-${r.ultime[1]}</td></tr>`).join("");
   return `<div class="scorre"><table class="tabella classifica"><thead><tr><th class="sx fisso">Club</th><th>V</th><th>P</th><th>%</th><th>Dist.</th><th>Serie</th><th>Ult. 10</th></tr></thead>
     <tbody>${righe}</tbody></table></div>
-    <p class="tenue piccolo"><span class="zona z-playoff"></span> playoff (le prime ${z.playoff}) · <span class="zona z-playin"></span> play-in (fino alla ${z.play_in}ª). Tocca un club per la sua rosa.</p>`;
+    <p class="tenue piccolo"><span class="zona z-playoff"></span> playoff (le prime ${z.playoff})${z.play_in > z.playoff ? ` · <span class="zona z-playin"></span> play-in (fino alla ${z.play_in}ª)` : ""}. Tocca un club per la sua rosa.</p>`;
 }
 
 const turniTabellone = (nomi, turni) => turni.map((t, i) => `<div class="carta"><h3>${esc(nomi[i])}</h3><div class="risultati">${t.map(rigaSerie).join("")}</div></div>`);
@@ -2166,7 +2302,7 @@ const SEZIONI_LEGA_F = {
   },
   async playoff() {
     const po = await chiama("playoff");
-    if (!po.attivo) return vuoto("I playoff cominciano dopo la regular season: le prime entrano direttamente, le altre si giocano il posto nel play-in.");
+    if (!po.attivo) return vuoto("I playoff cominciano dopo la regular season: le prime entrano direttamente; se c'è il play-in, le altre si giocano gli ultimi due posti.");
     const testa = po.campione ? `<div class="carta in-evidenza"><h2>${esc(po.campione.nome)} campione</h2>${po.mvp_finali ? `<p class="piccolo">MVP delle finali: ${premiato(po.mvp_finali)}</p>` : ""}</div>`
       : `<div class="carta"><h3>Teste di serie</h3><p class="piccolo">${po.teste.map((c, i) => `${i + 1}. ${esc(c.nome)}`).join(" · ")}</p></div>`;
     const playIn = po.play_in.length ? `<div class="carta"><h3>Play-in</h3><div class="risultati">${po.play_in.map(rigaSerie).join("")}</div></div>` : "";
@@ -2549,6 +2685,7 @@ function giocaPlayoff(el) {
 }
 
 const AZIONI_PAGINA = {
+  indietro: () => indietro(),
   nuova: nuovaCarriera, continua, esporta, importa, elimina, menu: menuIniziale,
   "mostra-altri": (el) => { const altri = el.previousElementSibling; if (altri) altri.hidden = false; el.remove(); },
   durata: sceltaAnni,

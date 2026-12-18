@@ -632,7 +632,8 @@ def tecnico(car, id):
 def classifica(car):
     """Classifica della regular season (provvisoria durante la stagione, con gli spareggi alla fine): vinte, perse,
     percentuale, distacco, striscia, ultime 10; i risultati dell'ultima giornata, con quello dell'utente in cima; le
-    zone dei playoff (le prime 6) e del play-in (fino alla decima; 2 e 6 sotto le 16 squadre, DEC35)."""
+    zone dei playoff (le prime 6) e del play-in (fino alla decima; 2 e 6 sotto le 16 squadre, DEC35; con i playoff
+    scelti a inizio carriera, DEC51, le loro; senza play-in le due coincidono)."""
     L = car.lega
     st = L.stagione
     f = sg.formato(L)
@@ -785,10 +786,10 @@ def gare_dopo(car):
 def eventi_calendario(car):
     """DEC46, LEG156: i giorni della coppa di metà stagione, del play-in e dei playoff (tutte le gare possibili)."""
     f = sg.formato(car.lega)
-    eventi = [{"data": cal.data_coppa(i, len(f.turni)).isoformat(), "tipo": "coppa", "testo": f"{f.coppa}: {nome}"}
-              for i, nome in enumerate(f.turni, start=1)]
+    eventi = [{"data": cal.data_coppa(i, len(f.turni_coppa)).isoformat(), "tipo": "coppa",
+               "testo": f"{f.coppa}: {nome}"} for i, nome in enumerate(f.turni_coppa, start=1)]
     eventi += [{"data": cal.data_play_in(k).isoformat(), "tipo": "play_in", "testo": cal.PLAYIN_NOME}
-               for k in (1, 3)]
+               for k in ((1, 3) if f.con_play_in else ())]
     eventi += [{"data": cal.data_playoff(i, j).isoformat(), "tipo": "playoff",
                 "testo": f"{cal.PLAYOFF_NOME}: {nome}, gara {j}"}
                for i, nome in enumerate(f.turni, start=1) for j in range(1, len(cal.CAMPO_SERIE) + 1)]
@@ -817,7 +818,7 @@ def final_eight(car):
     turni = [[vista_serie(car, s, f"f{i}-{s.alta}-{s.bassa}", [f"f{i}-{r.casa}-{r.ospite}" for r in s.gare])
               for s in turno] for i, turno in enumerate(t.turni, start=1)]
     mvp = st.premi.get("mvp_final_eight") if st.premi else None
-    return {"attiva": True, "nome": f.coppa, "qualificate": [club(car, k) for k in st.classifica_meta[:f.qualificate]],
+    return {"attiva": True, "nome": f.coppa, "qualificate": [club(car, k) for k in st.classifica_meta[:f.squadre_coppa]],
             "nomi": list(t.nomi), "turni": turni, "vincente": club(car, t.vincente) if t.finito else None,
             "mvp": giocatore_premio(car, mvp)}
 
@@ -843,6 +844,7 @@ def playoff(car):
             turni.append(righe)
     f = sg.formato(car.lega)
     return {"attivo": True, "teste": [club(car, k) for k in st.classifica[:f.play_in]],
+            "squadre": f.squadre_playoff, "dirette": f.dirette, "con_play_in": f.con_play_in,
             "play_in": play_in, "nomi": list(f.turni), "turni": turni, "campione": club(car, st.campione),
             "mvp_finali": giocatore_premio(car, st.premi.get("mvp_finali") if st.premi else None)}
 
@@ -870,7 +872,7 @@ def titolo_gara(chiave, f):
     if chiave.startswith("r"):
         return f"Giornata {k}"
     if chiave.startswith("f"):
-        return f"{f.coppa} · {f.turni[k - 1]}"
+        return f"{f.coppa} · {f.turni_coppa[k - 1]}"
     if chiave.startswith("i"):
         return f"{cal.PLAYIN_NOME} · {f.turni_play_in[k - 1]}"
     return f"{cal.PLAYOFF_NOME} · {f.turni[k - 1]} · gara {testa[3]}"

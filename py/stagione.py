@@ -60,13 +60,15 @@ def numeri(lega):
 
 
 def formato(lega):
-    """Coppa di metà stagione, playoff e play-in secondo il numero di squadre (LEG007, LEG008, DEC35)."""
-    return cal.formato(len(lega.squadre))
+    """Coppa di metà stagione secondo il numero di squadre (LEG007, DEC35), playoff e play-in come scelti a inizio
+    carriera (LEG008, DEC51)."""
+    r = lega.regole
+    return cal.formato(len(lega.squadre), r.playoff, r.play_in)
 
 
 def tagli(lega):
     """LEG074: posizioni dopo le quali cambia qualcosa: dopo i playoff diretti e dopo il play-in (6 e 10, o 2 e 6
-    sotto le 16 squadre)."""
+    sotto le 16 squadre; con altri playoff, DEC51, i loro; senza play-in le due coincidono)."""
     f = formato(lega)
     return f.dirette, f.play_in
 
@@ -583,7 +585,8 @@ def quadro_scambi(lega, meta):
         rimaste, frazione, pausa = max(1, gare - st.giornata), sc.FRAZIONE_META, 0
     else:
         classifica, rimaste, frazione, pausa = None, gare, 1.0, sl.PAUSA_ESTIVA
-    previsti = sc.prevedi(lega.squadre, lega.regole.giri_annuali, lega.regole.lotteria, classifica)
+    previsti = sc.prevedi(lega.squadre, lega.regole.giri_annuali, lega.regole.lotteria, classifica,
+                          formato(lega).qualificate)
     inserimento = {s.numero: sc.INSERIMENTO * max(0.0, affiatamento(lega, s) - sc.AFFIATAMENTO_RIF) * frazione
                    / sc.orizzonte(s) for s in lega.squadre}
     assenze = {g.id: min(1.0, (g.salute.fuori - pausa) / rimaste) for s in lega.squadre for g in s.rosa
@@ -1033,9 +1036,14 @@ def apri_playoff(lega):
     if st.tabellone_play_in is None:
         if lega.regole.motore:
             discorsi_computer(lega)
-        st.tabellone_play_in = cal.PlayIn(list(st.classifica))
+        st.tabellone_play_in = cal.PlayIn(list(st.classifica), formato=formato(lega))
         st.play_in = st.tabellone_play_in.gare
-    return st.tabellone_play_in
+    p = st.tabellone_play_in
+    if p.finito and st.tabellone_playoff is None:       # finito il play-in (subito, senza play-in): il tabellone
+        st.teste_play_in = (p.settima, p.ottava)
+        st.tabellone_playoff = cal.apri_playoff(st.classifica, p.settima, p.ottava, formato(lega))
+        st.playoff = st.tabellone_playoff.turni
+    return p
 
 
 def giornata_playoff(lega):
@@ -1047,10 +1055,7 @@ def giornata_playoff(lega):
         st.giorno += 1
     if not p.finito:
         fatte = cal.giornata_play_in(p, gare(lega, PLAY_IN))
-        if p.finito:
-            st.teste_play_in = (p.settima, p.ottava)
-            st.tabellone_playoff = cal.apri_playoff(st.classifica, p.settima, p.ottava)
-            st.playoff = st.tabellone_playoff.turni
+        apri_playoff(lega)
         return fatte
     return cal.giornata(st.tabellone_playoff, gare(lega, PLAYOFF, playoff=True))
 
@@ -1068,7 +1073,7 @@ def playoff(lega):
     while not playoff_finiti(lega):
         giornata_playoff(lega)
     st.campione = st.playoff[-1][0].vincente
-    st.problemi += cal.controlla_playoff(st.play_in, *st.teste_play_in, st.playoff, st.classifica)
+    st.problemi += cal.controlla_playoff(st.play_in, *st.teste_play_in, st.playoff, st.classifica, formato(lega))
 
 
 def salute_e_premi(lega):

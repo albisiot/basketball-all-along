@@ -10,6 +10,7 @@ import statistics
 from dataclasses import dataclass, field
 
 import allenamento as al
+import calendario as cal
 import cassa as cs
 import club
 import contratti as ct
@@ -36,6 +37,8 @@ class Regole:
     tetto: str = ct.NBA          # modo del tetto ingaggi (DEC04, LEG085)
     esonero: bool = True         # la proprietà può esonerare l'utente (LEG042)
     inventati: bool = False      # giocatori e tecnici inventati al posto di quelli veri (LEG027, LEG035, DEC37)
+    playoff: int = 0             # squadre ai playoff, 4, 8 o 16; 0 = secondo il numero di squadre (DEC35, DEC51)
+    play_in: bool = True         # gli ultimi due posti dei playoff si giocano nel play-in (LEG008, DEC51)
 
     def __post_init__(self):
         if not c.SQUADRE_MINIME <= self.squadre <= c.SQUADRE_MASSIME:
@@ -44,6 +47,7 @@ class Regole:
             raise ValueError(f"livello sconosciuto: {self.livello}")
         if self.tetto not in ct.TETTI:
             raise ValueError(f"tetto sconosciuto: {self.tetto}")
+        cal.formato(self.squadre, self.playoff, self.play_in)      # LEG158: almeno una squadra resta fuori
 
     @property
     def cassa(self):

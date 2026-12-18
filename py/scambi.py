@@ -167,17 +167,19 @@ def attese_lotteria(pesi, estratte):
     return tuple(attese)
 
 
-def prevedi(squadre, giri, lotteria, classifica=None):
+def prevedi(squadre, giri, lotteria, classifica=None, qualificate=None):
     """LEG094: numero di scelta atteso di ogni scelta: in estate dalla forza delle rose (la più debole sceglie prima),
     a metà stagione dalla classifica parziale (squadre dalla prima all'ultima); al primo giro con la lotteria tra le
-    14 peggiori fuori dai playoff. Restituisce {(origine, giro): numero atteso}."""
+    14 peggiori fuori dai playoff (qualificate: le squadre ai playoff, DEC51; None = secondo il numero di squadre).
+    Restituisce {(origine, giro): numero atteso}."""
     n = len(squadre)
     ordine = (sorted(squadre, key=lambda s: (s.forza(), s.numero)) if classifica is None
               else list(classifica)[::-1])
     base = {s.numero: i for i, s in enumerate(ordine, start=1)}
     primo = dict(base)
     if lotteria:
-        fuori = ordine[:max(0, n - cal.formato(n).qualificate)]      # chi resta fuori dai playoff va in lotteria
+        dentro = qualificate or cal.formato(n).qualificate
+        fuori = ordine[:max(0, n - dentro)]      # chi resta fuori dai playoff va in lotteria
         partecipanti = fuori[:len(draft.LOTTERIA_PESI)]
         attese = attese_lotteria(tuple(draft.LOTTERIA_PESI[:len(partecipanti)]), draft.LOTTERIA_SCELTE)
         primo.update({s.numero: k for s, k in zip(partecipanti, attese)})

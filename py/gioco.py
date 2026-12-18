@@ -176,11 +176,13 @@ class Carriera:
 
     @classmethod
     def nuova(cls, dati, nome="", colori=None, squadre=c.SQUADRE_BASE, livello="Normale", posizione=None,
-              esonero=True, tetto=ct.NBA, lotteria=True, inventati=False, seme=None, motore=True, nomi=None):
+              esonero=True, tetto=ct.NBA, lotteria=True, inventati=False, seme=None, motore=True, nomi=None,
+              playoff=0, play_in=True):
         """Carriera nuova (sezione 6, «Il percorso del giocatore»): posizione nel draft iniziale da 1 a N, o None per
         il sorteggio; inventati vero per giocatori e tecnici inventati (DEC37); nomi, i nomi degli altri club
-        nell'ordine dei loro numeri ("" o mancante = un nome a caso, DEC39); motore falso solo per le prove (risultati
-        estratti dalla forza)."""
+        nell'ordine dei loro numeri ("" o mancante = un nome a caso, DEC39); playoff, le squadre ai playoff (4, 8 o
+        16; 0 = secondo il numero di squadre) e play_in, se gli ultimi due posti si giocano nel play-in (DEC51);
+        motore falso solo per le prove (risultati estratti dalla forza)."""
         if dati is None:
             raise ValueError("Dati del gioco non caricati")
         nome = (nome or "").strip()
@@ -192,8 +194,13 @@ class Carriera:
             squadre = int(squadre)
         except (TypeError, ValueError):
             raise ValueError("Numero di squadre non valido") from None
+        try:
+            playoff = int(playoff or 0)
+        except (TypeError, ValueError):
+            raise ValueError("Numero di squadre ai playoff non valido") from None
         regole = lg.Regole(squadre=squadre, lotteria=bool(lotteria), livello=livello, motore=bool(motore),
-                           tetto=tetto, esonero=bool(esonero), inventati=bool(inventati))
+                           tetto=tetto, esonero=bool(esonero), inventati=bool(inventati), playoff=playoff,
+                           play_in=bool(play_in))
         nomi = nomi_scelti(nome, nomi, squadre)
         seme = random.SystemRandom().randrange(2 ** 31) if seme is None else int(seme)
         if posizione in (None, "", "sorteggio"):
@@ -474,8 +481,11 @@ class Carriera:
         sg.scegli_priorita(self.u, priorita)
 
     def playoff_iniziati(self):
-        p = self.lega.stagione.tabellone_play_in
-        return self.fase == "playoff" and p is not None and bool(p.gare)
+        """Giocata la prima gara del play-in o, senza play-in (DEC51), dei playoff."""
+        st = self.lega.stagione
+        p, t = st.tabellone_play_in, st.tabellone_playoff
+        return self.fase == "playoff" and ((p is not None and bool(p.gare))
+                                           or (t is not None and any(s.gare for s in t.turni[0])))
 
     def puo_parlare(self):
         """Se ora l'utente può fare un discorso (LEG073): uno per girone e uno prima della prima gara dei playoff."""
@@ -581,7 +591,7 @@ class Carriera:
         L = self.lega
         sg.esegui(L, "andata")
         coppa = self.formato.coppa
-        dentro = self.numero in L.stagione.classifica_meta[:self.formato.qualificate]
+        dentro = self.numero in L.stagione.classifica_meta[:self.formato.squadre_coppa]
         self.notizia(f"Finito il girone d'andata: {'sei' if dentro else 'non sei'} nella {coppa}.", "utente")
         self.fase = "final_eight"
 
@@ -617,6 +627,8 @@ class Carriera:
         posizione = L.stagione.classifica.index(self.numero) + 1
         self.notizia(f"Fine della regular season: chiudi al {posizione}° posto.", "utente")
         self.fase = "playoff"
+        if not self.formato.con_play_in:        # DEC51: senza play-in il tabellone si sa subito
+            sg.apri_playoff(L)
 
     def serie_utente(self):
         """La serie ancora aperta dell'utente nei playoff, «play_in» se deve giocare la prossima giornata del
@@ -1375,9 +1387,13 @@ def opzioni():
     delle fasi, posizioni e ruoli, i nomi dei codici del catalogo (aree, capacità, tendenze, compiti…)."""
     firma = inspect.signature(Carriera.nuova).parameters
     predefiniti = {k: firma[k].default for k in ("nome", "squadre", "livello", "posizione", "esonero", "tetto",
-                                                 "lotteria", "inventati")}
+                                                 "lotteria", "inventati", "playoff", "play_in")}
     dati = SESSIONE.dati
-    return {"squadre": list(range(c.SQUADRE_MINIME, c.SQUADRE_MASSIME + 1)),
+    squadre = range(c.SQUADRE_MINIME, c.SQUADRE_MASSIME + 1)
+    # DEC51: per ogni numero di squadre, quante possono andare ai playoff con e senza play-in, e quante se non si sceglie
+    playoff = {n: {"base": cal.playoff_base(n), "con": cal.playoff_possibili(n, True),
+                   "senza": cal.playoff_possibili(n, False)} for n in squadre}
+    return {"squadre": list(squadre), "playoff": playoff,
             "livelli": dict(dr.LIVELLI), "tetti": list(ct.TETTI), "nome_massimo": NOME_MASSIMO,
             "predefiniti": predefiniti, "fasi": dict(FASI), "posizioni": list(c.POSIZIONI),
             "ruoli": {p: c.RUOLO[p] for p in c.POSIZIONI}, "nomi": dati.nomi if dati is not None else {},

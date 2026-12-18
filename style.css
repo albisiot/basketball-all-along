@@ -99,6 +99,13 @@ body:not(:has(#schede:not([hidden]))) main { padding-bottom: 28px; }
   background: var(--carta); border-bottom: 1px solid var(--bordo);
 }
 .testata .titolo { flex: 1; min-width: 0; }
+/* DEC50: la freccia per tornare alla pagina di prima */
+.indietro {
+  flex: none; width: 30px; height: 38px; margin: 0 -4px 0 -8px; padding: 0; border: 0; border-radius: 8px;
+  display: flex; align-items: center; justify-content: center; background: none; color: var(--testo); cursor: pointer;
+}
+.indietro svg, .foglio-indietro svg { width: 22px; height: 22px; }
+.indietro:active, .foglio-indietro:active { background: var(--carta2); }
 .nome-club {
   font-weight: 700; font-size: 16px; text-transform: uppercase; letter-spacing: 0.02em;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -214,6 +221,12 @@ body:not(:has(#schede:not([hidden]))) main { padding-bottom: 28px; }
 .foglio-chiudi {
   position: sticky; top: 0; float: right; width: 34px; height: 34px; border-radius: 50%;
   border: 1px solid var(--bordo-forte); background: var(--carta); cursor: pointer;
+}
+/* DEC50: nel foglio aperto sopra un altro, la freccia torna a quello sotto */
+.foglio-indietro {
+  position: sticky; top: 0; float: left; width: 34px; height: 34px; margin-right: 10px; padding: 0; border-radius: 50%;
+  border: 1px solid var(--bordo-forte); background: var(--carta); color: var(--testo); cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
 }
 
 .attesa { position: fixed; inset: 0; z-index: 40; display: flex; align-items: center; justify-content: center; background: rgba(238, 241, 246, 0.75); }
