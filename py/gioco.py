@@ -1115,9 +1115,10 @@ class Carriera:
             esito["club_offerti"] = [self.club(L.per_numero[k]) for k in st.club_offerti]
         if self.fase == "meta":
             esito["cambio_tecnico"] = self.cambio_meta != self.stagione
-        if self.fase == "rinnovi":
-            esito["in_scadenza"] = [{**vs.breve(self, g), "tieni": g.id in u.rinnovi, "tenibile": self.tenibile(g)}
-                                    for g in self.in_scadenza()]
+        if self.fase == "rinnovi":   # DEC53: con quello che costa tenerli o rifirmarli e la prossima stagione
+            esito.update(vs.rinnovi(self))
+        if self.fase in FASI_ANTICIPATO:   # DEC53: chi si può rinnovare in anticipo, per l'avviso dell'Ufficio
+            esito["anticipati"] = vs.anticipati(self)
         if self.fase == "lotteria" or (self.fase == "draft" and st.estratte):
             esito["lotteria"] = [self.nome(k) for k in st.estratte]
         if self.fase in FASI_SCAMBI and st.finestra is not None:
@@ -1129,6 +1130,7 @@ class Carriera:
             esito["offerte"] = dict(u.offerte)
             esito["trattative"] = [{**vs.breve(self, L.giocatori[gid]), "offerta": x, "anni_offerta": u.durate.get(gid)}
                                    for gid, x in u.offerte.items()]
+            esito["tuoi_scaduti"] = vs.tuoi_scaduti(self)   # DEC53
         if self.fase == "completamento":
             esito["mancanti"] = {r: max(0, c.MINIMI[r] - u.conta(r)) for r in c.RUOLI}
         return esito

@@ -293,10 +293,100 @@ def nel_draft(car, g):
     return car.fase in FASI_INIZIALI and any(x.id == g.id for x in L.inizio.get("bacino", ()))
 
 
-def richiesta(car, g, valore):
+def richiesta(car, g, valore, rif=None):
     """LEG097: lo stipendio che lo svincolato chiede, come lo stima il club dell'utente: lo stipendio di mercato
-    (LEG083) con la sua stima al posto del valore vero."""
-    return ct.stipendio_mercato(valore + mc.valore_atteso(g) - g.valore, car.lega.contesto.riferimento)
+    (LEG083) con la sua stima al posto del valore vero; rif None = il riferimento di oggi."""
+    rif = car.lega.contesto.riferimento if rif is None else rif
+    return ct.stipendio_mercato(valore + mc.valore_atteso(g) - g.valore, rif)
+
+
+def svincolato(car, g, valore):
+    """Lo svincolato per l'offerta dell'utente: richiesta stimata (LEG097), durata di mercato e massima (DEC41),
+    l'offerta fatta, i diritti Bird e cosa permettono (vincolo, DEC53), se l'utente è il suo club di prima e, in quel
+    caso, se è scontento (LEG153)."""
+    u = car.u
+    d = {"richiesta": richiesta(car, g, valore), "durata": ct.durata(g.eta_effettiva),
+         "massimo": ct.durata_massima(g.eta_effettiva), "offerta": u.offerte.get(g.id),
+         "anni_offerta": u.durate.get(g.id), "bird": mc.bird(g, u), "vincolo": vincolo(car, g),
+         "ex": g.ex_squadra == u.numero}
+    if g.ex_squadra == u.numero and um.fedelta(g.umore) != 1.0:   # DEC45, LEG153
+        d["scontento"] = "rifiuta" if um.rifiuta(g.umore) else "freddo"
+    return d
+
+
+# ---------------------------------------------------------------- DEC53: rinnovi più chiari
+
+def vincolo(car, g):
+    """Per rifirmare lo svincolato g (LEG085, contratti.firma_ammessa): «bird» se i diritti Bird gli fanno superare il
+    tetto (NBA leggero), «minimo» se con NBA leggero lo stipendio deve entrare nel tetto o essere il minimo, «tetto» se
+    deve entrare nel tetto (tetti rigidi), «nessuno» senza tetto."""
+    modo = car.lega.regole.tetto
+    if modo == ct.NESSUNO:
+        return "nessuno"
+    if modo == ct.NBA:
+        return "bird" if mc.bird(g, car.u) else "minimo"
+    return "tetto"
+
+
+def scadenza(car, g, rif):
+    """DEC53: chi scade, secondo le stime dell'utente. Cosa costa tenerlo con l'opzione o la prelazione (LEG084) e,
+    se diventa svincolato, cosa chiederà con il riferimento della nuova estate (LEG097), per quante stagioni, se i
+    diritti Bird gli fanno superare il tetto e se è scontento del club (LEG153)."""
+    u = car.u
+    tipo = car.tenibile(g)
+    chiede = round(richiesta(car, g, stima(car, g)[0], rif), 2)
+    eta = g.eta_effettiva
+    mercato = {"richiesta": chiede, "durata": ct.durata(eta), "massimo": ct.durata_massima(eta),
+               "vincolo": vincolo(car, g)}
+    if um.fedelta(g.umore) != 1.0:
+        mercato["scontento"] = "rifiuta" if um.rifiuta(g.umore) else "freddo"
+    d = {"tieni": g.id in u.rinnovi, "tenibile": tipo, "mercato": mercato}
+    if tipo == "opzione":
+        d["opzione"] = {"stipendio": round(g.contratto.stipendio * ct.AUMENTO_OPZIONE, 2), "anni": ct.OPZIONE}
+    elif tipo == "prelazione":
+        d["prelazione"] = {"stipendio": chiede, "anni": ct.durata(eta)}
+    return d
+
+
+def rinnovi(car):
+    """DEC53: la fase dei rinnovi. Chi scade (scadenza) e la prossima stagione: il tetto e il riferimento che il passo
+    dei contratti sta per calcolare (LEG083, LEG085: solo letture) e gli stipendi già firmati di chi resta."""
+    L, u = car.lega, car.u
+    rif = mc.riferimento(L.squadre)
+    tetto = mc.calcola_tetto(L.squadre, L.regole.tetto)
+    firmati = sum(g.contratto.stipendio for g in u.rosa if g.contratto is not None and g.contratto.anni > 1)
+    return {"in_scadenza": [{**breve(car, g), **scadenza(car, g, rif)} for g in car.in_scadenza()],
+            "prossima_stagione": {"tetto": round(tetto, 2) if math.isfinite(tetto) else None,
+                                  "firmati": round(firmati, 2)}}
+
+
+def tuoi_scaduti(car):
+    """DEC53: nel mercato degli svincolati, chi ha appena finito il contratto con l'utente, dal migliore per stima,
+    con la richiesta e l'offerta (svincolato)."""
+    righe = []
+    for g in car.lega.liberi:
+        if g.ex_squadra != car.numero or g.ritirato:
+            continue
+        s = stima(car, g)
+        righe.append({**breve(car, g, s=s), "svincolato": svincolato(car, g, s[0])})
+    return sorted(righe, key=lambda d: (-d["stima"], d["id"]))
+
+
+def anticipati(car):
+    """DEC53: i giocatori dell'utente che ora si possono rinnovare in anticipo (LEG087), da chi ha meno stagioni di
+    contratto; per ognuno il contratto di oggi e quello nuovo."""
+    righe = []
+    for g in car.u.rosa:
+        try:
+            nuovo = sg.rinnovo_anticipato(car.lega, car.u, g.id, conferma=False)
+        except ValueError:
+            continue
+        k = g.contratto
+        righe.append({"id": g.id, "nome": g.nome, "pos": g.posizione, "stipendio": round(k.stipendio, 2),
+                      "anni": k.anni, "perde": k.esordiente and (k.opzione or k.prelazione),
+                      "nuovo": {"stipendio": round(nuovo["stipendio"], 2), "anni": nuovo["anni"],
+                                "minimo": nuovo["minimo"], "massimo": nuovo["massimo"]}})
+    return sorted(righe, key=lambda d: (d["anni"], -d["stipendio"], d["id"]))
 
 
 # ---------------------------------------------------------------- formazione e intesa
@@ -447,11 +537,7 @@ def scheda(car, id):
     if cn.vede_tendenze(con, g, mio):
         d["tendenze"] = {k: round(v) for k, v in g.tendenze_attuali().items()}
     if g.squadra is None and not g.ritirato and car.fase in FASI_MERCATO:
-        d["svincolato"] = {"richiesta": richiesta(car, g, valore), "durata": ct.durata(g.eta_effettiva),
-                           "massimo": ct.durata_massima(g.eta_effettiva), "offerta": u.offerte.get(g.id),
-                           "anni_offerta": u.durate.get(g.id), "bird": mc.bird(g, u), "ex": g.ex_squadra == u.numero}
-        if g.ex_squadra == u.numero and um.fedelta(g.umore) != 1.0:   # DEC45, LEG153
-            d["svincolato"]["scontento"] = "rifiuta" if um.rifiuta(g.umore) else "freddo"
+        d["svincolato"] = svincolato(car, g, valore)
     if car.fase in FASI_DRAFT:
         dr = draft_in_corso(car)
         if dr is not None and not dr.finito and car.tocca_utente(dr):
