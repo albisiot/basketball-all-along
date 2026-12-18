@@ -24,6 +24,7 @@ import json
 import pickle
 import random
 import zlib
+from datetime import date
 
 import albo
 import allenamento as al
@@ -510,9 +511,12 @@ class Carriera:
         L, u = self.lega, self.u
         al.scegli(u, L.rnd, u.direttore.competenza, L.contesto.medie_tre, L.dati.pesi_aree, sg.insegnamento(L, u))
 
-    def gioca(self, fino="giornata", avanzamento=None):
+    def gioca(self, fino="giornata", avanzamento=None, data=None):
         """Regular season: una giornata, fino a metà stagione (poi la Final Eight), fino alla fine della regular season
-        (fermandosi a Final Eight e metà stagione) o tutto il resto della stagione, playoff compresi, senza fermarsi."""
+        (fermandosi a Final Eight e metà stagione) o tutto il resto della stagione, playoff compresi, senza fermarsi.
+        Con una data (DEC46, LEG156: «AAAA-MM-GG» del calendario) tutte le giornate fino a quel giorno compreso,
+        fermandosi anche lì a metà stagione e alla fine della regular season. Dopo ogni giornata l'avanzamento riceve
+        anche la gara dell'utente (JSON, come una riga di viste.calendario), così la pagina la mostra subito."""
         self.in_fase("prestagione", "stagione")
         if fino not in GIOCA:
             raise ValueError(f"Fino a dove? {', '.join(GIOCA)}")
@@ -520,14 +524,26 @@ class Carriera:
         andata = self.prossimo_passo() == "andata"
         if fino == "meta" and not andata:
             raise ValueError("La metà stagione è già passata")
-        self.fase = "stagione"
         fine = sg.meta(L) if andata else len(st.calendario)
-        obiettivo = st.giornata + 1 if fino == "giornata" else fine
+        if data is not None:
+            if fino != "giornata":
+                raise ValueError("Con una data si gioca fino a quel giorno: niente «fino»")
+            try:
+                giorno = date.fromisoformat(str(data))
+            except ValueError:
+                raise ValueError("Data non valida") from None
+            obiettivo = cal.giornate_fino(giorno, len(st.calendario))
+            if obiettivo <= st.giornata:
+                raise ValueError("Fino a quel giorno non c'è nessuna giornata da giocare")
+        else:
+            obiettivo = st.giornata + 1 if fino == "giornata" else fine
+        self.fase = "stagione"
         while st.giornata < min(obiettivo, fine):
             sg.gioca_giornate(L, st.giornata + 1)
             self.notizie_umore()
             if avanzamento is not None:
-                avanzamento(st.giornata, len(st.calendario), f"Giornata {st.giornata} di {len(st.calendario)}")
+                avanzamento(st.giornata, len(st.calendario), f"Giornata {st.giornata} di {len(st.calendario)}",
+                            json.dumps(vs.gara_calendario(self, st.giornata), ensure_ascii=False))
         if st.giornata >= fine and andata:
             self.fine_andata()
         elif st.giornata >= fine:

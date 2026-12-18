@@ -682,32 +682,117 @@ def risultato(car, r, chiave=None):
 
 
 def calendario(car):
-    """Le gare di regular season dell'utente, giocate (con il risultato) e da giocare; con un numero dispari di
-    squadre anche le giornate di riposo (DEC35)."""
+    """Le gare di regular season dell'utente, giocate (con il risultato) e da giocare, con la data (LEG156); con un
+    numero dispari di squadre anche le giornate di riposo (DEC35). Per la vista a mese (DEC46) anche le gare
+    dell'utente nella coppa, nel play-in e nei playoff (`altre`), i giorni di coppa, play-in e playoff (`eventi`) e
+    fin dove si può giocare ora con «gioca fino a una data» (`simula`: prima e ultima giornata, la data dell'ultima e
+    dove ci si ferma, alla coppa o alla fine della regular season)."""
     L = car.lega
     st = L.stagione
     if st is None:
-        return {"gare": [], "giornata": 0}
-    n = car.numero
+        return {"gare": [], "giornata": 0, "altre": [], "eventi": [], "simula": None}
     giocate = {(r.giornata, r.casa, r.ospite): r for r in st.risultati}
-    gare = []
-    for k, giornata in enumerate(st.calendario, start=1):
-        if not any(n in coppia for coppia in giornata):
-            gare.append({"giornata": k, "riposo": True, "giocata": k <= st.giornata})
-        for casa, ospite in giornata:
-            if n not in (casa, ospite):
-                continue
-            d = {"giornata": k, "in_casa": casa == n, "avversario": club(car, ospite if casa == n else casa)}
-            r = giocate.get((k, casa, ospite))
-            if r is None:
-                d["giocata"] = False
-            else:
-                mie, loro = (r.punti_casa, r.punti_ospite) if casa == n else (r.punti_ospite, r.punti_casa)
-                chiave = f"r{k}-{casa}-{ospite}"
-                d.update(giocata=True, punti=[mie, loro], vinta=mie > loro, supplementari=r.supplementari,
-                         chiave=chiave, dettaglio=chiave in st.dettagli)
-            gare.append(d)
-    return {"gare": gare, "giornata": st.giornata, "meta": sg.meta(L)}
+    gare = [gara_calendario(car, k, giocate) for k in range(1, len(st.calendario) + 1)]
+    simula = None
+    if car.fase in ("prestagione", "stagione"):
+        andata = car.prossimo_passo() == "andata"
+        fine = sg.meta(L) if andata else len(st.calendario)
+        if st.giornata < fine:
+            simula = {"da": st.giornata + 1, "a": fine, "data": gare[fine - 1]["data"],
+                      "ferma": "coppa" if andata else "playoff"}
+    return {"gare": gare, "giornata": st.giornata, "meta": sg.meta(L), "altre": gare_dopo(car),
+            "eventi": eventi_calendario(car), "simula": simula}
+
+
+def gara_calendario(car, k, giocate=None):
+    """La riga del calendario dell'utente per la giornata k (da 1) della regular season, con la data (LEG156): la gara
+    giocata (risultato e chiave) o da giocare, o il riposo (DEC35)."""
+    st = car.lega.stagione
+    n = car.numero
+    data = cal.data_giornata(k, len(st.calendario)).isoformat()
+    coppia = next(((casa, ospite) for casa, ospite in st.calendario[k - 1] if n in (casa, ospite)), None)
+    if coppia is None:
+        return {"giornata": k, "data": data, "riposo": True, "giocata": k <= st.giornata}
+    casa, ospite = coppia
+    d = {"giornata": k, "data": data, "in_casa": casa == n, "avversario": club(car, ospite if casa == n else casa)}
+    if giocate is None:
+        r = next((r for r in st.risultati if (r.giornata, r.casa, r.ospite) == (k, casa, ospite)), None)
+    else:
+        r = giocate.get((k, casa, ospite))
+    if r is None:
+        d["giocata"] = False
+    else:
+        d.update(esito_gara(car, r, f"r{k}-{casa}-{ospite}"))
+    return d
+
+
+def esito_gara(car, r, chiave):
+    """Il risultato di una gara visto dall'utente: punti suoi e dell'avversario, vinta, supplementari, chiave."""
+    mie, loro = (r.punti_casa, r.punti_ospite) if r.casa == car.numero else (r.punti_ospite, r.punti_casa)
+    return {"giocata": True, "punti": [mie, loro], "vinta": mie > loro, "supplementari": r.supplementari,
+            "chiave": chiave, "dettaglio": chiave in car.lega.stagione.dettagli}
+
+
+def gare_dopo(car):
+    """DEC46: le gare dell'utente nella coppa di metà stagione, nel play-in e nei playoff, con la data (LEG156):
+    quelle giocate con il risultato, e la prossima della coppa e dei playoff se si sa già con chi."""
+    st = car.lega.stagione
+    n = car.numero
+    esito = []
+
+    def voce(competizione, nome, giorno, casa, ospite, neutro, r=None, chiave=None):
+        d = {"competizione": competizione, "nome": nome, "data": giorno.isoformat(), "in_casa": casa == n,
+             "neutro": neutro, "avversario": club(car, ospite if casa == n else casa)}
+        d.update(esito_gara(car, r, chiave) if r is not None else {"giocata": False})
+        esito.append(d)
+
+    t = st.tabellone_final_eight
+    if t is None and st.classifica_meta:
+        t = cal.apri_final_eight(st.classifica_meta)   # lettura: non lo salva (il primo turno si sa già)
+    if t is not None:
+        for i, turno in enumerate(t.turni, start=1):
+            for s in turno:
+                if n not in (s.alta, s.bassa):
+                    continue
+                giorno = cal.data_coppa(i, len(t.nomi))
+                if s.gare:
+                    r = s.gare[0]
+                    voce("coppa", s.turno, giorno, r.casa, r.ospite, True, r, f"f{i}-{r.casa}-{r.ospite}")
+                else:
+                    voce("coppa", s.turno, giorno, s.alta, s.bassa, True)
+    p = st.tabellone_play_in
+    for k, s in enumerate(p.gare if p is not None else [], start=1):
+        if n in (s.alta, s.bassa) and s.gare:
+            r = s.gare[0]
+            voce("play_in", s.turno, cal.data_play_in(k), r.casa, r.ospite, False, r, f"i{k}-{s.alta}-{s.bassa}")
+    t = st.tabellone_playoff
+    if t is not None:
+        for i, turno in enumerate(t.turni, start=1):
+            for s in turno:
+                if n not in (s.alta, s.bassa):
+                    continue
+                chiave = sg.chiave_serie(t, s)
+                for j, r in enumerate(s.gare, start=1):
+                    voce("playoff", f"{s.turno}, gara {j}", cal.data_playoff(i, j), r.casa, r.ospite, False, r,
+                         f"{chiave}-{j}")
+                if s.vincente is None:
+                    j = len(s.gare) + 1
+                    casa, ospite = (s.alta, s.bassa) if cal.CAMPO_SERIE[j - 1] else (s.bassa, s.alta)
+                    voce("playoff", f"{s.turno}, gara {j}", cal.data_playoff(i, j), casa, ospite, False)
+    return esito
+
+
+def eventi_calendario(car):
+    """DEC46, LEG156: i giorni della coppa di metà stagione, del play-in e dei playoff (tutte le gare possibili)."""
+    f = sg.formato(car.lega)
+    eventi = [{"data": cal.data_coppa(i, len(f.turni)).isoformat(), "tipo": "coppa", "testo": f"{f.coppa}: {nome}"}
+              for i, nome in enumerate(f.turni, start=1)]
+    eventi += [{"data": cal.data_play_in(k).isoformat(), "tipo": "play_in", "testo": cal.PLAYIN_NOME}
+               for k in (1, 3)]
+    eventi += [{"data": cal.data_playoff(i, j).isoformat(), "tipo": "playoff",
+                "testo": f"{cal.PLAYOFF_NOME}: {nome}, gara {j}"}
+               for i, nome in enumerate(f.turni, start=1) for j in range(1, len(cal.CAMPO_SERIE) + 1)]
+    return eventi
 
 
 def vista_serie(car, s, chiave, chiavi_gare):
@@ -1267,6 +1352,80 @@ def contratti(car):
                       "movimenti": [[voce, round(x, 2)] for voce, x in u.movimenti]}}
 
 
+STIPENDI_COLONNE = 4   # DEC47: almeno tante stagioni nella tabella degli stipendi
+
+
+def stipendi(car, club=None):
+    """DEC47, LEG157: gli stipendi di un club (dell'utente se manca) stagione per stagione, dalla prima ancora da
+    finire: una riga per giocatore e una per tecnico e staff, una colonna per stagione. Ogni casella è una stagione di
+    contratto («c», con «u» all'ultima), di opzione del club («o», a stipendio doppio, LEG084) o la scadenza («f»: il
+    club lo tiene con la prelazione, lo rifirma con i diritti Bird, o diventa svincolato; per tecnico e staff «scade»).
+    In fondo, per ogni stagione, il monte (con i tagliati nella prima, se pesano lì), lo spazio sotto il tetto e la
+    tassa di lusso calcolati con il tetto di oggi, le opzioni e quanto paga la cassa per tecnico e staff."""
+    L = car.lega
+    s = L.per_numero[numero(club, "Club")] if club is not None else car.u
+    cx, modo = L.contesto, L.regole.tetto
+    passi = sg.NOMI_PASSI
+    estate = cx.passo > passi.index("playoff")       # stagione finita: la prima colonna è la prossima
+    prima = cx.stagione + estate
+    # LEG157: i contratti perdono una stagione in estate, i giocatori al passo 15 e tecnico e staff al passo 12
+    meno_giocatori = int(estate and cx.passo <= passi.index("contratti"))
+    meno_persone = int(estate and cx.passo <= passi.index("cassa"))
+    morto_qui = not estate or cx.passo > passi.index("contratti")
+    righe = []
+    for g in s.rosa:
+        k = g.contratto
+        if k is None:
+            continue
+        anni = max(0, k.anni - meno_giocatori)
+        celle = [{"k": "c", "s": round(k.stipendio, 2), "u": j == anni - 1} for j in range(anni)]
+        if k.esordiente and k.opzione:
+            celle += [{"k": "o", "s": round(k.stipendio * ct.AUMENTO_OPZIONE, 2)}] * ct.OPZIONE
+        dopo = len(celle)   # stagioni da qui alla scadenza: tanti compleanni e stagioni nel club in più
+        if k.esordiente and k.prelazione and g.eta + dopo <= ct.ETA_PRELAZIONE:
+            fine = "prelazione"
+        elif modo == ct.NBA and g.stagioni_club + dopo >= ct.BIRD_STAGIONI:
+            fine = "bird"
+        else:
+            fine = "libero"
+        celle.append({"k": "f", "t": fine})
+        righe.append({"id": g.id, "nome": g.nome, "eta": g.eta, "pos": g.posizione, "fascia": g.fascia,
+                      "stipendio": round(k.stipendio, 2), "anni": anni, "durata": k.durata,
+                      "esordiente": k.esordiente, "minimo": k.minimo, "bird": k.bird,
+                      "tieni": s is car.u and g.id in s.rinnovi, "celle": celle})
+    righe.sort(key=lambda r: (-r["stipendio"], r["id"]))
+    persone = []
+    for chi, p in ([("tecnico", s.tecnico)] if s.tecnico else []) + list(s.staff.items()):
+        k = p.contratto
+        if k is None:
+            continue
+        anni = max(0, k.anni - meno_persone)
+        celle = [{"k": "c", "s": round(k.stipendio, 2), "u": j == anni - 1} for j in range(anni)]
+        persone.append({"chi": chi, "id": p.id, "nome": p.nome, "stipendio": round(k.stipendio, 2), "anni": anni,
+                        "celle": celle + [{"k": "f", "t": "scade"}]})
+    colonne = max([STIPENDI_COLONNE] + [len(r["celle"]) for r in righe + persone])
+    for r in righe + persone:
+        r["celle"] += [None] * (colonne - len(r["celle"]))
+    valore_tetto = cx.tetto
+    totali = []
+    for j in range(colonne):
+        monte = sum(r["celle"][j]["s"] for r in righe if r["celle"][j] and r["celle"][j]["k"] == "c")
+        if j == 0 and morto_qui:
+            monte += s.morto
+        totali.append({
+            "stagione": prima + j, "monte": round(monte, 2),
+            "giocatori": sum(1 for r in righe if r["celle"][j] and r["celle"][j]["k"] == "c"),
+            "opzioni": round(sum(r["celle"][j]["s"] for r in righe if r["celle"][j] and r["celle"][j]["k"] == "o"), 2),
+            "spazio": None if math.isinf(valore_tetto) else round(valore_tetto - monte, 2),
+            "tassa": round(ct.tassa(modo, valore_tetto, monte), 2),
+            "cassa": round(sum(r["celle"][j]["s"] for r in persone if r["celle"][j] and r["celle"][j]["k"] == "c"),
+                           2)})
+    return {"club": car.club(s), "utente": s is car.u, "stagioni": [prima + j for j in range(colonne)],
+            "in_corso": not estate, "giocatori": righe, "tecnico_e_staff": persone, "totali": totali,
+            "morto": round(s.morto, 2) if morto_qui else 0.0, "tetto": tetto(L), "soglia_tassa": soglia(L),
+            "modo": modo}
+
+
 def tabellone_draft(car, indice=None):
     """Il tabellone del draft in corso (iniziale o annuale) o di uno passato (indice: 0 l'ultimo, 1 quello prima…):
     tutte le scelte, con il club d'origine se la scelta è stata scambiata e il giocatore preso."""
@@ -1345,6 +1504,7 @@ LETTURE = {
     "final_eight": final_eight, "playoff": playoff, "partita": partita, "serie": serie, "leader": leader,
     "premi": premi, "elenco": elenco, "anteprima_scambio": anteprima_scambio, "storia": storia, "notizie": notizie,
     "tabellone_draft": tabellone_draft, "prossima_classe": prossima_classe, "lotteria": lotteria,
-    "mercato_cerca": mercato_cerca, "movimenti": movimenti, "contratti": contratti, "rapporto": rapporto,
+    "mercato_cerca": mercato_cerca, "movimenti": movimenti, "contratti": contratti, "stipendi": stipendi,
+    "rapporto": rapporto,
     "albo": albo_lega, "confronto": confronto, "cerca_giocatori": cerca_giocatori,
 }

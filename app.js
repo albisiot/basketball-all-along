@@ -15,6 +15,12 @@ const maiuscola = (s) => (s ? s[0].toUpperCase() + s.slice(1) : "");
 const dataOra = (t) => new Date(t).toLocaleString("it-IT", { day: "numeric", month: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit" });
 const dataBreve = (t) => new Date(t).toLocaleDateString("it-IT");
 const pausa = (ms) => new Promise((ok) => setTimeout(ok, ms));
+// DEC46: le date del calendario arrivano dal motore come «AAAA-MM-GG» (LEG156); l'anno non si mostra
+const MESI = ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre", "ottobre", "novembre", "dicembre"];
+const SETTIMANA = ["domenica", "lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato"];
+const giornoDi = (iso) => new Date(`${iso}T12:00:00`);
+const dataLunga = (iso) => { const d = giornoDi(iso); return `${SETTIMANA[d.getDay()]} ${d.getDate()} ${MESI[d.getMonth()]}`; };
+const dataCorta = (iso) => { const d = giornoDi(iso); return `${SETTIMANA[d.getDay()].slice(0, 3)} ${d.getDate()} ${MESI[d.getMonth()].slice(0, 3)}`; };
 
 // ------------------------------------------------------------ iPhone: niente zoom e niente rimbalzo
 // Safari ignora user-scalable=no: si bloccano a mano il pizzico (gesture*) e i movimenti a più dita.
@@ -27,6 +33,7 @@ document.addEventListener("touchmove", (ev) => { if (ev.touches.length > 1) ev.p
 const worker = new Worker("worker.js", { type: "module" });
 const attese = new Map();
 let prossimoId = 1;
+let suAvanzamento = null;   // DEC46: chi riceve l'avanzamento al posto della barra (il calendario, mentre si gioca)
 let segnalaPronto;
 const pronto = new Promise((ok) => (segnalaPronto = ok));
 
@@ -35,7 +42,7 @@ worker.onmessage = (ev) => {
   if (m.tipo === "avvio") return notaAvvio(m.testo);
   if (m.tipo === "errore_avvio") return notaAvvio(`Errore all'avvio: ${m.errore}. La prima volta serve la connessione.`, true);
   if (m.tipo === "pronto") return segnalaPronto(m);
-  if (m.tipo === "avanzamento") return barra(m.n / m.tot, m.testo);
+  if (m.tipo === "avanzamento") return suAvanzamento ? suAvanzamento(m) : barra(m.n / m.tot, m.testo);
   const p = attese.get(m.id);
   if (!p) return;
   attese.delete(m.id);
@@ -675,6 +682,7 @@ document.addEventListener("change", (ev) => {
   if (id === "rosa-club") apriClub(Number(ev.target.value));
   if (id === "leader-competizione") { sceltaLeader.competizione = ev.target.value; disegna(); }
   if (id === "premi-stagione") { stagionePremi = ev.target.value; disegna(); }
+  if (id === "stipendi-club") { clubStipendi = ev.target.value; disegna(); }
   if (id === "sc-club") apriScambio(ev.target.value ? Number(ev.target.value) : null);
   if (id === "sc-cr-dai" || id === "sc-cr-ricevi") { scambio[id === "sc-cr-dai" ? "crDai" : "crRicevi"] = ev.target.value; caricaScambio(); }
   if (ev.target.dataset.mv) { filtroMovimenti[ev.target.dataset.mv] = ev.target.value; disegna(); }
@@ -880,10 +888,12 @@ function cartaProssima(cal, cl) {
   const ultima = [...cal.gare].reverse().find((x) => x.giocata && !x.riposo);
   const modi = SC().gioca.filter((m) => m !== "meta" || cl.giornata < cl.meta);
   return `<div class="carta in-evidenza"><h3>${g ? `Prossima partita · giornata ${g.giornata} di ${cl.giornate}` : cl.giornata < cl.giornate ? "Ultima giornata: riposi" : "Regular season finita"}</h3>
-    ${riposo ? `<p class="piccolo">Giornata ${riposo.giornata}: riposi, la tua squadra non gioca.</p>` : ""}
-    ${g ? `<div class="voce">${mini(g.avversario)}<div class="corpo"><div class="nome">${g.in_casa ? "In casa" : "In trasferta"} contro ${esc(g.avversario.nome)}</div></div></div>` : ""}
+    ${riposo ? `<p class="piccolo">Giornata ${riposo.giornata}, ${dataLunga(riposo.data)}: riposi, la tua squadra non gioca.</p>` : ""}
+    ${g ? `<div class="voce">${mini(g.avversario)}<div class="corpo"><div class="nome">${g.in_casa ? "In casa" : "In trasferta"} contro ${esc(g.avversario.nome)}</div>
+      <div class="dett">${maiuscola(dataLunga(g.data))}</div></div></div>` : ""}
     ${ultima ? `<p class="tenue piccolo">Ultima: ${ultima.vinta ? "vinta" : "persa"} ${ultima.punti[0]}-${ultima.punti[1]} contro ${esc(ultima.avversario.nome)}.</p>` : ""}
-    <div class="bottoni">${modi.map((m, i) => `<button class="bottone ${i ? "secondario" : ""}" data-azione="gioca" data-fino="${m}">${TESTI_GIOCA[m] || m}</button>`).join("")}</div>
+    <div class="bottoni">${modi.map((m, i) => `<button class="bottone ${i ? "secondario" : ""}" data-azione="gioca" data-fino="${m}">${TESTI_GIOCA[m] || m}</button>`).join("")}
+      ${cal.simula ? '<button class="bottone secondario" data-azione="vai-calendario">Calendario: gioca fino a una data</button>' : ""}</div>
     <div class="campo"><label>Priorità delle prossime gare</label><div class="chips">${SC().priorita.map((p) =>
       `<button class="chip ${s.priorita === p ? "attiva" : ""}" data-azione="priorita" data-priorita="${p}">${maiuscola(p)}</button>`).join("")}</div>
       <div class="tenue piccolo">${TESTI_PRIORITA[s.priorita] || ""}</div></div></div>`;
@@ -1913,6 +1923,175 @@ const righePremio = (k, v) => (Array.isArray(v) ? v : [v]).map((x) => {
   return `<div class="premiato">${premiato(x)}${c ? `<div class="tenue piccolo">${c}</div>` : ""}</div>`;
 }).join("");
 
+// ---------------- DEC46: calendario a mese e «gioca fino a una data» (le date le dà il motore, LEG156)
+let calVista = "mese";        // mese o elenco
+let calMese = null;           // {stagione, mese: "AAAA-MM"} scelto con le frecce; null = il mese della prossima gara
+let calScelta = null;         // il giorno scelto per «Simula fino a»
+let calDati = null;           // l'ultimo calendario letto, aggiornato giornata per giornata mentre si gioca
+let calCorre = null;          // mentre si gioca: {n, tot}
+let calAppena = null;         // il giorno della gara appena arrivata (per l'animazione)
+const RITMO_CALENDARIO = 220; // millisecondi almeno tra un risultato e il successivo
+const SIGLE_EVENTI = { play_in: "PI", playoff: "PO" };
+const siglaEvento = (tipo) => (tipo === "coppa" ? (COPPA() === "Final Four" ? "F4" : "F8") : SIGLE_EVENTI[tipo] || "");
+
+// I mesi del calendario, dal primo giorno con qualcosa all'ultimo (da ottobre a giugno)
+function mesiCalendario(cal) {
+  const date = [...cal.gare, ...cal.altre, ...cal.eventi].map((x) => x.data).sort();
+  const fine = date[date.length - 1].slice(0, 7);
+  let [a, m] = date[0].slice(0, 7).split("-").map(Number);
+  const mesi = [];
+  for (;;) {
+    const k = `${a}-${String(m).padStart(2, "0")}`;
+    mesi.push(k);
+    if (k >= fine) return mesi;
+    m += 1;
+    if (m > 12) { m = 1; a += 1; }
+  }
+}
+
+const prossimeGare = (cal) => [...cal.gare.filter((g) => !g.giocata && !g.riposo), ...cal.altre.filter((g) => !g.giocata)].map((g) => g.data).sort();
+function meseAutomatico(cal) {
+  const prossime = prossimeGare(cal);
+  if (prossime.length) return prossime[0].slice(0, 7);
+  const giocate = [...cal.gare.filter((g) => g.giocata && !g.riposo), ...cal.altre].map((g) => g.data).sort();
+  return (giocate.length ? giocate[giocate.length - 1] : cal.gare[0].data).slice(0, 7);
+}
+const meseMostrato = (cal) => (calMese && calMese.stagione === stato.stagione ? calMese.mese : meseAutomatico(cal));
+// «Gioca fino a una data» arriva dal giorno della prossima giornata a quello dell'ultima che il motore lascia giocare ora
+const primoGiorno = (cal) => cal.gare[cal.simula.da - 1].data;
+const sceglibile = (cal, iso) => !calCorre && cal.simula && iso >= primoGiorno(cal) && iso <= cal.simula.data;
+
+function descriviGara(g) {
+  if (g.riposo) return "riposo";
+  const dove = g.neutro ? "in campo neutro" : g.in_casa ? "in casa" : "in trasferta";
+  const nome = g.competizione ? `${g.competizione === "coppa" ? COPPA() : g.competizione === "play_in" ? "Play-in" : "Playoff"} (${g.nome}), ` : "";
+  return `${nome}${dove} contro ${g.avversario.nome}${g.giocata ? `: ${g.vinta ? "vinta" : "persa"} ${g.punti[0]}-${g.punti[1]}` : ""}`;
+}
+
+function casellaGiorno(cal, iso, giorno, cosa, prossima) {
+  const { gara, eventi } = cosa;
+  const classi = ["gg"];
+  let dentro = `<span class="gg-n">${giorno}</span>`;
+  let attr = "";
+  if (gara && gara.riposo) {
+    classi.push("riposo");
+    dentro += '<span class="gg-t">riposo</span>';
+  } else if (gara) {
+    classi.push("partita");
+    const esito = gara.giocata ? `<b class="gg-esito">${gara.vinta ? "V" : "P"}</b>` : "";
+    dentro += `<span class="gg-avv">${gara.in_casa || gara.neutro ? "" : '<i aria-hidden="true">@</i>'}${mini(gara.avversario)}${esito}</span>`;
+    if (gara.giocata) {
+      classi.push(gara.vinta ? "vinta" : "persa");
+      dentro += `<span class="gg-ris">${gara.punti[0]}-${gara.punti[1]}</span>`;
+      if (gara.dettaglio) attr = `data-partita="${esc(gara.chiave)}"`;
+    }
+  }
+  if (eventi.length) dentro += `<span class="gg-ev ev-${eventi[0].tipo}">${siglaEvento(eventi[0].tipo)}</span>`;
+  if (iso === prossima) classi.push("prossima");
+  if (iso === calAppena) classi.push("appena");
+  if (!attr && sceglibile(cal, iso)) {
+    classi.push("scegli");
+    attr = `data-azione="cal-giorno" data-data="${iso}"`;
+    if (calScelta && iso <= calScelta) classi.push(iso === calScelta ? "scelta" : "tratto");
+  }
+  const testo = [dataLunga(iso), gara ? descriviGara(gara) : "", ...eventi.map((e) => e.testo)].filter(Boolean).join(" · ");
+  const tag = attr ? "button" : "div";
+  return `<${tag} class="${classi.join(" ")}" ${attr} title="${esc(testo)}" aria-label="${esc(testo)}">${dentro}</${tag}>`;
+}
+
+function barraCalendario(cal) {
+  if (calCorre) {
+    return `<div class="cal-barra"><div class="piccolo"><b>Si gioca…</b> giornata ${calCorre.n} di ${calCorre.tot}</div>
+      <div class="barra"><div style="width:${Math.round((100 * calCorre.n) / Math.max(1, calCorre.tot))}%"></div></div></div>`;
+  }
+  const s = cal.simula;
+  if (s && calScelta) {
+    const giornate = cal.gare.filter((g) => !g.giocata && g.data <= calScelta);
+    const mie = giornate.filter((g) => !g.riposo).length;
+    return `<div class="cal-barra scelta"><div><b>Simula fino a ${dataLunga(calScelta)}</b>
+        <div class="tenue piccolo">${giornate.length === 1 ? "1 giornata" : `${giornate.length} giornate`}, ${mie === 1 ? "1 partita tua" : `${mie} partite tue`}: i risultati compaiono uno alla volta.</div></div>
+      <div class="bottoni"><button class="bottone" data-azione="cal-simula">Simula</button><button class="bottone secondario" data-azione="cal-annulla">Annulla</button></div></div>`;
+  }
+  if (s) {
+    const poi = s.ferma === "coppa" ? `poi c'è la ${COPPA()}` : "poi finisce la regular season";
+    return `<p class="piccolo cal-barra">Tocca un giorno per simulare fino a lì: puoi arrivare a ${dataLunga(s.data)}, ${poi}.</p>`;
+  }
+  const testi = { final_eight: `La ${COPPA()} si gioca dall'Ufficio.`, meta: "A metà stagione le scelte si fanno dall'Ufficio; poi si riprende da qui.",
+    playoff: "Play-in e playoff si giocano dall'Ufficio." };
+  return testi[stato.fase] ? `<div class="cal-barra"><p class="piccolo">${testi[stato.fase]}</p>
+    <div class="bottoni"><button class="bottone secondario piccolo" data-azione="vai-ufficio">Vai all'Ufficio</button></div></div>` : "";
+}
+
+function cartaMese() {
+  const cal = calDati;
+  const mesi = mesiCalendario(cal);
+  let mese = meseMostrato(cal);
+  if (!mesi.includes(mese)) mese = mesi[0];
+  const i = mesi.indexOf(mese);
+  const [a, m] = mese.split("-").map(Number);
+  const per = {};
+  const cosa = (iso) => (per[iso] = per[iso] || { gara: null, eventi: [] });
+  for (const g of [...cal.gare, ...cal.altre]) cosa(g.data).gara = g;
+  for (const e of cal.eventi) cosa(e.data).eventi.push(e);
+  const prossima = prossimeGare(cal)[0];
+  let caselle = ["lun", "mar", "mer", "gio", "ven", "sab", "dom"].map((x) => `<div class="cal-testa">${x}</div>`).join("");
+  caselle += '<div class="gg vuoto"></div>'.repeat((new Date(a, m - 1, 1).getDay() + 6) % 7);
+  for (let d = 1; d <= new Date(a, m, 0).getDate(); d++) {
+    const iso = `${mese}-${String(d).padStart(2, "0")}`;
+    caselle += casellaGiorno(cal, iso, d, per[iso] || { gara: null, eventi: [] }, prossima);
+  }
+  const freccia = (j, segno, nome) => `<button class="bottone secondario piccolo" data-azione="cal-mese" data-mese="${mesi[j] || ""}" aria-label="${nome}" ${mesi[j] ? "" : "disabled"}>${segno}</button>`;
+  return `<h3>Calendario · stagione ${stato.stagione}</h3>
+    <div class="cal-nav">${freccia(i - 1, "‹", "Mese prima")}<b>${maiuscola(MESI[m - 1])}</b>${freccia(i + 1, "›", "Mese dopo")}</div>
+    <div class="cal-griglia">${caselle}</div>${barraCalendario(cal)}
+    <p class="tenue piccolo">@ in trasferta · ${siglaEvento("coppa")} ${esc(COPPA())} · PI play-in · PO playoff. Tocca una partita giocata per il tabellino.</p>`;
+}
+
+function ridisegnaMese() {
+  const box = $("#calendario-mese");
+  if (box && calDati) box.innerHTML = cartaMese();
+}
+
+// Simula fino al giorno scelto: il motore gioca giornata per giornata e a ogni giornata manda la gara dell'utente, che
+// compare nella sua casella (almeno RITMO_CALENDARIO ms tra una e l'altra); alla fine si ridisegna con lo stato nuovo.
+async function simulaCalendario() {
+  const data = calScelta;
+  if (!data || calCorre || !calDati) return;
+  const prima = stato.fase;
+  calScelta = null;
+  calCorre = { n: calDati.giornata, tot: calDati.gare.length };
+  ridisegnaMese();
+  let coda = Promise.resolve();
+  suAvanzamento = (m) => {
+    coda = coda.then(async () => {
+      if (!m.dati || !calDati) return;
+      calDati.gare[m.dati.giornata - 1] = m.dati;
+      calDati.giornata = m.n;
+      calCorre = { n: m.n, tot: m.tot };
+      calAppena = m.dati.data;
+      calMese = { stagione: stato.stagione, mese: m.dati.data.slice(0, 7) };
+      ridisegnaMese();
+      await pausa(RITMO_CALENDARIO);
+    });
+  };
+  let s = null;
+  try {
+    s = await chiama("gioca", { data });
+  } catch (e) {
+    avviso(e.message);
+  }
+  await coda;
+  suAvanzamento = null;
+  calCorre = calAppena = calMese = null;
+  if (s && s.fase) {
+    stato = s;
+    if (stato.fase !== prima) nuovaFase();
+  }
+  disegna();
+  if (s && stato.fase === "final_eight") avviso(`Finito il girone d'andata: tocca alla ${COPPA()}, dall'Ufficio.`, true);
+  else if (s && stato.fase === "playoff") avviso("Finita la regular season: play-in e playoff si giocano dall'Ufficio.", true);
+}
+
 const SEZIONI_LEGA_F = {
   async classifica() {
     const cl = await chiama("classifica");
@@ -1954,15 +2133,20 @@ const SEZIONI_LEGA_F = {
   async calendario() {
     const cal = await chiama("calendario");
     if (!cal.gare.length) return vuoto("Il calendario arriva con la stagione.");
+    calDati = cal;
+    if (!calCorre) calScelta = null;
+    const chips = `<div class="chips">${[["mese", "Mese"], ["elenco", "Elenco"]].map(([k, n]) =>
+      `<button class="chip ${calVista === k ? "attiva" : ""}" data-azione="cal-vista" data-vista="${k}">${n}</button>`).join("")}</div>`;
+    if (calVista === "mese") return `<div class="carta">${chips}</div><div id="calendario-mese" class="carta">${cartaMese()}</div>`;
     const prossima = cal.gare.findIndex((g) => !g.giocata && !g.riposo);
     const da = prossima < 0 ? Math.max(0, cal.gare.length - 13) : Math.max(0, prossima - 3);
     const righe = cal.gare.map((g) => {
-      if (g.riposo) return `<tr><td>${g.giornata}</td><td class="sx tenue">riposo</td><td></td></tr>`;
+      if (g.riposo) return `<tr><td>${g.giornata}</td><td class="sx tenue">${dataCorta(g.data)} · riposo</td><td></td></tr>`;
       const esito = g.giocata ? `<b class="${g.vinta ? "t-verde" : "t-rossa"}">${g.vinta ? "V" : "P"}</b> ${g.punti[0]}-${g.punti[1]}${g.supplementari ? " d.t.s." : ""}` : "";
       return `<tr ${g.dettaglio ? `class="toccabile" data-partita="${esc(g.chiave)}"` : ""}><td>${g.giornata}</td>
-        <td class="sx"><span class="club-riga">${g.in_casa ? "in casa con" : "a casa di"} ${mini(g.avversario)}<span>${esc(g.avversario.nome)}</span></span></td><td>${esito}</td></tr>`;
+        <td class="sx"><div class="tenue piccolo">${dataCorta(g.data)}</div><span class="club-riga">${g.in_casa ? "in casa con" : "a casa di"} ${mini(g.avversario)}<span>${esc(g.avversario.nome)}</span></span></td><td>${esito}</td></tr>`;
     });
-    return `<div class="carta"><h3>Il tuo calendario</h3>${tabellaAPezzi("", righe, da, da + 13, "calendario")}
+    return `<div class="carta">${chips}</div><div class="carta"><h3>Il tuo calendario</h3>${tabellaAPezzi("", righe, da, da + 13, "calendario")}
       <p class="tenue piccolo">Tocca una partita giocata per il tabellino.</p></div>`;
   },
   async draft() {
@@ -2073,7 +2257,8 @@ const PARTI_ALBO = {
 };
 
 // ------------------------------------------------------------ Mercato
-const SEZIONI_MERCATO = [["cerca", "Cerca"], ["trattative", "Le mie trattative"], ["contratti", "Contratti"], ["movimenti", "Movimenti della lega"]];
+const SEZIONI_MERCATO = [["cerca", "Cerca"], ["trattative", "Le mie trattative"], ["contratti", "Contratti"], ["stipendi", "Stipendi"],
+  ["movimenti", "Movimenti della lega"]];
 const NOMI_MOVIMENTI = { draft: "Draft", firma: "Firma", rinnovo: "Rinnovo", scambio: "Scambio", taglio: "Taglio", scadenza: "Scadenza", ritiro: "Ritiro" };
 let sezioneMercato = "cerca";
 let filtroMercato = { ruolo: "", pos: "", eta_max: "", stima_min: "", club: "", prezzo_max: "", testo: "", ordine: "stima" };
@@ -2164,6 +2349,53 @@ async function mercatoContratti() {
       ${k.movimenti.length ? `<div class="lista">${k.movimenti.map(([voce, x]) => `<div class="voce"><div class="corpo">${esc(voce)}</div><div class="valore">${x > 0 ? "+" : ""}${cr(x)}</div></div>`).join("")}</div>` : ""}</div>`;
 }
 
+// DEC47, LEG157: gli stipendi per stagione, una riga per giocatore e una colonna per stagione
+let clubStipendi = "";   // "" = il tuo club
+const FINE_CONTRATTO = { prelazione: ["prel.", "alla scadenza puoi tenerlo con la prelazione"],
+  bird: ["Bird", "alla scadenza è svincolato, ma puoi rifirmarlo con i diritti Bird"], libero: ["libero", "alla scadenza è svincolato"],
+  scade: ["scade", "il contratto è finito"] };
+
+function casellaStipendio(c, riga) {
+  if (!c) return "<td></td>";
+  if (c.k === "f") {
+    const [breve, lungo] = FINE_CONTRATTO[c.t] || [c.t, c.t];
+    return `<td><span class="st st-fine st-${esc(c.t)}" title="${esc(lungo)}">${esc(breve)}</span></td>`;
+  }
+  if (c.k === "o") return `<td><span class="st st-opz" title="opzione del club: 2 stagioni a stipendio doppio">${cr(c.s)}</span></td>`;
+  const classi = ["st", c.u ? "st-ultima" : "", riga.esordiente ? "st-esord" : "", riga.minimo ? "st-min" : ""].filter(Boolean).join(" ");
+  return `<td><span class="${classi}" ${c.u ? 'title="ultima stagione di contratto"' : ""}>${cr(c.s)}</span></td>`;
+}
+
+async function mercatoStipendi() {
+  if (clubStipendi && !stato.club_lega.some((c) => String(c.numero) === String(clubStipendi))) clubStipendi = "";
+  const x = await chiama("stipendi", clubStipendi ? { club: Number(clubStipendi) } : {});
+  const club = stato.club_lega.filter((c) => c.numero !== stato.club.numero).map((c) => [c.numero, c.nome]);
+  const testa = (nome) => `<thead><tr><th class="sx fisso">${nome}</th>${x.stagioni.map((n, j) =>
+    `<th>S${n}${j === 0 && x.in_corso ? "<small>in corso</small>" : ""}</th>`).join("")}</tr></thead>`;
+  const righe = x.giocatori.map((g) => `<tr data-giocatore="${esc(g.id)}" class="${g.tieni ? "mia" : ""}"><td class="sx fisso"><div class="st-nome">${posB(g.pos)}<span>${esc(g.nome)}</span></div>
+      <small class="tenue">${g.eta} anni${g.esordiente ? " · esordiente" : ""}${g.minimo ? " · al minimo" : ""}${g.tieni ? " · lo tieni" : ""}</small></td>
+    ${g.celle.map((c) => casellaStipendio(c, g)).join("")}</tr>`).join("");
+  const livello = (t) => (x.soglia_tassa != null && t.monte > x.soglia_tassa + 1e-9 ? "st-tassa" : x.tetto != null && t.monte > x.tetto + 1e-9 ? "st-sopra" : "st-sotto");
+  const totale = (nome, f, classe = "") => `<tr class="st-totale ${classe}"><th class="sx fisso">${nome}</th>${x.totali.map(f).join("")}</tr>`;
+  let piede = totale("Monte", (t) => `<td><b class="${livello(t)}">${cr(t.monte)}</b></td>`);
+  if (x.tetto != null) piede += totale("Spazio", (t) => `<td class="${t.spazio < 0 ? "t-rossa" : ""}">${t.spazio < 0 ? "−" : ""}${cr(Math.abs(t.spazio))}</td>`);
+  if (x.totali.some((t) => t.tassa > 0)) piede += totale("Tassa", (t) => `<td class="${t.tassa > 0 ? "t-rossa" : "tenue"}">${t.tassa > 0 ? cr(t.tassa) : "–"}</td>`);
+  if (x.totali.some((t) => t.opzioni > 0)) piede += totale("Opzioni", (t) => `<td class="tenue">${t.opzioni > 0 ? `+${cr(t.opzioni)}` : ""}</td>`);
+  piede += totale("Sotto contratto", (t) => `<td class="tenue">${t.giocatori}</td>`);
+  const persone = x.tecnico_e_staff.map((p) => `<tr ${p.chi === "tecnico" ? `data-tecnico="${esc(p.id)}"` : ""}><td class="sx fisso"><div class="st-nome"><span>${esc(p.nome)}</span></div>
+      <small class="tenue">${esc(p.chi === "tecnico" ? "Tecnico" : SC().ruoli_staff[p.chi] || p.chi)}</small></td>${p.celle.map((c) => casellaStipendio(c, p)).join("")}</tr>`).join("");
+  const cassa = `<tr class="st-totale"><th class="sx fisso">Dalla cassa</th>${x.totali.map((t) => `<td><b>${t.cassa ? cr(t.cassa) : "–"}</b></td>`).join("")}</tr>`;
+  const tetto = x.tetto == null ? "Senza tetto ingaggi."
+    : `Tetto di oggi ${cr(x.tetto)}${x.soglia_tassa != null ? `, tassa di lusso sopra ${cr(x.soglia_tassa)}` : ""}: il tetto si ricalcola ogni estate, quindi spazio e tassa delle stagioni future sono una previsione.`;
+  return `<div class="carta"><div class="campo"><label for="stipendi-club">Club</label><select id="stipendi-club">${opzioniSelect(club, clubStipendi, "Il tuo club")}</select></div>
+      <p class="tenue piccolo">Una riga per giocatore, una colonna per stagione: il numero è lo stipendio, con il bordo pieno l'ultima stagione di contratto; a tratteggio le stagioni di opzione del club (stipendio doppio). Dopo l'ultima: «prel.» lo tieni con la prelazione, «Bird» lo rifirmi con i diritti Bird, «libero» diventa svincolato.</p></div>
+    <div class="carta"><h3>Giocatori${x.utente ? "" : ` · ${esc(x.club.nome)}`}</h3>${x.giocatori.length ? `<div class="scorre"><table class="tabella stipendi">${testa("Giocatore")}<tbody>${righe}</tbody><tfoot>${piede}</tfoot></table></div>` : '<p class="tenue piccolo">Nessun giocatore sotto contratto.</p>'}
+      ${x.morto ? `<p class="tenue piccolo">Nel monte della S${x.stagioni[0]} ci sono anche ${cr(x.morto)} di tagliati.</p>` : ""}
+      <p class="tenue piccolo"><b class="st-sotto">Verde</b> sotto il tetto, <b class="st-sopra">arancio</b> sopra, <b class="st-tassa">rosso</b> sopra la soglia della tassa. ${tetto}</p></div>
+    <div class="carta"><h3>Tecnico e staff</h3>${persone ? `<div class="scorre"><table class="tabella stipendi">${testa("Chi")}<tbody>${persone}</tbody><tfoot>${cassa}</tfoot></table></div>
+      <p class="tenue piccolo">Tecnico e staff non entrano nel monte: li paga la cassa, a inizio stagione.</p>` : '<p class="tenue piccolo">Nessuno.</p>'}</div>`;
+}
+
 function testoMovimento(x) {
   const k = x.stipendio != null && x.anni ? ` · ${cr(x.stipendio)} × ${x.anni}` : "";
   const testi = { draft: `scelto da ${x.a}`, firma: `firma con ${x.a}`, rinnovo: `rinnova con ${x.a}`, scambio: `da ${x.da} a ${x.a}`,
@@ -2186,7 +2418,8 @@ async function mercatoMovimenti() {
       ${m.totale > m.movimenti.length ? `<p class="tenue piccolo">I più recenti ${m.movimenti.length} di ${m.totale}: usa i filtri per gli altri.</p>` : ""}</div>`;
 }
 
-const SEZIONI_MERCATO_F = { cerca: mercatoCerca, trattative: mercatoTrattative, contratti: mercatoContratti, movimenti: mercatoMovimenti };
+const SEZIONI_MERCATO_F = { cerca: mercatoCerca, trattative: mercatoTrattative, contratti: mercatoContratti, stipendi: mercatoStipendi,
+  movimenti: mercatoMovimenti };
 
 async function vistaMercato(v, mio) {
   const corpo = await SEZIONI_MERCATO_F[sezioneMercato]();
@@ -2329,6 +2562,14 @@ const AZIONI_PAGINA = {
   "mostra-tutto": (el) => { el.parentElement.querySelectorAll("tbody.altri").forEach((x) => (x.hidden = false)); el.remove(); },
   "rosa-mia": () => apriClub(null),
   "sezione-lega": (el) => { sezioneLega = el.dataset.sezione; disegna(); },
+  // DEC46: calendario a mese
+  "cal-vista": (el) => { calVista = el.dataset.vista; disegna(); },
+  "cal-mese": (el) => { calMese = { stagione: stato.stagione, mese: el.dataset.mese }; ridisegnaMese(); },
+  "cal-giorno": (el) => { calScelta = el.dataset.data === calScelta ? null : el.dataset.data; ridisegnaMese(); },
+  "cal-annulla": () => { calScelta = null; ridisegnaMese(); },
+  "cal-simula": simulaCalendario,
+  "vai-calendario": () => { scheda = "lega"; sezioneLega = "calendario"; calVista = "mese"; calMese = null; window.scrollTo(0, 0); disegna(); },
+  "vai-ufficio": () => { scheda = "ufficio"; window.scrollTo(0, 0); disegna(); },
   "sezione-mercato": (el) => { sezioneMercato = el.dataset.sezione; disegna(); },
   "sezione-notizie": (el) => { vistaStoria = el.dataset.sezione === "storia"; disegna(); },
   "leader-voce": (el) => { sceltaLeader.statistica = el.dataset.voce; disegna(); },

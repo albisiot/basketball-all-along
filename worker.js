@@ -194,7 +194,8 @@ async function esegui(id, cmd, args) {
     delete args.carriera;
     attiva = k;
   }
-  const avanzamento = (n, tot, testo) => post({ tipo: "avanzamento", id, n, tot, testo });
+  // DEC46: in regular season l'avanzamento porta anche la gara dell'utente della giornata appena giocata (JSON)
+  const avanzamento = (n, tot, testo, dati) => post({ tipo: "avanzamento", id, n, tot, testo, dati: dati ? JSON.parse(dati) : null });
   const r = JSON.parse(gioco.api(cmd, JSON.stringify(args || {}), avanzamento));
   if (r.ok && r.salva) await salva(r.dati);
   return r;

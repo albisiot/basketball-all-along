@@ -496,3 +496,75 @@ summary { padding: 8px 0; font-weight: 700; cursor: pointer; }
 .movimento { padding: 6px 4px; border-bottom: 1px solid var(--bordo); font-size: 14px; overflow-wrap: anywhere; border-radius: 6px; }
 .movimento:last-child { border-bottom: 0; }
 .movimento.mio { background: var(--accento-tenue); }
+
+/* DEC46: calendario a mese. Sette colonne anche a 375 px; il verde e il rosso di vinta e persa sono fissi */
+.cal-nav { display: flex; align-items: center; justify-content: space-between; margin: 2px 0 8px; }
+.cal-nav b { font-size: 16px; text-transform: uppercase; letter-spacing: 0.03em; }
+.cal-nav .bottone { min-width: 44px; font-size: 18px; padding: 4px 12px; }
+.cal-griglia { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; }
+.cal-testa { font-size: 10px; font-weight: 700; color: var(--tenue); text-align: center; text-transform: uppercase; padding-bottom: 2px; }
+.gg {
+  position: relative; min-height: 58px; padding: 2px 1px 3px; border-radius: 6px; border: 1px solid transparent;
+  background: var(--carta2); display: flex; flex-direction: column; align-items: center; gap: 1px;
+  font: inherit; font-size: 10px; color: var(--testo); min-width: 0; overflow: hidden;
+}
+button.gg { cursor: pointer; }
+.gg.vuoto { background: transparent; }
+.gg-n { align-self: flex-start; padding-left: 3px; font-size: 10px; line-height: 1.2; color: var(--tenue); font-variant-numeric: tabular-nums; }
+.gg-avv { display: flex; align-items: center; gap: 1px; }
+.gg-avv i { font-style: normal; font-weight: 700; font-size: 10px; color: var(--tenue); }
+.gg .stemma.mini { width: 20px; height: 20px; }
+.gg .stemma.mini span { font-size: 6.5px; }
+.gg-ris { font-size: 9.5px; font-weight: 600; white-space: nowrap; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+.gg-esito { font-size: 10px; margin-left: 1px; }
+.gg-t { font-size: 9px; color: var(--tenue); margin-top: 6px; }
+.gg-ev {
+  position: absolute; top: 2px; right: 2px; font-size: 8px; font-weight: 700; line-height: 1; padding: 2px 3px; border-radius: 3px;
+  background: #0b1220; color: #d4ff3a;
+}
+.gg-ev.ev-play_in { background: #7a5c00; color: #ffffff; }
+.gg-ev.ev-playoff { background: #b91c1c; color: #ffffff; }
+.gg.partita { background: var(--carta); border-color: var(--bordo-forte); }
+.gg.vinta { background: #e6f4ec; border-color: #b7dfc8; }
+.gg.vinta .gg-ris, .gg.vinta .gg-esito { color: #0b7a43; }
+.gg.persa { background: #fdecec; border-color: #f5c2c2; }
+.gg.persa .gg-ris, .gg.persa .gg-esito { color: #b91c1c; }
+.gg.riposo { background: var(--carta2); }
+.gg.prossima { border: 2px solid var(--accento); }
+.gg.scegli:active { filter: brightness(0.92); }
+.gg.tratto { background: var(--evidenza); }
+.gg.scelta { background: var(--accento); border-color: var(--accento); color: var(--sul-accento); }
+.gg.scelta .gg-n, .gg.scelta .gg-avv i { color: var(--sul-accento); }
+.gg.appena { animation: gg-appena 0.7s ease-out; }
+@keyframes gg-appena {
+  0% { transform: scale(1.18); box-shadow: 0 0 0 3px var(--evidenza); }
+  100% { transform: scale(1); box-shadow: 0 0 0 0 transparent; }
+}
+.cal-barra { margin-top: 10px; }
+.cal-barra.scelta { padding: 10px; border-radius: var(--raggio-piccolo); background: var(--accento-tenue); border: 1px solid var(--evidenza); }
+.cal-barra .barra { margin-top: 6px; }
+
+/* DEC47: stipendi per stagione */
+.tabella.stipendi th small { display: block; font-size: 9px; font-weight: 600; }
+.tabella.stipendi td { padding: 5px 3px; }
+.tabella.stipendi .fisso { min-width: 128px; max-width: 150px; }
+.st-nome { display: flex; align-items: center; gap: 6px; font-weight: 600; font-size: 13px; line-height: 1.2; }
+.st-nome .pos { width: 26px; height: 22px; font-size: 10px; }
+.st-nome span:last-child { overflow-wrap: anywhere; }
+.st {
+  display: inline-block; min-width: 42px; padding: 3px 4px; border-radius: 6px; font-size: 12px; font-weight: 700;
+  font-variant-numeric: tabular-nums; background: var(--accento-tenue); color: var(--testo); border: 1px solid var(--accento-tenue);
+}
+.st.st-ultima { border: 2px solid var(--accento); }
+.st.st-esord { background: #e6f4ec; border-color: #b7dfc8; }
+.st.st-esord.st-ultima { border-color: var(--verde); }
+.st.st-min { background: var(--carta2); border-color: var(--bordo); color: var(--tenue); }
+.st.st-opz { background: transparent; border: 1px dashed var(--bordo-forte); color: var(--tenue); }
+.st.st-fine { background: transparent; border: 0; padding: 3px 0; min-width: 0; font-size: 11px; color: var(--tenue); }
+.st.st-bird { color: var(--accento-testo); }
+.st.st-prelazione { color: var(--verde); }
+.st-totale th, .st-totale td { border-top: 2px solid var(--bordo-forte); font-size: 12px; }
+.st-totale + .st-totale th, .st-totale + .st-totale td { border-top: 1px solid var(--bordo); }
+.st-sotto { color: var(--verde); }
+.st-sopra { color: #92400e; }
+.st-tassa { color: var(--rosso); }

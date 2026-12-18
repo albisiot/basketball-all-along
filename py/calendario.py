@@ -15,6 +15,7 @@ Le funzioni che ricevono una classifica (di tutte le squadre) ne ricavano il for
 """
 import math
 from dataclasses import dataclass, field
+from datetime import date, timedelta
 
 import costanti as c
 
@@ -67,6 +68,53 @@ SQUADRE_GRANDE = 16
 def formato(squadre):
     """Il formato di una lega con questo numero di squadre."""
     return GRANDE if squadre >= SQUADRE_GRANDE else PICCOLO
+
+
+# LEG156: date del calendario (DEC46). Servono solo per mostrare le gare e per «gioca fino a una data»: il motore gioca
+# a giornate. Ogni stagione ha le stesse date, quelle di una stagione di riferimento (2025-26, senza l'anno): andata
+# dal martedì 21 ottobre alla domenica 11 gennaio e ritorno dal giovedì 22 gennaio alla domenica 12 aprile, con le
+# giornate sparse in modo uniforme in ogni girone; la coppa di metà stagione tra i due gironi (quarti giovedì 15
+# gennaio, semifinali sabato 17, finale domenica 18; la Final Four solo le ultime due); il play-in martedì 14 aprile
+# (le prime due gare) e venerdì 17 (l'ultima); i playoff dalla domenica 19 aprile, una gara ogni 2 giorni e un turno
+# ogni 16 (c'è posto per le 7 gare).
+INIZIO_ANDATA, FINE_ANDATA = date(2025, 10, 21), date(2026, 1, 11)
+INIZIO_RITORNO, FINE_RITORNO = date(2026, 1, 22), date(2026, 4, 12)
+DATE_COPPA = (date(2026, 1, 15), date(2026, 1, 17), date(2026, 1, 18))   # le ultime tante quanti i turni
+DATE_PLAY_IN = (date(2026, 4, 14), date(2026, 4, 17))
+INIZIO_PLAYOFF = date(2026, 4, 19)
+GIORNI_GARA, GIORNI_TURNO = 2, 16
+
+
+def data_giornata(k, giornate):
+    """LEG156: la data della giornata k (da 1) in una regular season di «giornate» giornate."""
+    meta = giornate // 2
+    if k <= meta:
+        primo, ultimo, i, n = INIZIO_ANDATA, FINE_ANDATA, k - 1, meta
+    else:
+        primo, ultimo, i, n = INIZIO_RITORNO, FINE_RITORNO, k - meta - 1, giornate - meta
+    if n <= 1:
+        return primo
+    return primo + timedelta(days=round(i * (ultimo - primo).days / (n - 1)))
+
+
+def giornate_fino(giorno, giornate):
+    """LEG156: quante giornate della regular season cadono entro quel giorno (compreso)."""
+    return sum(1 for k in range(1, giornate + 1) if data_giornata(k, giornate) <= giorno)
+
+
+def data_coppa(turno, turni):
+    """LEG156: la data del turno (da 1) della coppa di metà stagione che ha «turni» turni."""
+    return DATE_COPPA[len(DATE_COPPA) - turni + turno - 1]
+
+
+def data_play_in(gara):
+    """LEG156: la data della gara (da 1) del play-in: le prime due insieme, poi l'ultima."""
+    return DATE_PLAY_IN[0 if gara <= 2 else 1]
+
+
+def data_playoff(turno, gara):
+    """LEG156: la data della gara (da 1) di una serie del turno (da 1) dei playoff."""
+    return INIZIO_PLAYOFF + timedelta(days=GIORNI_TURNO * (turno - 1) + GIORNI_GARA * (gara - 1))
 
 
 def calendario(numeri, rnd):
