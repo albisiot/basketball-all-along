@@ -156,8 +156,11 @@ class Stagione:
     esonero_utente: int | None = None                 # club che l'utente ha lasciato perché esonerato (LEG042)
     giorno: int = 0                                   # giornate giocate in tutte le competizioni (DEC32)
     dettagli: dict = field(default_factory=dict)      # chiave della gara → dettaglio, solo con l'utente (DEC32)
+    massimi: dict = field(default_factory=dict)       # DEC43: voce → i migliori record di gara della stagione
+                                                      #  (albo.registra_gara), solo con l'utente
     club_offerti: list = field(default_factory=list)  # club con un direttore nuovo che offrono il posto all'utente
     conteggi: dict = field(default_factory=dict)
+    cessioni: list = field(default_factory=list)   # DEC45: (giornata, club, id, "chiede" o "ritira")
     problemi: list = field(default_factory=list)
 
 

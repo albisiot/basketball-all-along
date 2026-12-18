@@ -306,6 +306,7 @@ button.voce {
 }
 .bottone.piccolo { padding: 7px 12px; font-size: 13px; }
 .bottone.pericolo { color: var(--rosso); border-color: #f5c2c2; }
+.carriera-salvata + .carriera-salvata { border-top: 1px solid var(--bordo); margin-top: 12px; padding-top: 12px; }
 .mostra-altri { width: 100%; margin-top: 8px; }
 .riga-scelta { padding: 6px 4px; border-bottom: 1px solid var(--bordo); font-size: 14px; overflow-wrap: anywhere; border-radius: 6px; }
 .riga-scelta:last-child { border-bottom: 0; }
@@ -452,6 +453,18 @@ button.voce[disabled] { opacity: 0.5; cursor: default; }
 .andamento .divisore { stroke: var(--bordo-forte); stroke-width: 1; stroke-dasharray: 3 3; }
 .legenda-andamento { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 6px; }
 .legenda-andamento i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+/* DEC44: andamento del giocatore nel tempo e confronto */
+.andamento-giocatore { display: block; width: 100%; height: auto; margin-top: 8px; border-radius: var(--raggio-piccolo); background: var(--carta2); }
+.andamento-giocatore .asse { stroke: var(--bordo-forte); stroke-width: 1; }
+.andamento-giocatore text { font-size: 7px; fill: var(--tenue); }
+.andamento-giocatore .scala { font-size: 6px; }
+.tabella.confronto td { width: 42%; }
+.tabella.confronto tbody th { width: 16%; text-align: center; font-weight: 600; }
+.tabella.confronto thead th { font-size: 13px; color: var(--testo); }
+.tabella.confronto .c-a { text-align: right; } .tabella.confronto .c-b { text-align: left; }
+.tabella.confronto td:first-child { text-align: right; } .tabella.confronto td:last-child { text-align: left; }
+.tabella.confronto td.meglio { font-weight: 800; color: var(--verde, #15803d); }
+.tabella.confronto tr.titoletto th { text-align: left; padding-top: 12px; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
 .stat-riga { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 6px; font-size: 13px; padding: 5px 0 2px; }
 .stat-riga span { text-align: center; color: var(--tenue); }
 .stat-riga b:last-of-type { text-align: right; }

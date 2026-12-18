@@ -25,6 +25,7 @@ import pickle
 import random
 import zlib
 
+import albo
 import allenamento as al
 import calendario as cal
 import cassa as cs
@@ -39,6 +40,7 @@ import staff as sf
 import stagione as sg
 import tattica as tt
 import tecnici as tc
+import umore as um
 import viste as vs
 
 VERSIONE_SALVATAGGIO = 1
@@ -163,6 +165,11 @@ class Carriera:
         self.carriere = {}                # id → [(stagione, club, regular, playoff)], voci di viste.VOCI_CARRIERA
         self.infortuni = {}               # id → [(stagione, descrizione, gravità, partite)] delle stagioni finite
         self.movimenti = []               # (stagione, fase, tipo, id, da, a, stipendio, anni), dal più vecchio
+        self.albo = {}                    # DEC43: voce → record di gara delle stagioni finite (albo.unisci)
+        self.hall = []                    # LEG154: (id, stagione dell'ingresso, punteggio) nella Hall of Fame
+        self.valutati = set()             # id dei ritirati già valutati per la Hall of Fame
+        self.maglie = {}                  # LEG155: club → [(id, stagione)] delle maglie ritirate
+        self.valori = {}                  # DEC44: id → [(stagione, valore × 10)] a fine regular season e playoff
 
     # ------------------------------------------------------------ creazione
 
@@ -518,6 +525,7 @@ class Carriera:
         obiettivo = st.giornata + 1 if fino == "giornata" else fine
         while st.giornata < min(obiettivo, fine):
             sg.gioca_giornate(L, st.giornata + 1)
+            self.notizie_umore()
             if avanzamento is not None:
                 avanzamento(st.giornata, len(st.calendario), f"Giornata {st.giornata} di {len(st.calendario)}")
         if st.giornata >= fine and andata:
@@ -526,6 +534,20 @@ class Carriera:
             self.fine_regular()
         if fino == "tutto":
             self.tutto(avanzamento)
+
+    def notizie_umore(self):
+        """DEC45: le richieste di cessione della giornata appena giocata, della rosa dell'utente e degli altri club."""
+        L, st = self.lega, self.lega.stagione
+        for giornata, numero, gid, esito in st.cessioni:
+            if giornata != st.giornata:
+                continue
+            g = L.giocatori[gid]
+            if numero == self.numero:
+                causa = um.causa(g.cause)
+                self.notizia(f"{g.nome} chiede la cessione" + (f": {um.TESTI_CAUSE[causa]}" if causa else "") + "."
+                             if esito == "chiede" else f"{g.nome} non chiede più la cessione.", "utente")
+            elif esito == "chiede":
+                self.notizia(f"{g.nome} chiede a {self.nome(numero)} di essere ceduto.", "lega")
 
     def tutto(self, avanzamento=None):
         """Il resto della stagione senza fermarsi: Final Eight, metà stagione senza scelte, ritorno, playoff."""
@@ -663,6 +685,10 @@ class Carriera:
         fiducia = u.direttore.fiducia
         tecnici = {s.numero: s.tecnico for s in L.squadre}
         prima = {g.id: (g.valore, vs.stima(self, g)[0]) for g in u.rosa}   # DEC40: la rosa prima della fine stagione
+        for g in L.giocatori.values():   # DEC44: il valore di ogni giocatore in un club, prima di crescita e declino
+            if g.squadra is not None and not g.ritirato:
+                self.valori.setdefault(g.id, []).append((st.numero, round(10 * g.valore)))
+        vincitori = self.vincitori()
         sg.esegui(L, "tecnici")
         posizione = st.classifica.index(self.numero) + 1
         premi = vs.premi_stagione(self)
@@ -679,7 +705,8 @@ class Carriera:
                           "squadra": vs.andamento_rosa(self, prima)}
         self.storia.append({"stagione": st.numero, "campione": self.nome(st.campione),
                             "final_eight": self.riepilogo["final_eight"], "premi": premi,
-                            "utente": {"club": u.nome, "posizione": posizione}})
+                            "utente": {"club": u.nome, "posizione": posizione}, **vincitori})
+        self.archivia_albo()
         for s in L.squadre:
             if s.numero != self.numero and s.tecnico is not tecnici[s.numero] and s.tecnico is not None:
                 self.notizia(f"{s.nome}: arriva il tecnico {s.tecnico.nome}.", "tecnici")
@@ -704,6 +731,55 @@ class Carriera:
                  tuple(p[v] for v in vs.VOCI_CARRIERA) if p else None))
         for x in st.infortuni:
             self.infortuni.setdefault(x[2], []).append((st.numero, x[6] or x[5], x[4], x[7]))
+
+    def vincitori(self):
+        """DEC43: chi ha giocato i playoff per il campione e la coppa per chi l'ha vinta, e il record di regular season
+        di ogni club ([club, vinte, giocate]), per l'albo."""
+        st = self.lega.stagione
+        esito = {}
+        for chiave, competizione, club in (("campioni", sg.PLAYOFF, st.campione),
+                                          ("coppa", sg.FINAL_EIGHT, st.final_eight[-1][0].vincente)):
+            stat = st.statistiche.get(competizione)
+            esito[chiave] = sorted(i for i, x in (stat.giocatori.items() if stat else ()) if x["squadra"] == club)
+        regular = st.statistiche.get(sg.REGULAR)
+        esito["classifica"] = [[k, x["vinte"], x["giocate"]] for k, x in sorted((regular.squadre if regular else {}).items())]
+        return esito
+
+    def archivia_albo(self):
+        """DEC43: i record di gara della stagione vanno nell'albo; i ritirati entrano nella Hall of Fame se hanno il
+        punteggio (LEG154). Al primo passaggio di un salvataggio di prima si valutano tutti i ritirati che hanno giocato
+        nella lega."""
+        st = self.lega.stagione
+        self.albo = albo.unisci(self.albo, st.massimi)
+        st.massimi = {}
+        palmares = albo.palmares(self.storia)
+        nuovi = []
+        for g in self.lega.giocatori.values():
+            if g.ritirato and g.id not in self.valutati and g.id in self.carriere:
+                self.valutati.add(g.id)
+                righe, premi = self.carriere[g.id], palmares.get(g.id, {})
+                if albo.entra_in_hall(righe, premi):
+                    self.hall.append((g.id, st.numero, round(albo.punteggio(righe, premi), 1)))
+                    nuovi.append(g.nome)
+        if nuovi:
+            self.notizia(f"Entrano nella Hall of Fame: {', '.join(nuovi)}.", "lega")
+
+    def ritira_maglia(self, id):
+        """LEG155: il club dell'utente ritira la maglia di un suo ex giocatore già ritirato, con almeno 2 stagioni nel
+        club."""
+        if self.fase == "fine_carriera":
+            raise ValueError("La carriera è finita")
+        g = self.lega.giocatori.get(id)
+        if g is None:
+            raise ValueError("Giocatore non trovato")
+        mie = self.maglie.setdefault(self.numero, [])
+        if any(x[0] == id for x in mie):
+            raise ValueError("La sua maglia è già ritirata")
+        if not albo.puo_avere_la_maglia(self.carriere.get(id, []), self.numero, g.ritirato):
+            raise ValueError(f"Si ritira la maglia di un ex giocatore del club che ha smesso di giocare, con almeno "
+                             f"{albo.STAGIONI_MAGLIA} stagioni nel club")
+        mie.append((id, self.stagione))
+        self.notizia(f"{self.u.nome} ritira la maglia di {g.nome}.", "utente")
 
     def nuovo_club(self, club=None):
         self.in_fase("esonerato")
@@ -991,6 +1067,7 @@ class Carriera:
                                                                  "tipo": p.tipo} for gid, p in u.piani.items()]},
             "incarichi": list(u.incarichi), "rosa": len(u.rosa), "ruoli": {r: u.conta(r) for r in c.RUOLI},
             "notizie": self.notizie[-NOTIZIE_STATO:][::-1],
+            "umore": vs.umore_squadra(self),
         }
         if st is not None and self.fase in FASI_STAGIONE:
             esito.update({"giornata": st.giornata, "giornate": len(st.calendario), "morale": round(u.morale, 1),
@@ -1247,11 +1324,16 @@ class Carriera:
         self.lega.regole.__dict__.setdefault("inventati", False)
         self.lega.dati = inv.dati_carriera(SESSIONE.dati, self.lega.inventati)
         # salvataggi del blocco 1 della fase 10
-        for nome, vuoto in (("carriere", {}), ("infortuni", {}), ("movimenti", [])):
+        for nome, vuoto in (("carriere", {}), ("infortuni", {}), ("movimenti", []), ("albo", {}), ("hall", []),
+                            ("valutati", set()), ("maglie", {}), ("valori", {})):
             self.__dict__.setdefault(nome, vuoto)
         st = self.lega.stagione
         if st is not None and "dettagli" not in st.__dict__:
             st.dettagli = {}
+        if st is not None and "massimi" not in st.__dict__:   # DEC43
+            st.massimi = {}
+        if st is not None and "cessioni" not in st.__dict__:   # DEC45
+            st.cessioni = []
         u = self.u
         if u.utente and u.conoscenza.seme is None:
             u.conoscenza.seme = f"{self.lega.seme}|utente"
@@ -1326,7 +1408,7 @@ AZIONI = {
     "discorso", "scegli_intensita", "assegna_piano", "togli_piano", "piani_automatici", "continua", "nuovo_club",
     "rinnova", "conferma_rinnovi", "taglia", "rinnova_anticipato", "proponi_scambio", "accetta_controproposta",
     "rifiuta_controproposta", "accetta_proposta", "rifiuta_proposta", "chiudi_scambi", "offri", "ritira_offerta",
-    "chiudi_mercato", "firma_minimo", "completa_minimi", "inizia_stagione",
+    "chiudi_mercato", "firma_minimo", "completa_minimi", "inizia_stagione", "ritira_maglia",
 }
 CON_AVANZAMENTO = {"gioca", "gioca_final_eight", "gioca_playoff"}
 

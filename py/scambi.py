@@ -26,6 +26,7 @@ import direttore as dr
 import draft
 import giocatori as gm
 import mercato as mc
+import umore as um
 
 # LEG092: finestre e regole
 MASSIMO_PER_PARTE = 3
@@ -217,10 +218,12 @@ def propria(s, g):
 def valore_di(q, s, x):
     """Valore per il club s di un giocatore o di una scelta: i propri senza errori (DEC34), gli altri con la stima
     del club. A metà stagione un infortunato vale meno per la parte di stagione che salterà, spalmata sull'orizzonte
-    del direttore."""
+    del direttore. Un proprio giocatore che ha chiesto la cessione vale 3 punti in meno (LEG152)."""
     if isinstance(x, club.Scelta):
         return valore_scelta(q, s, x)
     v = propria(s, x) if x.squadra == s.numero else club.stima(s, x, q.rnd)
+    if x.squadra == s.numero and x.cessione:
+        v -= um.SCONTO_CESSIONE   # DEC45, LEG152: chi ha chiesto la cessione il suo club lo lascia andare più volentieri
     assenza = q.assenze.get(x.id, 0.0)
     if assenza:
         v -= assenza * max(0.0, v - (q.rif - RIMPIAZZO)) / orizzonte(s)
@@ -430,6 +433,7 @@ def esegui(a, b, cede_a, cede_b):
             da.rosa.remove(x)
             verso.rosa.append(x)
             x.squadra, x.bloccato = verso.numero, True
+            um.nuovo_club(x)
 
 
 # ---------------------------------------------------------------- proposte del computer (LEG095)

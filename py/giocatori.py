@@ -109,6 +109,10 @@ class Giocatore:
     bust: int = 0                 # percentuale: traguardo nel terzo basso
     destino: float = 0.0          # traguardo nascosto, come scarto dal picco
     sviluppo: float = 0.0         # quanto del traguardo è già nel valore
+    umore: float = 60.0           # DEC45: da 0 a 100 (umore.py, LEG150-LEG153)
+    cessione: bool = False        # ha chiesto la cessione (LEG152)
+    giornate_scontento: int = 0   # giornate di fila sotto 32 (LEG152)
+    cause: tuple = ()             # le cause dell'ultimo bersaglio: minuti, risultati, contratto, tecnico
 
     @property
     def ruolo(self):

@@ -16,6 +16,7 @@ import cassa as cs
 import club
 import contratti as ct
 import costanti as c
+import umore as um
 
 # LEG087: rinnovi anticipati del computer
 ETA_ANTICIPATO = 29
@@ -63,6 +64,7 @@ def firma(g, s, contratto):
     if g.squadra != s.numero:
         if g.ex_squadra != s.numero:
             g.stagioni_club = 0
+            um.nuovo_club(g)   # DEC45: in un club nuovo l'umore riparte da 60
         g.squadra = s.numero
         s.rosa.append(g)
     g.contratto, g.ex_squadra, g.bloccato = contratto, None, True
@@ -172,7 +174,8 @@ def titolari(rot):
 def rinnovi_anticipati(squadre, modo, valore_tetto, rif, rnd, conteggi):
     """LEG087: in estate, dopo le scadenze, i club del computer rinnovano in anticipo i titolari fino a 29 anni
     all'ultima stagione di un contratto di almeno 2 (non esordienti), con probabilità competenza/100: stipendio di
-    mercato (mai meno di quello attuale) e durata secondo l'età, se entra nelle regole del tetto e regge la tassa."""
+    mercato (mai meno di quello attuale) e durata secondo l'età, se entra nelle regole del tetto e regge la tassa.
+    Chi è scontento chiede di più o non rinnova (LEG153)."""
     for s in squadre:
         if s.utente:
             continue
@@ -184,7 +187,10 @@ def rinnovi_anticipati(squadre, modo, valore_tetto, rif, rnd, conteggi):
             if (k is None or k.anni != 1 or k.esordiente or k.durata < 2 or g.eta > ETA_ANTICIPATO
                     or g.id not in tit):
                 continue
-            nuovo, anni = max(richiesta(g, rif), k.stipendio), ct.durata(g.eta_effettiva)
+            if um.rifiuta(g.umore):   # DEC45, LEG153
+                conteggi["rinnovi_rifiutati"] = conteggi.get("rinnovi_rifiutati", 0) + 1
+                continue
+            nuovo, anni = max(round(richiesta(g, rif) * um.rincaro(g.umore), 2), k.stipendio), ct.durata(g.eta_effettiva)
             monte = s.monte() - k.stipendio
             if anni < 2 or not regge_tassa(s, modo, valore_tetto, monte + k.stipendio, monte + nuovo):
                 continue
@@ -200,8 +206,8 @@ def anticipato(g, s, restano, stagione, modo, valore_tetto, rif, anni=None):
     """LEG087: il rinnovo anticipato che l'utente può fare, in estate dopo le scadenze (restano 1) o a metà stagione
     (restano 2), una volta a stagione per giocatore, se il contratto in corso era di almeno 2 stagioni e il nuovo è
     più lungo. L'utente sceglie la durata (DEC41): da una stagione più di quelle che restano al massimo per l'età;
-    anni None = la durata di mercato, se sta lì in mezzo. Restituisce ({stipendio, anni, minimo, massimo, bird},
-    None) oppure (None, motivo)."""
+    anni None = la durata di mercato, se sta lì in mezzo. Chi è scontento chiede di più o non rinnova (LEG153).
+    Restituisce ({stipendio, anni, minimo, massimo, bird}, None) oppure (None, motivo)."""
     k = g.contratto
     if g.squadra != s.numero or k is None:
         return None, "Non è nella tua rosa"
@@ -211,7 +217,10 @@ def anticipato(g, s, restano, stagione, modo, valore_tetto, rif, anni=None):
         return None, "Il contratto in corso era di una sola stagione"
     if k.anni < restano:
         return None, "È all'ultima stagione di contratto: si decide alla scadenza"
-    nuovo, minimo, massimo = max(richiesta(g, rif), k.stipendio), k.anni + 1, ct.durata_massima(g.eta_effettiva)
+    if um.rifiuta(g.umore):   # DEC45, LEG153
+        return None, "È troppo scontento per rinnovare"
+    nuovo = max(round(richiesta(g, rif) * um.rincaro(g.umore), 2), k.stipendio)
+    minimo, massimo = k.anni + 1, ct.durata_massima(g.eta_effettiva)
     if massimo < minimo:
         return None, "Alla sua età il nuovo contratto non sarebbe più lungo di quello in corso"
     anni = max(minimo, min(massimo, ct.durata(g.eta_effettiva))) if anni is None else int(anni)
@@ -365,7 +374,8 @@ def svincolati(squadre, liberi, modo, valore_tetto, rif, rnd, conteggi):
     l'utente ha fatto un'offerta): ogni club che vuole il giocatore fa un'offerta, il giocatore sceglie quella con
     l'utilità più alta: 3·ln(offerta/richiesta) + 1·titolare + 0,1·margine sul titolare più debole (da 0 a 10)
     + 0,5·club di prima + 0,2·(forza del club − media) + gauss(0; 0,3). Senza tetto i soldi convincono solo fino al
-    30% sopra la richiesta. Restituisce i nuovi svincolati (chi resta e i tagliati)."""
+    30% sopra la richiesta. Chi lascia il club di prima scontento non ci torna sotto 25 di umore e sotto 40 il club di
+    prima gli pesa −1 invece di +0,5 (LEG153). Restituisce i nuovi svincolati (chi resta e i tagliati)."""
     ordine = sorted(liberi, key=lambda g: (-club.stima_pubblica(g), g.id))
     candidati = ordine[:CONSIDERATI]
     scelti = {gid for s in squadre if s.utente for gid in s.offerte}
@@ -384,7 +394,11 @@ def svincolati(squadre, liberi, modo, valore_tetto, rif, rnd, conteggi):
             if o is None:
                 continue
             offerta, titolare, margine, taglio, ecc = o
-            utilita = preferenza(offerta, rich, titolare, margine, g.ex_squadra == s.numero, stato.forza - media,
+            fedele = um.fedelta(g.umore) if g.ex_squadra == s.numero else 0.0   # DEC45, LEG153
+            if fedele is None:
+                conteggi["non_tornano"] = conteggi.get("non_tornano", 0) + 1
+                continue
+            utilita = preferenza(offerta, rich, titolare, margine, fedele, stato.forza - media,
                                  rnd.gauss(0, RUMORE), senza_tetto)
             offerte.append((utilita, s.numero, s, offerta, taglio, ecc))
         if not offerte:

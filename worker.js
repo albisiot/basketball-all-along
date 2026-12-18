@@ -1,54 +1,110 @@
 // Motore del gioco nel browser (SPECIFICA, sezione 6, «Architettura»): Pyodide esegue i moduli Python del motore,
 // copiati in py/ da strumenti/crea_pwa.py. Nessuna regola di gioco sta qui.
 // Messaggi dalla pagina: {id, cmd, args}; risposte {id, ok: true, dati} oppure {id, ok: false, errore}.
-// Messaggi spontanei: avvio (testo di caricamento), errore_avvio, pronto (salvataggio e opzioni), avanzamento.
+// Messaggi spontanei: avvio (testo di caricamento), errore_avvio, pronto (carriere salvate e opzioni), avanzamento.
 // Il worker fa da sé carica, info, cancella, esporta e importa; il resto va a gioco.api. Le azioni (salva vero)
-// si salvano subito in IndexedDB: database basketball-all-along, store salvataggi, una sola chiave «carriera».
+// si salvano subito in IndexedDB (DEC42): database basketball-all-along, store salvataggi (chiave della carriera →
+// {dati, quando, info}) e indice (chiave → info, per l'elenco senza leggere i dati). La chiave arriva dalla pagina
+// in args.carriera con carica, nuova, importa, esporta e cancella; la carriera dell'app di prima ha la chiave «carriera».
 
 // Le due righe seguenti le scrive strumenti/crea_pwa.py (DEC16): non vanno cambiate a mano.
 const PYODIDE = "314.0.8";
-const MODULI = ["avvio.py", "allenamento.py", "calendario.py", "cassa.py", "club.py", "conoscenza.py", "contratti.py", "costanti.py", "direttore.py", "draft.py", "formazione.py", "giocatori.py", "gioco.py", "intesa.py", "inventati.py", "lega.py", "mercato.py", "nomi.py", "partita.py", "salute.py", "scambi.py", "staff.py", "stagione.py", "statistiche.py", "tattica.py", "tecnici.py", "viste.py"];
+const MODULI = ["avvio.py", "albo.py", "allenamento.py", "calendario.py", "cassa.py", "club.py", "conoscenza.py", "contratti.py", "costanti.py", "direttore.py", "draft.py", "formazione.py", "giocatori.py", "gioco.py", "intesa.py", "inventati.py", "lega.py", "mercato.py", "nomi.py", "partita.py", "salute.py", "scambi.py", "staff.py", "stagione.py", "statistiche.py", "tattica.py", "tecnici.py", "umore.py", "viste.py"];
 
 const BASE = `https://cdn.jsdelivr.net/pyodide/v${PYODIDE}/full/`;
 const CARTELLA = "/gioco";
 const FILE_PACCHETTO = `${CARTELLA}/pacchetto.bin`;
 const FILE_SALVATAGGIO = "/salvataggio.bin";
 const DATABASE = "basketball-all-along";
+const VERSIONE_DB = 2;
 const STORE = "salvataggi";
-const CHIAVE = "carriera";
+const INDICE = "indice";
+const MASSIMO_CARRIERE = 10;   // DEC42
 
 let pyodide = null;
 let gioco = null;
 let avvio = null;
+let attiva = null;   // chiave della carriera aperta
 
 const post = (m) => self.postMessage(m);
 
 // ------------------------------------------------------------ IndexedDB
+let database = null;
 function apriDatabase() {
+  if (database) return Promise.resolve(database);
   return new Promise((ok, ko) => {
-    const r = indexedDB.open(DATABASE, 1);
-    r.onupgradeneeded = () => r.result.createObjectStore(STORE);
-    r.onsuccess = () => ok(r.result);
+    const r = indexedDB.open(DATABASE, VERSIONE_DB);
+    r.onupgradeneeded = (ev) => {
+      const d = r.result;
+      if (!d.objectStoreNames.contains(STORE)) d.createObjectStore(STORE);
+      if (!d.objectStoreNames.contains(INDICE)) {
+        const indice = d.createObjectStore(INDICE);
+        if (ev.oldVersion >= 1) {   // la carriera dell'app di prima entra nell'indice con la sua chiave
+          const vecchie = r.transaction.objectStore(STORE).openCursor();
+          vecchie.onsuccess = () => {
+            const c = vecchie.result;
+            if (!c) return;
+            if (c.value && c.value.info) indice.put({ ...c.value.info, quando: c.value.quando }, c.key);
+            c.continue();
+          };
+        }
+      }
+    };
+    r.onsuccess = () => {
+      database = r.result;
+      database.onversionchange = () => { database.close(); database = null; };
+      ok(database);
+    };
     r.onerror = () => ko(r.error);
   });
 }
-async function leggi() {
+async function leggi(chiave) {
   const d = await apriDatabase();
   return new Promise((ok, ko) => {
-    const r = d.transaction(STORE).objectStore(STORE).get(CHIAVE);
+    const r = d.transaction(STORE).objectStore(STORE).get(chiave);
     r.onsuccess = () => ok(r.result || null);
     r.onerror = () => ko(r.error);
   });
 }
-async function scrivi(valore) {   // null cancella
+async function scrivi(chiave, valore) {   // null cancella
   const d = await apriDatabase();
   return new Promise((ok, ko) => {
-    const t = d.transaction(STORE, "readwrite");
-    if (valore === null) t.objectStore(STORE).delete(CHIAVE);
-    else t.objectStore(STORE).put(valore, CHIAVE);
+    const t = d.transaction([STORE, INDICE], "readwrite");
+    if (valore === null) {
+      t.objectStore(STORE).delete(chiave);
+      t.objectStore(INDICE).delete(chiave);
+    } else {
+      t.objectStore(STORE).put(valore, chiave);
+      t.objectStore(INDICE).put(valore.info, chiave);
+    }
     t.oncomplete = () => ok();
     t.onerror = () => ko(t.error);
   });
+}
+// Le carriere salvate, dalla più recente: [{carriera, club, sigla, colori, stagione, fase, quando}]
+async function elenco() {
+  const d = await apriDatabase();
+  return new Promise((ok, ko) => {
+    const voci = [];
+    const r = d.transaction(INDICE).objectStore(INDICE).openCursor();
+    r.onsuccess = () => {
+      const c = r.result;
+      if (!c) return ok(voci.sort((a, b) => b.quando - a.quando));
+      voci.push({ ...c.value, carriera: c.key });
+      c.continue();
+    };
+    r.onerror = () => ko(r.error);
+  });
+}
+function chiave(args) {
+  const k = args && args.carriera;
+  if (typeof k !== "string" || !k || k.length > 40) throw new Error("Carriera non valida");
+  return k;
+}
+async function postoLibero(k) {
+  const voci = await elenco();
+  if (!voci.some((v) => v.carriera === k) && voci.length >= MASSIMO_CARRIERE)
+    throw new Error(`Hai già ${MASSIMO_CARRIERE} carriere salvate: eliminane una per farne un'altra.`);
 }
 
 // ------------------------------------------------------------ avvio
@@ -76,8 +132,7 @@ async function avvia() {
   const opzioni = JSON.parse(avvio.carica(FILE_PACCHETTO));
   if (!opzioni.ok) throw new Error(opzioni.errore);
   gioco = pyodide.pyimport("gioco");
-  const s = await leggi();
-  post({ tipo: "pronto", salvataggio: s ? s.info : null, opzioni: opzioni.dati });
+  post({ tipo: "pronto", carriere: await elenco(), massimo: MASSIMO_CARRIERE, opzioni: opzioni.dati });
 }
 
 // ------------------------------------------------------------ salvataggio
@@ -87,7 +142,8 @@ async function salva(stato) {
   const dati = pyodide.FS.readFile(FILE_SALVATAGGIO);
   pyodide.FS.unlink(FILE_SALVATAGGIO);
   const quando = Date.now();
-  await scrivi({
+  if (!attiva) throw new Error("Nessuna carriera aperta");
+  await scrivi(attiva, {
     dati, quando,
     info: { club: stato.club.nome, sigla: stato.club.sigla, colori: stato.club.colori, stagione: stato.stagione,
       fase: stato.nome_fase, quando },
@@ -102,27 +158,41 @@ function apri(dati) {
 // ------------------------------------------------------------ comandi
 async function esegui(id, cmd, args) {
   if (cmd === "carica") {
-    const s = await leggi();
+    const k = chiave(args);
+    const s = await leggi(k);
     if (!s) throw new Error("Nessun salvataggio");
-    return apri(s.dati);
+    const r = apri(s.dati);
+    if (r.ok) attiva = k;
+    return r;
   }
-  if (cmd === "info") {
-    const s = await leggi();
-    return s ? s.info : null;
-  }
+  if (cmd === "info") return elenco();
   if (cmd === "cancella") {
-    await scrivi(null);
-    return null;
+    const k = chiave(args);
+    await scrivi(k, null);
+    if (attiva === k) attiva = null;
+    return elenco();
   }
   if (cmd === "esporta") {
-    const s = await leggi();
+    const s = await leggi(chiave(args));
     if (!s) throw new Error("Nessun salvataggio");
     return s.dati;
   }
-  if (cmd === "importa") {
+  if (cmd === "importa") {   // DEC42: una carriera in più, non sopra quella aperta
+    const k = chiave(args);
+    await postoLibero(k);
     const r = apri(new Uint8Array(args.dati));
-    if (r.ok) await salva(r.dati);
+    if (r.ok) {
+      attiva = k;
+      await salva(r.dati);
+    }
     return r;
+  }
+  if (cmd === "nuova") {
+    const k = chiave(args);
+    await postoLibero(k);
+    args = { ...args };
+    delete args.carriera;
+    attiva = k;
   }
   const avanzamento = (n, tot, testo) => post({ tipo: "avanzamento", id, n, tot, testo });
   const r = JSON.parse(gioco.api(cmd, JSON.stringify(args || {}), avanzamento));

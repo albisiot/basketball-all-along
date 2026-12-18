@@ -15,6 +15,7 @@ import math
 import random
 import unicodedata
 
+import albo
 import calendario as cal
 import cassa as cs
 import conoscenza as cn
@@ -32,6 +33,7 @@ import stagione as sg
 import statistiche as sts
 import tattica as tt
 import tecnici as tc
+import umore as um
 
 RIGHE = 80                    # righe al massimo negli elenchi, più il totale
 LEADER = 15                   # giocatori in ogni classifica dei leader
@@ -134,6 +136,10 @@ def breve(car, g, stat=None, s=None):
         d.update(stipendio=round(k.stipendio, 2), anni=k.anni, esordiente=k.esordiente)
     if g.bloccato:
         d["bloccato"] = True
+    if g.cessione and g.squadra is not None:   # DEC45: le richieste di cessione si sanno
+        d["cessione"] = True
+    if g.squadra == u.numero:
+        d["umore"] = round(g.umore)
     d["condizione"] = round(g.salute.condizione)
     if g.salute.fuori > 0:
         d["infortunio"] = {"descrizione": g.salute.descrizione or g.salute.tipo, "gravita": g.salute.gravita,
@@ -418,7 +424,16 @@ def scheda(car, id):
               "tre_allenato": round(sum(g.allenate.values()), 1), "aree": aree(g, errore),
               "contratto": contratto_giocatore(car, g) if g.contratto is not None else None,
               "intesa": intesa(car, g), "statistiche": statistiche_giocatore(car, g),
-              "carriera": carriera_giocatore(car, g), "infortuni": infortuni_giocatore(car, g)})
+              "carriera": carriera_giocatore(car, g), "infortuni": infortuni_giocatore(car, g),
+              "andamento": andamento_giocatore(car, g)})
+    if mio:
+        d["umore_dettaglio"] = umore_giocatore(g)
+    hall = next((x for x in car.hall if x[0] == g.id), None)   # DEC43
+    if hall is not None:
+        d["hall"] = hall[1]
+    maglie = [car.nome(k) for k, voci in car.maglie.items() if any(x[0] == g.id for x in voci)]
+    if maglie:
+        d["maglie"] = maglie
     if not g.ritirato:
         d["futuro"] = futuro(car, g, valore)
         p = potenziale(car, g, errore)
@@ -435,6 +450,8 @@ def scheda(car, id):
         d["svincolato"] = {"richiesta": richiesta(car, g, valore), "durata": ct.durata(g.eta_effettiva),
                            "massimo": ct.durata_massima(g.eta_effettiva), "offerta": u.offerte.get(g.id),
                            "anni_offerta": u.durate.get(g.id), "bird": mc.bird(g, u), "ex": g.ex_squadra == u.numero}
+        if g.ex_squadra == u.numero and um.fedelta(g.umore) != 1.0:   # DEC45, LEG153
+            d["svincolato"]["scontento"] = "rifiuta" if um.rifiuta(g.umore) else "freddo"
     if car.fase in FASI_DRAFT:
         dr = draft_in_corso(car)
         if dr is not None and not dr.finito and car.tocca_utente(dr):
@@ -495,6 +512,84 @@ def carriera_giocatore(car, g):
                       "regular": riga_statistiche(dict(zip(VOCI_CARRIERA, regular))),
                       "playoff": riga_statistiche(dict(zip(VOCI_CARRIERA, playoff))) if playoff else None})
     return esito
+
+
+def umore_giocatore(g):
+    """DEC45: l'umore di un giocatore della rosa dell'utente, con le cause dell'ultima giornata (in punti) e gli
+    effetti: in campo sotto 40, richiesta di cessione, rinnovi."""
+    return {"valore": round(g.umore), "livello": um.livello(g.umore), "cessione": g.cessione,
+            "cause": [[k, v] for k, v in zip(um.CAUSE, g.cause)], "causa": um.causa(g.cause),
+            "effetto": round(um.effetto(g.umore), 2), "rincaro": round(100 * (um.rincaro(g.umore) - 1)),
+            "rifiuta": um.rifiuta(g.umore)}
+
+
+def umore_squadra(car):
+    """DEC45: l'umore della rosa dell'utente: la media e chi è sotto 40, dal più scontento."""
+    rosa = car.u.rosa
+    if not rosa:
+        return None
+    scontenti = sorted((g for g in rosa if g.umore < um.SCONTENTO), key=lambda g: (g.umore, g.id))
+    return {"media": round(sum(g.umore for g in rosa) / len(rosa)), "soglia": um.SCONTENTO,
+            "scontenti": [{"id": g.id, "nome": g.nome, "umore": round(g.umore), "cessione": g.cessione,
+                           "causa": um.causa(g.cause)} for g in scontenti]}
+
+
+def andamento_giocatore(car, g):
+    """DEC44: la stima del giocatore a fine di ogni stagione nella lega (prima di crescita e declino), con la conoscenza
+    di oggi come nell'andamento della rosa (DEC40), e quella di oggi. Le stagioni prima di DEC44 non hanno il valore."""
+    vista = car.u.conoscenza.vista(g)
+    esito = [{"stagione": s, "stima": round(v / 10 + vista)} for s, v in car.valori.get(g.id, [])]
+    if not g.ritirato:
+        esito.append({"stagione": None, "stima": round(g.valore + vista)})
+    return esito
+
+
+def confronto(car, a, b):
+    """DEC44: due giocatori a confronto, con le voci della scheda che si possono mettere una accanto all'altra."""
+    L = car.lega
+    if a not in L.giocatori or b not in L.giocatori:
+        raise ValueError("Giocatore non trovato")
+    if a == b:
+        raise ValueError("Scegli due giocatori diversi")
+    palmares = albo.palmares(car.storia)
+    stat = statistiche(car)
+
+    def uno(g):
+        s = stima(car, g)
+        errore = s[0] - g.valore
+        t = albo.totali(car.carriere.get(g.id, []))
+        n = max(1, t["partite"])
+        info = L.dati.info.get(g.id, {})
+        d = breve(car, g, stat, s)
+        d.update({"ritirato": g.ritirato, "altezza": info.get("altezza"), "mano": info.get("mano"),
+                  "aree": aree(g, errore), "andamento": andamento_giocatore(car, g),
+                  "carriera": carriera_giocatore(car, g), "palmares": palmares.get(g.id, {}),
+                  "lega": {"stagioni": t["stagioni"], "partite": t["partite"],
+                           **{v: round(t[v] / n, 1) for v in ("punti", "rimbalzi", "assist", "valutazione")}}})
+        if not g.ritirato:
+            p = potenziale(car, g, errore)
+            if p is not None:
+                d["potenziale"] = p
+        return d
+    return {"giocatori": [uno(L.giocatori[a]), uno(L.giocatori[b])]}
+
+
+CERCATI = 20
+
+
+def cerca_giocatori(car, testo=""):
+    """DEC44: i giocatori della lega (nei club, svincolati ed ex che hanno giocato nella lega) il cui nome contiene il
+    testo, senza badare ad accenti e maiuscole; i primi 20 per stima."""
+    chiave = semplice(testo)
+    if len(chiave) < 2:
+        return {"giocatori": []}
+    L = car.lega
+    liberi = {g.id for g in L.liberi}
+    trovati = [g for g in L.giocatori.values()
+               if (g.squadra is not None or g.id in liberi or (g.ritirato and g.id in car.carriere))
+               and chiave in semplice(g.nome)]
+    righe = sorted(((stima(car, g), g) for g in trovati), key=lambda x: (-x[0][0], x[1].id))[:CERCATI]
+    return {"giocatori": [{**breve(car, g, None, s), "ritirato": g.ritirato} for s, g in righe]}
 
 
 def infortuni_giocatore(car, g):
@@ -882,12 +977,97 @@ def rapporto(car):
 
 
 def storia(car):
-    """Una carta per stagione: campione, finalista, Final Eight, premi e l'utente."""
-    return {"stagioni": list(car.storia)}
+    """Una carta per stagione: campione, finalista, Final Eight, premi e l'utente (senza i vincitori e la classifica,
+    che servono all'albo)."""
+    return {"stagioni": [{k: v for k, v in x.items() if k not in ("campioni", "coppa", "classifica")}
+                         for x in car.storia]}
 
 
 def notizie(car):
     return {"notizie": car.notizie[::-1], "totale": len(car.notizie)}
+
+
+# ---------------------------------------------------------------- albo della lega (DEC43)
+
+def albo_lega(car):
+    """DEC43: record di gara (anche della stagione in corso), di stagione e di carriera nella lega (stagioni finite),
+    palmarès dei giocatori e dei club, Hall of Fame (LEG154) e maglie ritirate del club dell'utente (LEG155)."""
+    L, st = car.lega, car.lega.stagione
+    palmares = albo.palmares(car.storia)
+
+    def chi(gid):
+        g = L.giocatori.get(gid)
+        return {"id": gid, "nome": g.nome if g else gid, "ritirato": bool(g is not None and g.ritirato)}
+
+    gara = albo.unisci(car.albo, st.massimi if st is not None else {})
+    record_gara = {v: [{"valore": x[0], **chi(x[1]), "club": club(car, x[2]), "avversario": club(car, x[3]),
+                        "competizione": x[4], "stagione": x[5]} for x in gara[v]] for v in albo.VOCI_GARA}
+    record_squadra = {v: [{"valore": x[0], "club": club(car, x[1]), "avversario": club(car, x[2]),
+                           "competizione": x[3], "stagione": x[4], "punti": [x[6], x[7]]} for x in gara[v]]
+                      for v in albo.VOCI_SQUADRA}
+    medie = {v: [{"valore": round(x[0], 1), **chi(x[1]), "stagione": x[2], "club": club(car, x[3]), "partite": x[4]}
+                 for x in righe] for v, righe in albo.medie_stagione(car.carriere).items()}
+    totali = {v: [{"valore": x[0], **chi(x[1])} for x in righe] for v, righe in albo.totali_carriera(car.carriere).items()}
+    vittorie = {}
+    for k in ("titoli", "coppe", "mvp", "quintetto"):
+        migliori = sorted(((n.get(k, 0), gid) for gid, n in palmares.items() if n.get(k)), key=lambda r: (-r[0], r[1]))
+        vittorie[k] = [{"valore": n, **chi(gid)} for n, gid in migliori[:albo.POSTI]]
+    return {"gara": record_gara, "squadra": record_squadra, "stagione": medie, "carriera": totali,
+            "palmares": vittorie, "club": albo_club(car), "hall": hall_of_fame(car, palmares, chi),
+            "maglie": maglie(car, chi), "voci": {"gara": list(albo.VOCI_GARA), "squadra": list(albo.VOCI_SQUADRA),
+                                                 "stagione": list(albo.VOCI_MEDIE), "carriera": list(albo.VOCI_TOTALI)},
+            "regole_hall": {"punteggio": albo.SOGLIA_HALL, "stagioni": albo.STAGIONI_HALL,
+                            "premi": dict(albo.PUNTI_PREMI), "titolo": albo.PUNTI_TITOLO, "coppa": albo.PUNTI_COPPA,
+                            "valutazione": albo.VALUTAZIONE_PER_PUNTO},
+            "stagioni_maglia": albo.STAGIONI_MAGLIA}
+
+
+def albo_club(car):
+    """Titoli, coppe e migliore regular season di ogni club (dalla storia)."""
+    titoli, coppe, migliori = {}, {}, {}
+    for voce in car.storia:
+        titoli[voce["campione"]] = titoli.get(voce["campione"], 0) + 1
+        coppe[voce["final_eight"]] = coppe.get(voce["final_eight"], 0) + 1
+        for k, vinte, giocate in voce.get("classifica") or ():
+            if giocate and (k not in migliori or vinte / giocate > migliori[k]["vinte"] / migliori[k]["giocate"]):
+                migliori[k] = {"stagione": voce["stagione"], "vinte": vinte, "giocate": giocate}
+    righe = []
+    for s in car.lega.squadre:
+        m = migliori.get(s.numero)
+        righe.append({"club": club(car, s.numero), "titoli": titoli.get(s.nome, 0), "coppe": coppe.get(s.nome, 0),
+                      "migliore": {**m, "perse": m["giocate"] - m["vinte"]} if m else None})
+    return sorted(righe, key=lambda r: (-r["titoli"], -r["coppe"], r["club"]["numero"]))
+
+
+def hall_of_fame(car, palmares, chi):
+    """LEG154: i membri della Hall of Fame, dal più recente, con le cifre di carriera nella lega e il palmarès."""
+    righe = []
+    for gid, stagione, punteggio in reversed(car.hall):
+        t = albo.totali(car.carriere.get(gid, []))
+        squadre = [r[1] for r in car.carriere.get(gid, [])]
+        principale = max(set(squadre), key=lambda k: (squadre.count(k), -k)) if squadre else None
+        righe.append({**chi(gid), "stagione": stagione, "punteggio": punteggio, "stagioni": t["stagioni"],
+                      "partite": t["partite"], "punti": round(t["punti"] / max(1, t["partite"]), 1),
+                      "valutazione": round(t["valutazione"] / max(1, t["partite"]), 1),
+                      "club": club(car, principale), "palmares": palmares.get(gid, {})})
+    return righe
+
+
+def maglie(car, chi):
+    """LEG155: le maglie ritirate del club dell'utente e gli ex giocatori a cui si può ritirare."""
+    fatte = car.maglie.get(car.numero, [])
+    gia = {x[0] for x in fatte}
+
+    def riga(gid):
+        righe = car.carriere.get(gid, [])
+        nel_club = [r for r in righe if r[1] == car.numero]
+        t = albo.totali(nel_club)
+        return {**chi(gid), "stagioni": t["stagioni"], "partite": t["partite"],
+                "punti": round(t["punti"] / max(1, t["partite"]), 1)}
+    candidati = [gid for gid, righe in car.carriere.items() if gid not in gia and albo.puo_avere_la_maglia(
+        righe, car.numero, bool(car.lega.giocatori.get(gid) and car.lega.giocatori[gid].ritirato))]
+    return {"ritirate": [{**riga(gid), "quando": stagione} for gid, stagione in fatte],
+            "candidati": sorted((riga(gid) for gid in candidati), key=lambda r: (-r["stagioni"], -r["punti"], r["id"]))}
 
 
 # ---------------------------------------------------------------- draft, svincolati, mercato
@@ -1166,4 +1346,5 @@ LETTURE = {
     "premi": premi, "elenco": elenco, "anteprima_scambio": anteprima_scambio, "storia": storia, "notizie": notizie,
     "tabellone_draft": tabellone_draft, "prossima_classe": prossima_classe, "lotteria": lotteria,
     "mercato_cerca": mercato_cerca, "movimenti": movimenti, "contratti": contratti, "rapporto": rapporto,
+    "albo": albo_lega, "confronto": confronto, "cerca_giocatori": cerca_giocatori,
 }

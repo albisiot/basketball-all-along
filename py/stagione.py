@@ -17,6 +17,7 @@ il suo dettaglio per l'app (registra_gara, DEC32); la simulazione senza utente n
 """
 import statistics
 
+import albo
 import allenamento as al
 import calendario as cal
 import cassa as cs
@@ -37,6 +38,7 @@ import scambi as sc
 import staff as sf
 import statistiche as sts
 import tattica as tt
+import umore as um
 import tecnici as tc
 
 # competizioni di cui si tengono le statistiche quando gioca il motore
@@ -162,7 +164,7 @@ def formazione_gara(lega, s, competizione, playoff, priorita=tt.NORMALE):
         x.tendenze = g.tendenze_attuali()
         riduzione = it.riduzione_stile(it.familiarita_con(lega.intesa, x.id, tecnico.id))
         adesione = tt.adesione(x.tendenze, richieste[x.id], comp, riduzione, campo.dissonanza)
-        x.bonus = bonus + adesione + morale
+        x.bonus = bonus + adesione + morale + um.effetto(g.umore)   # DEC45, LEG151
         if competizione == REGULAR:
             st.adesioni[0] += adesione
             st.adesioni[1] += 1
@@ -295,6 +297,7 @@ def registra_gara(lega, competizione, casa, ospite, esito, turno=None):
         "tabellino": tuple(tuple((i, r["titolare"], *(r[v] for v in VOCI_TABELLINO), bool(r["infortunio"]),
                                   bool(r["espulso"])) for i, r in t.items()) for t in esito.tabellino),
         "cronaca": esito.cronaca, "andamento": esito.andamento}
+    albo.registra_gara(st.massimi, st.numero, st.giorno, competizione, casa, ospite, tuple(esito.punti), esito.tabellino)
 
 
 def forza_gara(lega, s):
@@ -353,6 +356,43 @@ def settimana(lega):
             if g.id in richieste:
                 it.adatta(g, richieste[g.id], it.pratica(lega.intesa, g.id, pratica), fattori[s.numero][1])
     it.settimana(lega.intesa, fattori, qi)
+
+
+def umore_giornata(lega):
+    """DEC45, LEG150-LEG152: dopo ogni giornata di regular season l'umore di chi è nelle rose si sposta verso il
+    bersaglio delle sue cause. I minuti sono quelli dell'ultima formazione del club: chi non c'era (infortunato,
+    squalificato, a riposo) tiene la causa dei minuti di prima. Le richieste di cessione vanno in Stagione.cessioni."""
+    st = lega.stagione
+    rif = lega.contesto.riferimento
+    for s in lega.squadre:
+        f = st.formazioni.get(s.numero)
+        minuti = {x.id: x.minuti for x in f.giocatori} if f is not None else {}
+        richieste = st.richieste.get(s.numero, {})
+        campo = in_campo(lega, s)
+        posti = {g.id: i for i, g in enumerate(sorted(s.rosa, key=lambda g: (-g.valore, g.id)))}
+        vinte, fatte = st.record[s.numero][0], giocate(lega, s.numero)
+        for g in s.rosa:
+            if g.id in minuti:
+                per_minuti = um.per_minuti(minuti[g.id], um.minuti_attesi(g.valore - rif), g.eta)
+            else:
+                per_minuti = g.cause[0] if g.cause else 0.0
+            adesione = None
+            if minuti.get(g.id) and g.id in richieste:
+                riduzione = it.riduzione_stile(it.familiarita_con(lega.intesa, g.id, campo.tecnico.id))
+                adesione = tt.adesione(g.tendenze_attuali(), richieste[g.id], campo.tecnico.competenze, riduzione,
+                                       campo.dissonanza)
+            k = g.contratto
+            cause = (per_minuti, um.per_risultati(vinte, fatte, g.eta, posti[g.id] < um.STELLE),
+                     um.per_contratto(k.stipendio, mc.richiesta(g, rif), k.esordiente) if k is not None else 0.0,
+                     um.per_tecnico(adesione))
+            esito = um.settimana(g, cause)
+            if esito is not None:
+                st.cessioni.append((st.giornata, s.numero, g.id, esito))
+                if esito == "chiede":
+                    st.conteggi["richieste_cessione"] = st.conteggi.get("richieste_cessione", 0) + 1
+            if g.umore < um.SCONTENTO:
+                st.conteggi["giornate_scontente"] = st.conteggi.get("giornate_scontente", 0) + 1
+            st.conteggi["giornate_umore"] = st.conteggi.get("giornate_umore", 0) + 1
 
 
 def valore_formazione(lega, s, campo):
@@ -568,7 +608,10 @@ def apri_finestra(lega, meta):
     massimo = sc.PROPOSTE_META if meta else sc.PROPOSTE_ESTATE
     q = st.quadro = quadro_scambi(lega, meta)
     st.finestra = sc.Finestra(massimo=massimo, meta=meta)
+    scontenti = {g.id for s in lega.squadre for g in s.rosa if g.cessione}
     fatti = sc.tra_computer(q, lega.squadre, massimo)
+    st.conteggi["ceduti_scontenti"] = st.conteggi.get("ceduti_scontenti", 0) + sum(   # DEC45: per i controlli
+        1 for x in fatti for i in x["cede_da"] + x["cede_a"] if i in scontenti)
     st.scambi += [("meta" if meta else "estate", x) for x in fatti]
     st.finestra.computer = fatti
     utenti = [s for s in lega.squadre if s.utente]
@@ -689,6 +732,8 @@ def offri(lega, s, gid, stipendio, anni=None):
         raise ValueError(f"non è svincolato: {gid}")
     if stipendio < ct.MINIMO - 1e-9:
         raise ValueError(f"lo stipendio minimo è {ct.MINIMO:g}".replace(".", ","))
+    if g.ex_squadra == s.numero and um.rifiuta(g.umore):   # DEC45, LEG153
+        raise ValueError("è troppo scontento per tornare da voi")
     massimo = ct.durata_massima(g.eta_effettiva)
     anni = ct.durata(g.eta_effettiva) if anni is None else int(anni)
     if not 1 <= anni <= massimo:
@@ -698,8 +743,11 @@ def offri(lega, s, gid, stipendio, anni=None):
 
 
 def firma_minimo(lega, s, gid):
-    """LEG089: l'utente firma uno svincolato per una stagione al minimo."""
+    """LEG089: l'utente firma uno svincolato per una stagione al minimo; non chi è troppo scontento del club che ha
+    lasciato (LEG153)."""
     g = lega.giocatori[gid]
+    if g.ex_squadra == s.numero and um.rifiuta(g.umore):
+        raise ValueError("È troppo scontento per tornare da voi")
     mc.firma_minimo(g, s, lega.regole.tetto, lega.contesto.tetto)
     lega.liberi.remove(g)
 
@@ -912,6 +960,7 @@ def gioca_giornate(lega, fino):
         piani_settimana(lega)
         if lega.regole.motore:
             settimana(lega)
+            umore_giornata(lega)
 
 
 def andata(lega):
@@ -1434,6 +1483,9 @@ def tattica_stagione(lega):
         "discorso_medio": statistics.fmean(d[4] for d in st.discorsi) if st.discorsi else 0.0,
         "morale_fine": statistics.fmean(s.morale for s in lega.squadre),
         "morale_dev": statistics.pstdev(s.morale for s in lega.squadre),
+        "umore_medio": statistics.fmean(g.umore for s in lega.squadre for g in s.rosa),   # DEC45
+        "cessioni_aperte": sum(1 for s in lega.squadre for g in s.rosa if g.cessione),
+        "quota_scontenti": st.conteggi.get("giornate_scontente", 0) / max(1, st.conteggi.get("giornate_umore", 0)),
     }
 
 
