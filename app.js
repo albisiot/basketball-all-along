@@ -863,10 +863,6 @@ async function estraiLotteria() {
 }
 
 // ---------------- pre-stagione e regular season
-const TESTI_GIOCA = {
-  giornata: "Gioca la giornata", meta: "Fino a metà stagione", fine_regular: "Fino alla fine della regular season",
-  tutto: "Tutta la stagione",
-};
 const TESTI_PRIORITA = {
   massima: "Minuti da playoff e nessun riposo.", normale: "Riposa chi è stanco.", riposo: "Le stelle più stanche restano fuori.",
 };
@@ -886,14 +882,24 @@ function cartaProssima(cal, cl) {
   const riposo = cal.gare.find((x) => !x.giocata && x.riposo && x.giornata === cl.giornata + 1);
   const g = cal.gare.find((x) => !x.giocata && !x.riposo);
   const ultima = [...cal.gare].reverse().find((x) => x.giocata && !x.riposo);
-  const modi = SC().gioca.filter((m) => m !== "meta" || cl.giornata < cl.meta);
+  // DEC49: due modi di giocare, la prossima partita o fino a una data (dal calendario). Se prima della prossima
+  // partita c'è un riposo, si gioca fino al suo giorno; se nel girone non ne restano, si gioca la giornata di riposo.
+  const fine = cl.giornata < cl.meta ? cl.meta : cl.giornate;
+  let prossima = "";
+  if (g && g.giornata <= fine) {
+    prossima = g.giornata === cl.giornata + 1
+      ? '<button class="bottone" data-azione="gioca" data-fino="giornata">Gioca la prossima partita</button>'
+      : `<button class="bottone" data-azione="gioca" data-data="${g.data}">Gioca la prossima partita</button>`;
+  } else if (cl.giornata < cl.giornate) {
+    prossima = '<button class="bottone" data-azione="gioca" data-fino="giornata">Gioca la giornata (riposi)</button>';
+  }
   return `<div class="carta in-evidenza"><h3>${g ? `Prossima partita · giornata ${g.giornata} di ${cl.giornate}` : cl.giornata < cl.giornate ? "Ultima giornata: riposi" : "Regular season finita"}</h3>
     ${riposo ? `<p class="piccolo">Giornata ${riposo.giornata}, ${dataLunga(riposo.data)}: riposi, la tua squadra non gioca.</p>` : ""}
     ${g ? `<div class="voce">${mini(g.avversario)}<div class="corpo"><div class="nome">${g.in_casa ? "In casa" : "In trasferta"} contro ${esc(g.avversario.nome)}</div>
       <div class="dett">${maiuscola(dataLunga(g.data))}</div></div></div>` : ""}
     ${ultima ? `<p class="tenue piccolo">Ultima: ${ultima.vinta ? "vinta" : "persa"} ${ultima.punti[0]}-${ultima.punti[1]} contro ${esc(ultima.avversario.nome)}.</p>` : ""}
-    <div class="bottoni">${modi.map((m, i) => `<button class="bottone ${i ? "secondario" : ""}" data-azione="gioca" data-fino="${m}">${TESTI_GIOCA[m] || m}</button>`).join("")}
-      ${cal.simula ? '<button class="bottone secondario" data-azione="vai-calendario">Calendario: gioca fino a una data</button>' : ""}</div>
+    <div class="bottoni">${prossima}
+      ${cal.simula ? '<button class="bottone secondario" data-azione="vai-calendario">Gioca fino a una data</button>' : ""}</div>
     <div class="campo"><label>Priorità delle prossime gare</label><div class="chips">${SC().priorita.map((p) =>
       `<button class="chip ${s.priorita === p ? "attiva" : ""}" data-azione="priorita" data-priorita="${p}">${maiuscola(p)}</button>`).join("")}</div>
       <div class="tenue piccolo">${TESTI_PRIORITA[s.priorita] || ""}</div></div></div>`;
@@ -1629,6 +1635,53 @@ function htmlCronaca(p, colori) {
   return `<div class="carta"><h3>Cronaca</h3>${blocchi}<p class="tenue piccolo legenda">${legenda}</p></div>`;
 }
 
+// DEC48: il tabellino si ordina toccando una voce: la prima volta dal più alto, la seconda dal più basso; «Giocatore»
+// torna all'ordine della partita (titolari prima). L'ordine vale per le due squadre e resta per le altre partite
+// finché l'app è aperta.
+const tiri = (x) => `${x[0]}/${x[1]}`;
+const VOCI_TABELLINO = [
+  ["minuti", "MIN", "minuti", (g) => Math.round(g.minuti)], ["punti", "PT", "punti", (g) => `<b>${g.punti}</b>`],
+  ["2p", "2P", "tiri da due", (g) => tiri(g["2p"])], ["3p", "3P", "tiri da tre", (g) => tiri(g["3p"])],
+  ["tl", "TL", "tiri liberi", (g) => tiri(g.tl)], ["rimbalzi", "RIM", "rimbalzi"], ["assist", "AST", "assist"],
+  ["recuperi", "REC", "recuperi"], ["stoppate", "STO", "stoppate"], ["palle_perse", "PP", "palle perse"], ["falli", "FAL", "falli"],
+  ["piu_meno", "+/−", "più/meno", (g) => `${g.piu_meno > 0 ? "+" : ""}${g.piu_meno}`], ["valutazione", "VAL", "valutazione"],
+];
+let partitaAperta = null;
+let ordineTabellino = null; // {voce, su}: su = dal più basso
+
+// i tiri contano i canestri, a pari canestri prima chi ha tirato meno
+const valoreTabellino = (g, voce) => (Array.isArray(g[voce]) ? g[voce][0] * 1000 - g[voce][1] : g[voce]);
+
+function tabellino(s) {
+  const o = ordineTabellino;
+  const giocatori = o ? [...s.giocatori].sort((x, y) => (o.su ? 1 : -1) * (valoreTabellino(x, o.voce) - valoreTabellino(y, o.voce)))
+    : s.giocatori;
+  const testa = (voce, sigla, nome, cls = "") => {
+    const attiva = o ? o.voce === voce : voce === "";
+    const freccia = attiva && o ? (o.su ? " ▲" : " ▼") : "";
+    const ordine = attiva && o ? (o.su ? "ascending" : "descending") : "none";
+    return `<th class="${cls}" aria-sort="${ordine}"><button class="ordina ${attiva ? "attiva" : ""}" data-azione="ordina-tabellino" data-voce="${voce}"
+      title="${voce ? `Ordina per ${nome}` : "Ordine della partita"}">${sigla}${freccia}</button></th>`;
+  };
+  const cella = (g, [voce, , , mostra]) => `<td class="${o && o.voce === voce ? "ordinata" : ""}">${mostra ? mostra(g) : g[voce]}</td>`;
+  return `<h3>${esc(s.club.nome)}</h3><div class="scorre"><table class="tabella tabellino"><thead><tr>${testa("", "Giocatore", "", "sx fisso")}
+      ${VOCI_TABELLINO.map(([voce, sigla, nome]) => testa(voce, sigla, nome)).join("")}</tr></thead><tbody>
+    ${giocatori.map((g) => `<tr><td class="sx fisso"><button class="link ${g.titolare ? "titolare" : ""}" data-giocatore="${esc(g.id)}">${esc(g.nome)}</button>${g.infortunio ? ' <span class="t-rossa" title="infortunato">+</span>' : ""}${g.espulso ? ' <span class="t-rossa" title="espulso">×</span>' : ""}</td>
+      ${VOCI_TABELLINO.map((v) => cella(g, v)).join("")}</tr>`).join("")}</tbody></table></div>`;
+}
+
+const htmlTabellini = (p) => `<div class="carta">${tabellino(p.squadre[0])}</div><div class="carta">${tabellino(p.squadre[1])}</div>`;
+
+function ordinaTabellino(el) {
+  const voce = el.dataset.voce;
+  ordineTabellino = !voce ? null : ordineTabellino && ordineTabellino.voce === voce ? { voce, su: !ordineTabellino.su } : { voce, su: false };
+  const box = $("#tabellini");
+  if (!box || !partitaAperta) return;
+  const spostate = [...box.querySelectorAll(".scorre")].map((x) => x.scrollLeft);   // resta dove si era scorso di lato
+  box.innerHTML = htmlTabellini(partitaAperta);
+  box.querySelectorAll(".scorre").forEach((x, i) => (x.scrollLeft = spostate[i] || 0));
+}
+
 function htmlPartita(p) {
   const [a, b] = p.squadre;
   const colori = [coloreClub(a.club), coloreClub(b.club)];
@@ -1636,22 +1689,19 @@ function htmlPartita(p) {
   const periodo = (i) => (i < quarti ? `${i + 1}°` : `TS${i - quarti + 1}`);
   const parziali = `<table class="tabella"><thead><tr><th class="sx"></th>${p.parziali.map((_, i) => `<th>${periodo(i)}</th>`).join("")}<th>Tot</th></tr></thead><tbody>
     ${[a, b].map((s, lato) => `<tr><td class="sx">${mini(s.club)}</td>${p.parziali.map((x) => `<td>${x[lato]}</td>`).join("")}<td><b>${p.punti[lato]}</b></td></tr>`).join("")}</tbody></table>`;
-  const tiri = (x) => `${x[0]}/${x[1]}`;
-  const tabellino = (s) => `<h3>${esc(s.club.nome)}</h3><div class="scorre"><table class="tabella tabellino"><thead><tr><th class="sx fisso">Giocatore</th>
-      <th>MIN</th><th>PT</th><th>2P</th><th>3P</th><th>TL</th><th>RIM</th><th>AST</th><th>REC</th><th>STO</th><th>PP</th><th>FAL</th><th>+/−</th><th>VAL</th></tr></thead><tbody>
-    ${s.giocatori.map((g) => `<tr><td class="sx fisso"><button class="link ${g.titolare ? "titolare" : ""}" data-giocatore="${esc(g.id)}">${esc(g.nome)}</button>${g.infortunio ? ' <span class="t-rossa" title="infortunato">+</span>' : ""}${g.espulso ? ' <span class="t-rossa" title="espulso">×</span>' : ""}</td>
-      <td>${Math.round(g.minuti)}</td><td><b>${g.punti}</b></td><td>${tiri(g["2p"])}</td><td>${tiri(g["3p"])}</td><td>${tiri(g.tl)}</td><td>${g.rimbalzi}</td>
-      <td>${g.assist}</td><td>${g.recuperi}</td><td>${g.stoppate}</td><td>${g.palle_perse}</td><td>${g.falli}</td><td>${g.piu_meno > 0 ? "+" : ""}${g.piu_meno}</td><td>${g.valutazione}</td></tr>`).join("")}</tbody></table></div>`;
   return `<h2>${esc(p.titolo)}</h2>
     <div class="punteggio-grande"><div>${stemma(a.club.colori, a.club.sigla)}<span>${esc(a.club.nome)}</span></div>
       <b>${p.punti[0]}–${p.punti[1]}</b><div>${stemma(b.club.colori, b.club.sigla)}<span>${esc(b.club.nome)}</span></div></div>
     <div class="carta">${parziali}</div>${graficoAndamento(p, colori)}${barreSquadre(p, colori)}
-    <div class="carta">${tabellino(a)}</div><div class="carta">${tabellino(b)}</div>
-    <p class="tenue piccolo">Sottolineati i titolari. Tocca un giocatore per la sua scheda.</p>${htmlCronaca(p, colori)}`;
+    <div id="tabellini">${htmlTabellini(p)}</div>
+    <p class="tenue piccolo">Sottolineati i titolari. Tocca una voce per ordinare i giocatori (di nuovo per l'ordine inverso), un giocatore per la sua scheda.</p>${htmlCronaca(p, colori)}`;
 }
 
 async function apriPartita(chiave) {
-  try { apriFoglio(htmlPartita(await chiama("partita", { chiave }))); } catch (e) { avviso(e.message); }
+  try {
+    partitaAperta = await chiama("partita", { chiave });
+    apriFoglio(htmlPartita(partitaAperta));
+  } catch (e) { avviso(e.message); }
 }
 
 async function apriSerie(chiave) {
@@ -2014,7 +2064,10 @@ function barraCalendario(cal) {
   }
   if (s) {
     const poi = s.ferma === "coppa" ? `poi c'è la ${COPPA()}` : "poi finisce la regular season";
-    return `<p class="piccolo cal-barra">Tocca un giorno per simulare fino a lì: puoi arrivare a ${dataLunga(s.data)}, ${poi}.</p>`;
+    // DEC49: la scorciatoia che prima stava nell'Ufficio («Fino a metà stagione», «Fino alla fine della regular season»)
+    const fino = s.ferma === "coppa" ? `Fino alla ${COPPA()}` : "Fino alla fine della regular season";
+    return `<div class="cal-barra"><p class="piccolo">Tocca un giorno per simulare fino a lì: puoi arrivare a ${dataLunga(s.data)}, ${poi}.</p>
+      <div class="bottoni"><button class="bottone secondario piccolo" data-azione="cal-fino">${fino}</button></div></div>`;
   }
   const testi = { final_eight: `La ${COPPA()} si gioca dall'Ufficio.`, meta: "A metà stagione le scelte si fanno dall'Ufficio; poi si riprende da qui.",
     playoff: "Play-in e playoff si giocano dall'Ufficio." };
@@ -2487,9 +2540,8 @@ async function osserva(el) {
 }
 
 function gioca(el) {
-  const fino = el.dataset.fino;
-  if (fino === "tutto" && !confirm(`Giocare tutta la stagione senza fermarsi? ${COPPA()}, metà stagione e playoff passano senza le tue scelte.`)) return;
-  return azione("gioca", { fino }, "Si gioca…");
+  // DEC49: l'Ufficio gioca la prossima giornata, oppure fino al giorno della prossima partita se prima c'è un riposo
+  return azione("gioca", el.dataset.data ? { data: el.dataset.data } : { fino: el.dataset.fino }, "Si gioca…");
 }
 
 function giocaPlayoff(el) {
@@ -2567,6 +2619,9 @@ const AZIONI_PAGINA = {
   "cal-mese": (el) => { calMese = { stagione: stato.stagione, mese: el.dataset.mese }; ridisegnaMese(); },
   "cal-giorno": (el) => { calScelta = el.dataset.data === calScelta ? null : el.dataset.data; ridisegnaMese(); },
   "cal-annulla": () => { calScelta = null; ridisegnaMese(); },
+  "cal-fino": () => { calScelta = calDati && calDati.simula ? calDati.simula.data : null; ridisegnaMese(); },
+  // DEC48: tabellino ordinabile
+  "ordina-tabellino": ordinaTabellino,
   "cal-simula": simulaCalendario,
   "vai-calendario": () => { scheda = "lega"; sezioneLega = "calendario"; calVista = "mese"; calMese = null; window.scrollTo(0, 0); disegna(); },
   "vai-ufficio": () => { scheda = "ufficio"; window.scrollTo(0, 0); disegna(); },
