@@ -37,6 +37,8 @@ import direttore as dr
 import draft
 import inventati as inv
 import lega as lg
+import mercato as mc
+import scambi as sc
 import staff as sf
 import stagione as sg
 import tattica as tt
@@ -64,7 +66,7 @@ FASI = {
 FASI_STAGIONE = ("prestagione", "stagione", "final_eight", "meta", "playoff")
 FASI_TAGLI = ("rinnovi", "lotteria", "draft", "scambi", "svincolati", "completamento")
 FASI_ANTICIPATO = ("meta", "lotteria", "draft", "scambi", "svincolati", "completamento")
-FASI_SCAMBI = ("meta", "scambi")
+FASI_SCAMBI = ("prestagione", "stagione", "final_eight", "meta", "scambi")   # DEC54: in stagione fino a metà
 FASI_DISCORSO = ("prestagione", "stagione", "meta", "playoff")
 GIOCA = ("giornata", "meta", "fine_regular", "tutto")
 GIOCA_PLAYOFF = ("gara", "serie", "turno", "tutto")
@@ -176,13 +178,14 @@ class Carriera:
 
     @classmethod
     def nuova(cls, dati, nome="", colori=None, squadre=c.SQUADRE_BASE, livello="Normale", posizione=None,
-              esonero=True, tetto=ct.NBA, lotteria=True, inventati=False, seme=None, motore=True, nomi=None,
-              playoff=0, play_in=True):
+              esonero=True, tetto=ct.NBA, lotteria=draft.MODERNA, inventati=False, seme=None, motore=True,
+              nomi=None, playoff=0, play_in=True):
         """Carriera nuova (sezione 6, «Il percorso del giocatore»): posizione nel draft iniziale da 1 a N, o None per
         il sorteggio; inventati vero per giocatori e tecnici inventati (DEC37); nomi, i nomi degli altri club
         nell'ordine dei loro numeri ("" o mancante = un nome a caso, DEC39); playoff, le squadre ai playoff (4, 8 o
         16; 0 = secondo il numero di squadre) e play_in, se gli ultimi due posti si giocano nel play-in (DEC51);
-        motore falso solo per le prove (risultati estratti dalla forza)."""
+        lotteria, il formato della lotteria del draft (moderna, 1994, 1985 o nessuna; vero e falso valgono moderna e
+        nessuna, DEC56); motore falso solo per le prove (risultati estratti dalla forza)."""
         if dati is None:
             raise ValueError("Dati del gioco non caricati")
         nome = (nome or "").strip()
@@ -198,7 +201,7 @@ class Carriera:
             playoff = int(playoff or 0)
         except (TypeError, ValueError):
             raise ValueError("Numero di squadre ai playoff non valido") from None
-        regole = lg.Regole(squadre=squadre, lotteria=bool(lotteria), livello=livello, motore=bool(motore),
+        regole = lg.Regole(squadre=squadre, lotteria=lotteria, livello=livello, motore=bool(motore),
                            tetto=tetto, esonero=bool(esonero), inventati=bool(inventati), playoff=playoff,
                            play_in=bool(play_in))
         nomi = nomi_scelti(nome, nomi, squadre)
@@ -551,6 +554,7 @@ class Carriera:
         while st.giornata < min(obiettivo, fine):
             sg.gioca_giornate(L, st.giornata + 1)
             self.notizie_umore()
+            self.notizie_mercato()
             if avanzamento is not None:
                 avanzamento(st.giornata, len(st.calendario), f"Giornata {st.giornata} di {len(st.calendario)}",
                             json.dumps(vs.gara_calendario(self, st.giornata), ensure_ascii=False))
@@ -878,7 +882,7 @@ class Carriera:
                 self.notizia(f"{g.nome} è svincolato" + (" (con la prelazione il nuovo stipendio non entra nelle "
                                                           "regole del tetto)" if g.id in tenuti else "")
                              + ": puoi fargli un'offerta sul mercato.", "utente")
-        if L.regole.lotteria:
+        if L.regole.lotteria != draft.NESSUNA:
             self.fase = "lotteria"
         else:
             sg.apri_draft(L)
@@ -895,10 +899,20 @@ class Carriera:
         self.fase = "draft"
 
     def taglia(self, id):
-        self.in_fase(*FASI_TAGLI)
+        if self.fase in FASI_STAGIONE:   # DEC54: in stagione finché si firmano svincolati
+            self.mercato_stagione()
+            sg.taglia_in_stagione(self.lega, self.u, id)
+        else:
+            self.in_fase(*FASI_TAGLI)
+            sg.taglia(self.lega, self.u, id)
         g = self.lega.giocatori[id]
-        sg.taglia(self.lega, self.u, id)
         self.notizia(f"Hai tagliato {g.nome}: metà del suo stipendio resta nel monte della stagione.", "utente")
+
+    def mercato_stagione(self):
+        """DEC54: in stagione gli svincolati si firmano finché mancano almeno 10 giornate."""
+        if self.fase not in FASI_STAGIONE or not sg.svincolati_aperti(self.lega):
+            raise ValueError(f"In stagione si firmano svincolati e si taglia finché mancano almeno {mc.MANCANO_FIRME} "
+                             "giornate alla fine della regular season")
 
     def rinnova_anticipato(self, id, anni=None):
         self.in_fase(*FASI_ANTICIPATO)
@@ -911,17 +925,43 @@ class Carriera:
 
     def finestra(self):
         self.in_fase(*FASI_SCAMBI)
-        return sg.finestra_aperta(self.lega)
+        L = self.lega
+        if self.fase in FASI_STAGIONE and L.stagione.finestra is None and sg.finestra_stagione(L):
+            sg.apri_finestra_stagione(L)   # salvataggi di prima della finestra della stagione (DEC54)
+        if self.fase in FASI_STAGIONE and L.stagione.finestra is None:
+            raise ValueError("Gli scambi in stagione si fanno fino a metà campionato: si riaprono d'estate, dopo il "
+                             "draft")
+        return sg.finestra_aperta(L)
+
+    def notizie_mercato(self):
+        """DEC54: scambi tra club del computer, firme per infortunio e proposte ricevute della giornata appena
+        giocata."""
+        L, st = self.lega, self.lega.stagione
+        f = st.finestra
+        if f is not None and f.meta:
+            self.notizie_finestra()
+        for giornata, numero, gid, stipendio, tagliato in st.firme_stagione:
+            if giornata == st.giornata:
+                self.notizia(f"{self.nome(numero)} firma {L.giocatori[gid].nome} per l'infortunio di un suo giocatore"
+                             + (f" e taglia {L.giocatori[tagliato].nome}" if tagliato else "") + ".", "mercato")
 
     def notizie_finestra(self):
+        """Scambi tra club del computer e proposte all'utente del giro appena fatto: all'apertura della finestra
+        estiva, a metà stagione e dopo ogni giornata della finestra della stagione (DEC54)."""
         st = self.lega.stagione
         f = st.finestra
         if f is None:
             return
         for x in f.computer:
-            self.notizia(f"Scambio: {self.nome(x['da'])} cede {self.elenco_elementi(x['cede_da'])} a "
-                         f"{self.nome(x['a'])} per {self.elenco_elementi(x['cede_a'])}.", "mercato")
-        if f.ricevute:
+            if x.get("giornata", st.giornata) == st.giornata:
+                self.notizia(f"Scambio: {self.nome(x['da'])} cede {self.elenco_elementi(x['cede_da'])} a "
+                             f"{self.nome(x['a'])} per {self.elenco_elementi(x['cede_a'])}.", "mercato")
+        if f.meta and st.giornata < sg.meta(self.lega):
+            for p in f.ricevute:
+                if p.get("giornata") == st.giornata:
+                    self.notizia(f"{self.nome(p['club'])} ti propone uno scambio: vale per {sc.RICEVUTE_GIORNATE} "
+                                 "giornate.", "utente")
+        elif f.ricevute:
             self.notizia(f"Hai {len(f.ricevute)} propost{'a' if len(f.ricevute) == 1 else 'e'} di scambio.", "utente")
 
     def elenco_elementi(self, ids):
@@ -1001,13 +1041,28 @@ class Carriera:
     # ------------------------------------------------------------ svincolati e completamento
 
     def offri(self, id, stipendio, anni=None):
-        self.in_fase("svincolati")
+        """D'estate l'offerta vale per la sessione del mercato; in stagione (DEC54) il giocatore risponde subito."""
+        if self.fase in FASI_STAGIONE:
+            self.mercato_stagione()
+        else:
+            self.in_fase("svincolati")
         try:
             stipendio = float(str(stipendio).replace(",", "."))
             anni = None if anni in (None, "") else int(anni)
         except ValueError:
             raise ValueError("Stipendio o durata non validi") from None
-        sg.offri(self.lega, self.u, id, stipendio, anni)
+        if self.fase not in FASI_STAGIONE:
+            sg.offri(self.lega, self.u, id, stipendio, anni)
+            return None
+        g = self.lega.giocatori[id]
+        firmato = sg.firma_in_stagione(self.lega, self.u, id, stipendio, anni)
+        if firmato:
+            k = g.contratto
+            self.notizia(f"{g.nome} firma per te: {k.anni} {'stagione' if k.anni == 1 else 'stagioni'} a "
+                         f"{cifra(k.stipendio)} crediti.", "utente")
+        return {"risposta_offerta": {"firmato": firmato, "nome": g.nome,
+                                     "motivo": "Firma subito." if firmato else
+                                     "Chiede di più: ogni offerta rifiutata lo rende un po' più esigente."}}
 
     def ritira_offerta(self, id):
         self.in_fase("svincolati")
@@ -1123,9 +1178,17 @@ class Carriera:
             esito["lotteria"] = [self.nome(k) for k in st.estratte]
         if self.fase in FASI_SCAMBI and st.finestra is not None:
             f = st.finestra
-            esito["scambi"] = {"ricevute": [self.proposta(p["club"], p["cede_u"], p["cede_s"]) for p in f.ricevute],
+            esito["scambi"] = {"ricevute": [{**self.proposta(p["club"], p["cede_u"], p["cede_s"]),
+                                             "scade": (min(p["giornata"] + sc.RICEVUTE_GIORNATE, sg.meta(L))
+                                                       if f.meta and p.get("giornata") is not None
+                                                       and p["giornata"] < sg.meta(L) else None)}
+                                            for p in f.ricevute],
                                "controproposte": [self.proposta(k, *v) for k, v in f.contro.items()],
-                               "massimo": f.massimo, "fatte": dict(f.proposte)}
+                               "fatte": dict(f.proposte), "rifiuti": dict(f.rifiuti), "rialzo": sc.RIALZO,
+                               "stagione": f.meta, "fino_giornata": sg.meta(L) if f.meta else None}
+        if self.fase in FASI_STAGIONE and st is not None and st.calendario:   # DEC54: svincolati in stagione
+            esito["mercato_stagione"] = {"aperto": sg.svincolati_aperti(L),
+                                         "fino_giornata": len(st.calendario) - mc.MANCANO_FIRME}
         if self.fase == "svincolati":
             esito["offerte"] = dict(u.offerte)
             esito["trattative"] = [{**vs.breve(self, L.giocatori[gid]), "offerta": x, "anni_offerta": u.durate.get(gid)}
@@ -1171,7 +1234,7 @@ class Carriera:
             azioni = []
             if self.fase in FASI_STAGIONE:
                 azioni += ["piano", "togli_piano"] if g.id in u.piani else ["piano"]
-            if self.fase in FASI_TAGLI:
+            if self.fase in FASI_TAGLI or (self.fase in FASI_STAGIONE and sg.svincolati_aperti(self.lega)):
                 azioni.append("taglia")
             if self.fase in FASI_ANTICIPATO:
                 azioni.append("rinnova_anticipato")
@@ -1182,7 +1245,8 @@ class Carriera:
             azioni.append("scegli")
         if self.puo_osservare(g):
             azioni.append("osserva")
-        if g.squadra is None and not g.ritirato and self.fase == "svincolati":
+        if g.squadra is None and not g.ritirato and (self.fase == "svincolati" or (
+                self.fase in FASI_STAGIONE and sg.svincolati_aperti(self.lega))):
             azioni.append("offri")
         if g.squadra is None and not g.ritirato and self.fase == "completamento":
             azioni.append("firma_minimo")
@@ -1352,6 +1416,8 @@ class Carriera:
         # salvataggi di prima dei giocatori inventati (DEC37): Regole è congelata, il campo si aggiunge nel __dict__
         self.lega.__dict__.setdefault("inventati", None)
         self.lega.regole.__dict__.setdefault("inventati", False)
+        # salvataggi di prima dei formati della lotteria (DEC56): vero vale moderna, falso nessuna
+        self.lega.regole.__dict__["lotteria"] = draft.modo_lotteria(self.lega.regole.lotteria)
         self.lega.dati = inv.dati_carriera(SESSIONE.dati, self.lega.inventati)
         # salvataggi del blocco 1 della fase 10
         for nome, vuoto in (("carriere", {}), ("infortuni", {}), ("movimenti", []), ("albo", {}), ("hall", []),
@@ -1364,6 +1430,11 @@ class Carriera:
             st.massimi = {}
         if st is not None and "cessioni" not in st.__dict__:   # DEC45
             st.cessioni = []
+        if st is not None:   # DEC54: mercato in stagione
+            for nome, vuoto in (("rifiuti_svincolati", {}), ("coperti", set()), ("firme_stagione", [])):
+                st.__dict__.setdefault(nome, vuoto)
+            if st.finestra is not None:
+                st.finestra.__dict__.setdefault("conclusi", set())
         u = self.u
         if u.utente and u.conoscenza.seme is None:
             u.conoscenza.seme = f"{self.lega.seme}|utente"
@@ -1397,6 +1468,7 @@ def opzioni():
                    "senza": cal.playoff_possibili(n, False)} for n in squadre}
     return {"squadre": list(squadre), "playoff": playoff,
             "livelli": dict(dr.LIVELLI), "tetti": list(ct.TETTI), "nome_massimo": NOME_MASSIMO,
+            "lotterie": dict(draft.NOMI_LOTTERIE),
             "predefiniti": predefiniti, "fasi": dict(FASI), "posizioni": list(c.POSIZIONI),
             "ruoli": {p: c.RUOLO[p] for p in c.POSIZIONI}, "nomi": dati.nomi if dati is not None else {},
             "rosa": {"minimi": dict(c.MINIMI), "massimi": dict(c.MASSIMI), "minima": c.ROSA_MINIMA,

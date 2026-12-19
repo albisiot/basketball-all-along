@@ -573,18 +573,27 @@ def scegli_incarichi(lega, s, ids):
 
 # ---------------------------------------------------------------- mercato e scambi
 
+GIORNATE_CLASSIFICA = 10  # DEC54: in stagione le scelte si prevedono dalla classifica dalla 10ª giornata
+
+
 def quadro_scambi(lega, meta):
-    """LEG093-LEG094: quello che serve alle valutazioni della finestra: scelte previste (a metà stagione dalla
-    classifica, in estate dalla forza delle rose), costo d'inserimento per club (affiatamento della rotazione sopra
-    55, per la parte di stagione che resta, diviso l'orizzonte del direttore) e assenze per infortunio."""
+    """LEG093-LEG094: quello che serve alle valutazioni della finestra: scelte previste (in estate e fino alla 10ª
+    giornata dalla forza delle rose, poi dalla classifica: quella di metà stagione se c'è, altrimenti quella
+    dell'ultima giornata, DEC54), costo d'inserimento per club (affiatamento della rotazione sopra 55, per la parte di
+    stagione che resta, diviso l'orizzonte del direttore) e assenze per infortunio. meta: la finestra della stagione
+    in corso. Il quadro ricorda la giornata."""
     st = lega.stagione
     n = len(lega.squadre)
     gare = len(st.calendario)
+    classifica = None
     if meta:
-        classifica = [lega.per_numero[k] for k in st.classifica_meta]
-        rimaste, frazione, pausa = max(1, gare - st.giornata), sc.FRAZIONE_META, 0
+        rimaste, pausa = max(1, gare - st.giornata), 0
+        frazione = rimaste / gare
+        ordine = (st.classifica_meta or (sorted(st.provvisoria, key=lambda k: (st.provvisoria[k], k))
+                                         if st.giornata >= GIORNATE_CLASSIFICA else None))
+        classifica = [lega.per_numero[k] for k in ordine] if ordine else None
     else:
-        classifica, rimaste, frazione, pausa = None, gare, 1.0, sl.PAUSA_ESTIVA
+        rimaste, frazione, pausa = gare, 1.0, sl.PAUSA_ESTIVA
     previsti = sc.prevedi(lega.squadre, lega.regole.giri_annuali, lega.regole.lotteria, classifica,
                           formato(lega).qualificate)
     inserimento = {s.numero: sc.INSERIMENTO * max(0.0, affiatamento(lega, s) - sc.AFFIATAMENTO_RIF) * frazione
@@ -593,7 +602,16 @@ def quadro_scambi(lega, meta):
                if g.salute.fuori > pausa}
     return sc.Quadro(modo=lega.regole.tetto, tetto=lega.contesto.tetto, rif=lega.contesto.riferimento,
                      par=lega.regole.cassa, rnd=lega.rnd, squadre=n, previsti=previsti, inserimento=inserimento,
-                     assenze=assenze, meta=meta)
+                     assenze=assenze, meta=meta, giornata=st.giornata)
+
+
+def quadro_di(lega):
+    """Il quadro della finestra aperta; in stagione si rifà se è di una giornata già passata (DEC54)."""
+    st = lega.stagione
+    q = st.quadro
+    if q is None or (st.finestra.meta and q.giornata != st.giornata):
+        q = st.quadro = quadro_scambi(lega, st.finestra.meta)
+    return q
 
 
 def affiatamento(lega, s):
@@ -605,24 +623,109 @@ def affiatamento(lega, s):
 
 
 def apri_finestra(lega, meta):
-    """LEG095: apre la finestra: scambi tra club del computer (al massimo uno per club), poi le proposte dei club del
-    computer all'utente."""
+    """LEG095: in estate apre la finestra: scambi tra club del computer (al massimo uno per club), poi le proposte dei
+    club del computer all'utente. A metà stagione la finestra della stagione è già aperta (DEC54): l'ultimo giro di
+    scambi del computer e di proposte all'utente, che restano fino al ritorno."""
     st = lega.stagione
-    massimo = sc.PROPOSTE_META if meta else sc.PROPOSTE_ESTATE
-    q = st.quadro = quadro_scambi(lega, meta)
-    st.finestra = sc.Finestra(massimo=massimo, meta=meta)
-    scontenti = {g.id for s in lega.squadre for g in s.rosa if g.cessione}
-    fatti = sc.tra_computer(q, lega.squadre, massimo)
-    st.conteggi["ceduti_scontenti"] = st.conteggi.get("ceduti_scontenti", 0) + sum(   # DEC45: per i controlli
-        1 for x in fatti for i in x["cede_da"] + x["cede_a"] if i in scontenti)
-    st.scambi += [("meta" if meta else "estate", x) for x in fatti]
-    st.finestra.computer = fatti
-    utenti = [s for s in lega.squadre if s.utente]
-    for u in utenti:
-        sc.proposte_all_utente(q, u, lega.squadre, st.finestra)
-    st.conteggi["scambi_meta" if meta else "scambi_estate"] = len(fatti)
+    if not meta or st.finestra is None or not st.finestra.aperta:
+        st.finestra = sc.Finestra(meta=meta)
+    st.quadro = quadro_scambi(lega, meta)
+    fatti = giro_computer(lega, sc.TENTATIVI_META if meta else sc.TENTATIVI_ESTATE, None, "meta" if meta else "estate")
+    for u in [s for s in lega.squadre if s.utente]:
+        sc.proposte_all_utente(st.quadro, u, lega.squadre, st.finestra, giornata=st.giornata if meta else None)
     if fatti:
         dopo_scambi(lega, estate=not meta)
+
+
+def apri_finestra_stagione(lega):
+    """DEC54: a inizio stagione si apre la finestra degli scambi della stagione, fino alla fine di metà stagione."""
+    st = lega.stagione
+    st.finestra = sc.Finestra(meta=True)
+    st.quadro = quadro_scambi(lega, True)
+
+
+def giro_computer(lega, massimo, chi, momento):
+    """LEG095, DEC54: un giro di scambi tra club del computer (tutti o solo quelli in «chi») nella finestra aperta,
+    al massimo uno scambio concluso per club nella finestra; li conta per momento: «estate», «meta» (l'ultimo giro di
+    metà stagione) o «stagione» (dopo una giornata). Restituisce gli scambi fatti."""
+    st = lega.stagione
+    f = st.finestra
+    scontenti = {g.id for s in lega.squadre for g in s.rosa if g.cessione}
+    fatti = sc.tra_computer(quadro_di(lega), lega.squadre, massimo, f.conclusi, chi)
+    st.conteggi["ceduti_scontenti"] = st.conteggi.get("ceduti_scontenti", 0) + sum(   # DEC45: per i controlli
+        1 for x in fatti for i in x["cede_da"] + x["cede_a"] if i in scontenti)
+    for x in fatti:
+        x["giornata"] = st.giornata
+    st.scambi += [(momento, x) for x in fatti]
+    f.computer += fatti
+    st.conteggi["scambi_" + momento] = st.conteggi.get("scambi_" + momento, 0) + len(fatti)
+    return fatti
+
+
+def mercato_giornata(lega):
+    """DEC54: dopo ogni giornata del girone d'andata, con la finestra della stagione aperta, le controproposte
+    scadono e le proposte ricevute dopo 3 giornate; ogni club del computer con probabilità 5% prova uno scambio con
+    gli altri e un club del computer a caso prova una proposta all'utente. Poi, finché mancano
+    almeno 10 giornate, le firme del computer per gli infortuni lunghi (LEG161)."""
+    st = lega.stagione
+    f = st.finestra
+    if f is not None and f.aperta and f.meta and st.giornata < meta(lega):
+        f.contro.clear()
+        f.ricevute = [p for p in f.ricevute
+                      if p.get("giornata") is None or st.giornata - p["giornata"] < sc.RICEVUTE_GIORNATE]
+        chi = [s for s in lega.squadre if not s.utente and lega.rnd.random() < sc.TENTATIVO_GIORNATA]
+        if chi and giro_computer(lega, 1, chi, "stagione"):
+            dopo_scambi(lega, estate=False)
+        for u in [s for s in lega.squadre if s.utente]:
+            sc.proposte_all_utente(quadro_di(lega), u, lega.squadre, f, tentativi=sc.PROVE_UTENTE_GIORNATA,
+                                   giornata=st.giornata)
+    if svincolati_aperti(lega):
+        firme_computer(lega)
+
+
+def svincolati_aperti(lega):
+    """DEC54: in stagione gli svincolati si firmano (e si taglia) da inizio stagione finché mancano almeno 10 giornate
+    alla fine della regular season."""
+    st = lega.stagione
+    if st is None or not st.calendario:
+        return False
+    return (NOMI_PASSI[lega.contesto.passo] in ("andata", "final_eight", "meta_stagione", "ritorno")
+            and len(st.calendario) - st.giornata >= mc.MANCANO_FIRME)
+
+
+def finestra_stagione(lega):
+    """DEC54: la finestra della stagione va aperta, da inizio stagione alla fine di metà stagione."""
+    st = lega.stagione
+    return (st is not None and bool(st.calendario)
+            and NOMI_PASSI[lega.contesto.passo] in ("andata", "final_eight", "meta_stagione"))
+
+
+def firme_computer(lega):
+    """LEG161: i club del computer con un giocatore della rotazione fuori almeno 15 partite cercano un sostituto tra
+    gli svincolati (una volta per infortunio)."""
+    st = lega.stagione
+    cx = lega.contesto
+    for s in lega.squadre:
+        if s.utente:
+            continue
+        rot = s.rotazione
+        dentro = {g.id for g, _ in rot.quintetto} | {g.id for g in rot.riserve}
+        lunghi = {g.id for g in s.rosa if g.salute.fuori >= mc.FUORI_LUNGO and g.id in dentro}
+        nuovi = lunghi - st.coperti
+        if not nuovi:
+            continue
+        st.coperti |= nuovi
+        esito = mc.firma_per_infortunio(s, lunghi, lega.liberi, lega.regole.tetto, cx.tetto, cx.riferimento, lega.rnd)
+        if esito is None:
+            continue
+        g, stipendio, tagliato = esito
+        lega.liberi.remove(g)
+        if tagliato is not None:
+            lega.liberi.append(tagliato)
+        st.firme_stagione.append((st.giornata, s.numero, g.id, stipendio, tagliato.id if tagliato else None))
+        st.conteggi["firme_stagione"] = st.conteggi.get("firme_stagione", 0) + 1
+        s.calcola_rotazione()
+        allinea_intesa(lega)
 
 
 def dopo_scambi(lega, estate):
@@ -676,13 +779,22 @@ def finestra_aperta(lega):
     return st.finestra
 
 
+def dopo_scambio_utente(lega):
+    """In stagione (DEC54) chi gioca la giornata dopo ha già rotazioni e intesa nuove; in estate si rifanno alla
+    chiusura della finestra."""
+    if lega.stagione.finestra.meta:
+        dopo_scambi(lega, estate=False)
+
+
 def proponi_scambio(lega, u, numero, cede, riceve, crediti_dati=0.0, crediti_chiesti=0.0):
     """LEG092-LEG095: proposta dell'utente u al club «numero»: id di giocatori e scelte che cede e che chiede, e
     crediti. Restituisce (accettata, motivo, controproposta come (cede, riceve) di id, o None)."""
     f = finestra_aperta(lega)
     s = lega.per_numero[numero]
-    accetta, motivo, contro = sc.proponi(lega.stagione.quadro, u, s, elementi(lega, u, cede, crediti_dati),
+    accetta, motivo, contro = sc.proponi(quadro_di(lega), u, s, elementi(lega, u, cede, crediti_dati),
                                          elementi(lega, s, riceve, crediti_chiesti), f)
+    if accetta:
+        dopo_scambio_utente(lega)
     if contro is not None:
         contro = ([x.id for x in contro[0]], [x.id for x in contro[1]])
     return accetta, motivo, contro
@@ -691,13 +803,17 @@ def proponi_scambio(lega, u, numero, cede, riceve, crediti_dati=0.0, crediti_chi
 def accetta_controproposta(lega, u, numero):
     """L'utente accetta la controproposta aperta del club «numero»."""
     f = finestra_aperta(lega)
-    return sc.accetta_controproposta(lega.stagione.quadro, u, lega.per_numero[numero], f)
+    fatto = sc.accetta_controproposta(quadro_di(lega), u, lega.per_numero[numero], f)
+    dopo_scambio_utente(lega)
+    return fatto
 
 
 def accetta_proposta(lega, u, indice):
     """L'utente accetta una delle proposte ricevute dai club del computer nella finestra."""
     f = finestra_aperta(lega)
-    return sc.accetta_ricevuta(lega.stagione.quadro, u, lega.per_numero, f, indice)
+    fatto = sc.accetta_ricevuta(quadro_di(lega), u, lega.per_numero, f, indice)
+    dopo_scambio_utente(lega)
+    return fatto
 
 
 def rinnovo_anticipato(lega, s, gid, conferma=True, anni=None):
@@ -761,6 +877,48 @@ def taglia(lega, s, gid):
     if g.squadra != s.numero:
         raise ValueError(f"non è nella rosa: {gid}")
     lega.liberi.append(club.taglia(s, g))
+
+
+def taglia_in_stagione(lega, s, gid):
+    """DEC54, LEG160: in stagione l'utente taglia finché si firmano svincolati, senza scendere sotto i 12 giocatori e
+    sotto i minimi di ruolo (fino all'estate nessuno completa la rosa); metà dello stipendio resta nel monte."""
+    g = lega.giocatori.get(gid)
+    if g is None or g.squadra != s.numero:
+        raise ValueError(f"non è nella rosa: {gid}")
+    if len(s.rosa) <= c.ROSA_MINIMA:
+        raise ValueError(f"In stagione la rosa non scende sotto i {c.ROSA_MINIMA} giocatori: firma prima qualcuno")
+    if s.conta(g.ruolo) <= c.MINIMI[g.ruolo]:
+        raise ValueError(f"In stagione servono almeno {c.MINIMI[g.ruolo]} giocatori del suo ruolo "
+                         f"({g.ruolo.lower()}): firma prima qualcuno")
+    taglia(lega, s, gid)
+    dopo_scambi(lega, estate=False)
+
+
+def firma_in_stagione(lega, s, gid, stipendio, anni=None):
+    """DEC54, LEG160: l'offerta dell'utente a uno svincolato in stagione, finché mancano almeno 10 giornate: firma
+    subito se lo stipendio arriva alla richiesta (5% in più per ogni offerta che ha già rifiutato in questa stagione)
+    e rispetta le regole del tetto; non torna chi ha lasciato il club troppo scontento (LEG153). Restituisce vero se
+    firma."""
+    g = lega.giocatori.get(gid)
+    if g is None or g.squadra is not None or g not in lega.liberi:
+        raise ValueError(f"non è svincolato: {gid}")
+    if stipendio < ct.MINIMO - 1e-9:
+        raise ValueError(f"lo stipendio minimo è {ct.MINIMO:g}".replace(".", ","))
+    if g.ex_squadra == s.numero and um.rifiuta(g.umore):
+        raise ValueError("è troppo scontento per tornare da voi")
+    massimo = ct.durata_massima(g.eta_effettiva)
+    anni = ct.durata(g.eta_effettiva) if anni is None else int(anni)
+    if not 1 <= anni <= massimo:
+        raise ValueError(f"alla sua età il contratto dura da 1 a {massimo} stagioni")
+    st, cx = lega.stagione, lega.contesto
+    rifiuti = st.rifiuti_svincolati.get(gid, 0)
+    if not mc.firma_in_stagione(g, s, stipendio, anni, lega.regole.tetto, cx.tetto, cx.riferimento, rifiuti):
+        st.rifiuti_svincolati[gid] = rifiuti + 1
+        return False
+    lega.liberi.remove(g)
+    st.conteggi["firme_stagione_utente"] = st.conteggi.get("firme_stagione_utente", 0) + 1
+    dopo_scambi(lega, estate=False)
+    return True
 
 
 # ---------------------------------------------------------------- tecnico, staff e club dell'utente (DEC31)
@@ -941,6 +1099,7 @@ def inizio(lega):
         s.morale = tt.MORALE_INIZIO
         if lega.regole.motore and not s.utente:
             s.mandato = mandato_computer(lega, s)
+    apri_finestra_stagione(lega)
 
 
 def gioca_giornate(lega, fino):
@@ -964,6 +1123,7 @@ def gioca_giornate(lega, fino):
         if lega.regole.motore:
             settimana(lega)
             umore_giornata(lega)
+        mercato_giornata(lega)
 
 
 def andata(lega):

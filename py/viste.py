@@ -58,6 +58,7 @@ TIPI_MOVIMENTO = ("draft", "firma", "rinnovo", "scambio", "taglio", "scadenza", 
 FASI_DRAFT = ("draft_iniziale", "draft")
 FASI_INIZIALI = ("tecnico_iniziale", "staff_iniziale", "draft_iniziale")   # prima del draft iniziale: il bacino
 FASI_MERCATO = ("svincolati", "completamento")
+FASI_STAGIONE = ("prestagione", "stagione", "final_eight", "meta", "playoff")   # come gioco.FASI_STAGIONE
 VOCI_CARRIERA = ("partite", "partenze") + sts.VOCI   # righe delle stagioni passate (gioco.Carriera.carriere)
 NOMI_PREMI = {"mvp": "MVP", "marcatore": "Miglior marcatore", "difensore": "Difensore dell'anno",
               "matricola": "Matricola dell'anno", "sesto_uomo": "Sesto uomo", "migliorato": "Giocatore più migliorato",
@@ -300,12 +301,30 @@ def richiesta(car, g, valore, rif=None):
     return ct.stipendio_mercato(valore + mc.valore_atteso(g) - g.valore, rif)
 
 
+def mercato_aperto(car):
+    """Svincolati da firmare: d'estate nel mercato e nel completamento, in stagione finché mancano almeno 10 giornate
+    (DEC54)."""
+    return car.fase in FASI_MERCATO or (car.fase in FASI_STAGIONE and sg.svincolati_aperti(car.lega))
+
+
+def rifiuti_stagione(car, g):
+    """LEG160: le offerte dell'utente che lo svincolato ha già rifiutato in questa stagione."""
+    st = car.lega.stagione
+    return st.rifiuti_svincolati.get(g.id, 0) if st is not None and car.fase in FASI_STAGIONE else 0
+
+
+def richiesta_offerta(car, g, valore):
+    """La richiesta stimata (LEG097), in stagione con il 5% in più per ogni offerta già rifiutata (LEG160)."""
+    return round(richiesta(car, g, valore) * (1 + mc.RIALZO_SVINCOLATO * rifiuti_stagione(car, g)), 2)
+
+
 def svincolato(car, g, valore):
-    """Lo svincolato per l'offerta dell'utente: richiesta stimata (LEG097), durata di mercato e massima (DEC41),
-    l'offerta fatta, i diritti Bird e cosa permettono (vincolo, DEC53), se l'utente è il suo club di prima e, in quel
-    caso, se è scontento (LEG153)."""
+    """Lo svincolato per l'offerta dell'utente: richiesta stimata (LEG097; in stagione con il 5% in più per ogni
+    offerta già rifiutata, LEG160), durata di mercato e massima (DEC41), l'offerta fatta, i diritti Bird e cosa
+    permettono (vincolo, DEC53), se l'utente è il suo club di prima e, in quel caso, se è scontento (LEG153)."""
     u = car.u
-    d = {"richiesta": richiesta(car, g, valore), "durata": ct.durata(g.eta_effettiva),
+    d = {"richiesta": richiesta_offerta(car, g, valore), "rifiuti": rifiuti_stagione(car, g),
+         "stagione": car.fase in FASI_STAGIONE, "durata": ct.durata(g.eta_effettiva),
          "massimo": ct.durata_massima(g.eta_effettiva), "offerta": u.offerte.get(g.id),
          "anni_offerta": u.durate.get(g.id), "bird": mc.bird(g, u), "vincolo": vincolo(car, g),
          "ex": g.ex_squadra == u.numero}
@@ -536,7 +555,7 @@ def scheda(car, id):
                                 for k, v in g.capacita_attuali(L.dati.formule).items()), key=lambda x: (-x[1], x[0]))
     if cn.vede_tendenze(con, g, mio):
         d["tendenze"] = {k: round(v) for k, v in g.tendenze_attuali().items()}
-    if g.squadra is None and not g.ritirato and car.fase in FASI_MERCATO:
+    if g.squadra is None and not g.ritirato and mercato_aperto(car):
         d["svincolato"] = svincolato(car, g, valore)
     if car.fase in FASI_DRAFT:
         dr = draft_in_corso(car)
@@ -1299,13 +1318,13 @@ def elenco(car, pos=None, ruolo=None, testo=None, ordine="stima"):
     if car.fase in FASI_DRAFT or car.fase in FASI_INIZIALI:
         tipo = "draft"
         fonte = d.candidati.rimasti() if d is not None else list(L.inizio.get("bacino", ()))
-    elif car.fase in FASI_MERCATO:
+    elif mercato_aperto(car):
         tipo = "svincolati"
         fonte = list(L.liberi)
     else:
         return {"tipo": None, "giocatori": [], "totale": 0}
     scelti = filtra(car, fonte, pos, ruolo, testo)
-    prezzi = {g.id: richiesta(car, g, s[0]) for g, s in scelti} if tipo == "svincolati" else None
+    prezzi = {g.id: richiesta_offerta(car, g, s[0]) for g, s in scelti} if tipo == "svincolati" else None
     ordina(scelti, ordine, prezzi)
     turno = d is not None and not d.finito and car.tocca_utente(d)
     indice = indice_simili(car) if tipo == "draft" else None
@@ -1327,14 +1346,15 @@ def elenco(car, pos=None, ruolo=None, testo=None, ordine="stima"):
 def mercato_cerca(car, ruolo=None, pos=None, eta_max=None, stima_min=None, club=None, prezzo_max=None, testo=None,
                   ordine="stima"):
     """Cerca nella lega: i giocatori degli altri club (club = numero) e gli svincolati (club = 0), o tutti (club
-    vuoto). Il prezzo è lo stipendio, per gli svincolati la richiesta stimata (LEG097)."""
+    vuoto). Il prezzo è lo stipendio, per gli svincolati la richiesta stimata (LEG097; in stagione con i rifiuti,
+    LEG160)."""
     L = car.lega
     club = numero(club, "Club") if club not in (None, "") else None
     fonte = [g for s in L.squadre if s.numero != car.numero and club in (None, s.numero) for g in s.rosa]
     if club in (None, 0):
         fonte += L.liberi
     scelti = filtra(car, fonte, pos, ruolo, testo, eta_max, stima_min)
-    prezzi = {g.id: round(g.contratto.stipendio, 2) if g.contratto is not None else richiesta(car, g, s[0])
+    prezzi = {g.id: round(g.contratto.stipendio, 2) if g.contratto is not None else richiesta_offerta(car, g, s[0])
               for g, s in scelti}
     if prezzo_max not in (None, ""):
         try:
@@ -1392,7 +1412,7 @@ def anteprima_scambio(car, club, dai=(), ricevi=()):
             "monte": [round(monte, 2), round(monte - sc.stipendi(cede_u) + sc.stipendi(cede_s), 2)],
             "tetto": tetto(L), "soglia_tassa": soglia(L), "rosa": [len(u.rosa), len(dopo)],
             "ruoli": {r: sum(1 for g in dopo if g.ruolo == r) for r in c.RUOLI},
-            "forza": [forza(u.rosa), forza(dopo)], "rimaste": f.rimaste(s.numero)}
+            "forza": [forza(u.rosa), forza(dopo)], "rifiuti": f.rifiuti.get(s.numero, 0), "rialzo": sc.RIALZO}
 
 
 def movimenti(car, club=None, stagione=None, tipo=None):
@@ -1563,24 +1583,27 @@ def prossima_classe(car):
 
 
 def lotteria(car):
-    """La lotteria del draft (LEG022): le 14 peggiori fuori dai playoff con i pesi e la probabilità della prima scelta
-    (provvisoria finché i playoff non sono decisi), poi le estratte e l'ordine del primo giro."""
+    """La lotteria del draft (LEG022) nel formato della carriera (DEC56): chi è in lotteria fuori dai playoff con i
+    pesi e la probabilità della prima scelta (provvisoria finché i playoff non sono decisi), poi le estratte e
+    l'ordine del primo giro."""
     L = car.lega
     st = L.stagione
-    if not L.regole.lotteria:
-        return {"attiva": False}
+    modo = draft.modo_lotteria(L.regole.lotteria)
+    if modo == draft.NESSUNA:
+        return {"attiva": False, "modo": modo, "nome": draft.NOMI_LOTTERIE[modo]}
     if st is None:
-        return {"attiva": True, "partecipanti": [], "estratte": [], "provvisoria": True}
+        return {"attiva": True, "modo": modo, "nome": draft.NOMI_LOTTERIE[modo], "partecipanti": [], "estratte": [],
+                "provvisoria": True}
     numeri = [s.numero for s in L.squadre]
     ordine = list(st.classifica) or sorted(numeri, key=lambda k: (st.provvisoria.get(k, len(numeri)), k))
     definitiva = bool(st.playoff)
     ai_playoff = ({s.alta for s in st.playoff[0]} | {s.bassa for s in st.playoff[0]} if definitiva
                   else set(ordine[:sg.formato(L).qualificate]))
     fuori = [k for k in reversed(ordine) if k not in ai_playoff]
-    partecipanti = fuori[:len(draft.LOTTERIA_PESI)]
-    pesi = draft.LOTTERIA_PESI[:len(partecipanti)]
-    totale = sum(pesi)
-    return {"attiva": True, "provvisoria": not definitiva, "scelte": draft.LOTTERIA_SCELTE,
+    partecipanti, pesi, estratte = draft.lotteria_di(modo, fuori)
+    totale = sum(pesi) or 1
+    return {"attiva": True, "modo": modo, "nome": draft.NOMI_LOTTERIE[modo], "provvisoria": not definitiva,
+            "scelte": estratte,
             "partecipanti": [{"club": club(car, k), "peso": w, "probabilita": round(100.0 * w / totale, 1)}
                              for k, w in zip(partecipanti, pesi)],
             "estratte": [club(car, k) for k in st.estratte],

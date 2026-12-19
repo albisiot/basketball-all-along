@@ -30,7 +30,7 @@ import tecnici as tc
 class Regole:
     """Impostazioni della carriera, scelte all'inizio e mai cambiate."""
     squadre: int = c.SQUADRE_BASE
-    lotteria: bool = True
+    lotteria: str = draft.MODERNA  # formato della lotteria del draft (LEG022, DEC56); vero/falso valgono moderna/nessuna
     giri_annuali: int = 2
     livello: str = "Normale"     # difficoltà: competenza media dei direttori del computer
     motore: bool = False         # partite giocate dal motore; False = risultati estratti dalla forza (LEG018)
@@ -41,6 +41,7 @@ class Regole:
     play_in: bool = True         # gli ultimi due posti dei playoff si giocano nel play-in (LEG008, DEC51)
 
     def __post_init__(self):
+        object.__setattr__(self, "lotteria", draft.modo_lotteria(self.lotteria))
         if not c.SQUADRE_MINIME <= self.squadre <= c.SQUADRE_MASSIME:
             raise ValueError(f"squadre: da {c.SQUADRE_MINIME} a {c.SQUADRE_MASSIME}")
         if self.livello not in dr.LIVELLI:
@@ -145,9 +146,12 @@ class Stagione:
     fattori: dict = field(default_factory=dict)       # id → (crescita, declino) dell'allenamento (LEG075-LEG076)
     imparate: list = field(default_factory=list)      # (squadra, id, tipo, posizione o punti di TR3) (LEG076)
     tasse: dict = field(default_factory=dict)         # numero → (tassa dovuta, crediti mancanti) a inizio stagione
-    finestra: object = None                           # scambi.Finestra aperta (metà stagione o estate), o None
+    finestra: object = None                           # scambi.Finestra aperta (della stagione o d'estate), o None
     quadro: object = None                             # scambi.Quadro della finestra aperta
     scambi: list = field(default_factory=list)        # (momento, scambio tra club del computer) (LEG095)
+    rifiuti_svincolati: dict = field(default_factory=dict)   # id → offerte dell'utente rifiutate in stagione (LEG160)
+    coperti: set = field(default_factory=set)         # id degli infortunati per cui il computer ha cercato un sostituto
+    firme_stagione: list = field(default_factory=list)   # (giornata, club, id, stipendio, tagliato) del computer (LEG161)
     matricole: set = field(default_factory=set)       # id scelti nel draft annuale della stagione prima
     valutazioni_prima: dict = None                    # id → valutazione media della regular season prima (LEG120)
     premi: dict = field(default_factory=dict)

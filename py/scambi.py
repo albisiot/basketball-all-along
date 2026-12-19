@@ -2,13 +2,15 @@
 al posto dell'undici, la regola del 125%, la tassa di lusso, i diritti Bird che passano con il giocatore e la
 lotteria nel valore delle scelte.
 
-- Finestre: in estate tra draft e svincolati (3 proposte per club), a metà stagione (2 proposte).
+- Finestre: in estate tra draft e svincolati; in stagione da inizio stagione alla fine di metà stagione, con un
+  giro di scambi tra club del computer a ogni giornata e l'ultimo a metà stagione (DEC54). L'utente propone quanto
+  vuole (DEC55).
 - Elementi: giocatori sotto contratto, scelte del prossimo draft (club.Scelta), crediti della cassa (Crediti).
 - Il club del computer valuta lo scambio come cambiamento della propria squadra secondo il suo orizzonte, con le
   sue stime per i giocatori degli altri (club.stima) e senza errori per i propri (DEC34): forza della rotazione, un
   poco la panchina, lo spazio nel tetto, la tassa, i crediti e il costo d'inserimento dei nuovi. Chi arriva da un
   altro club vale un po' meno, secondo l'incertezza (DEC30). Accetta se guadagna almeno la soglia (più il rialzo per
-  ogni rifiuto già dato a quel club nella finestra) e se, secondo lui, l'altro non guadagna di più. Le stime sono
+  ogni rifiuto già dato all'utente nella finestra, DEC55) e se, secondo lui, l'altro non guadagna di più. Le stime sono
   fisse per club e giocatore: la stessa proposta riceve la stessa risposta.
 - Tutto quello che serve alle valutazioni (modo e valore del tetto, RIF, cassa, scelte previste, inserimento,
   assenze, caso) sta in un Quadro, preparato da stagione.py per ogni finestra.
@@ -31,20 +33,23 @@ import umore as um
 # LEG092: finestre e regole
 MASSIMO_PER_PARTE = 3
 MASSIMO_SCELTE = 2
-PROPOSTE_ESTATE = 3
-PROPOSTE_META = 2
+TENTATIVI_ESTATE = 3       # proposte che ogni club del computer prova agli altri all'apertura della finestra estiva
+TENTATIVI_META = 2         # e nell'ultimo giro di metà stagione
 RICEVUTE_MASSIME = 3       # proposte del computer all'utente aperte in una finestra, una per club
+# DEC54: in stagione, dopo ogni giornata fino a metà campionato
+TENTATIVO_GIORNATA = 0.05  # probabilità che un club del computer provi uno scambio con gli altri
+PROVE_UTENTE_GIORNATA = 1  # club del computer, a caso, che dopo ogni giornata provano una proposta all'utente
+RICEVUTE_GIORNATE = 3      # in stagione una proposta ricevuta vale per 3 giornate
 PASSO_CREDITI = 0.5        # i crediti si arrotondano a questo passo
 # LEG093: valutazione
 SOGLIA = 0.2               # punti di forza che il club del computer vuole guadagnare
-RIALZO = 0.2               # in più per ogni rifiuto già dato a quel club nella finestra
+RIALZO = 0.05              # DEC55: in più per ogni rifiuto già dato all'utente da quel club nella finestra
 PESO_PANCHINA = 0.1
 PANCHINA = 4               # i migliori fuori dalla rotazione che contano
 RIMPIAZZO = 10.0           # una riserva vale per quanto supera RIF meno questi punti
 PESO_SPAZIO = 0.03         # punti per credito liberato nel tetto
 INSERIMENTO = 0.06         # punti per giocatore nuovo della rotazione, per punto di affiatamento sopra il riferimento
 AFFIATAMENTO_RIF = 55.0
-FRAZIONE_META = 0.5        # a metà stagione l'inserimento costa per mezza stagione
 # LEG094: valore della scelta numero k: giocatore atteso a − b·ln k con crescita che manca d (misurati sui draft
 # annuali del basket, 4 leghe × 10 stagioni, dicembre 2026: scelta 1 circa 64, 24 circa 46, 48 circa 40)
 SCELTA_VALORE = (71.6, 8.2)
@@ -86,24 +91,23 @@ class Quadro:
     previsti: dict = field(default_factory=dict)  # (origine, giro) → numero di scelta atteso
     inserimento: dict = field(default_factory=dict)   # numero del club → costo per giocatore nuovo della rotazione
     assenze: dict = field(default_factory=dict)   # id → parte del resto della stagione che salterà
-    meta: bool = False
+    meta: bool = False                            # finestra della stagione in corso (DEC54)
+    giornata: int = -1                            # giornata in cui è stato preparato
 
 
 @dataclass
 class Finestra:
-    """Stato di una finestra di scambi: proposte e rifiuti per club, proposte ricevute dall'utente, esiti."""
-    massimo: int = PROPOSTE_ESTATE
+    """Stato di una finestra di scambi: proposte e rifiuti per club, proposte ricevute dall'utente, esiti. meta: la
+    finestra della stagione in corso (DEC54), da inizio stagione alla fine di metà stagione."""
     meta: bool = False
-    proposte: dict = field(default_factory=dict)   # club → proposte dell'utente
+    proposte: dict = field(default_factory=dict)   # club → proposte dell'utente (senza limite, DEC55)
     rifiuti: dict = field(default_factory=dict)    # club → rifiuti già dati all'utente
     esiti: list = field(default_factory=list)
-    ricevute: list = field(default_factory=list)   # {club, cede_u, cede_s}: proposte del computer all'utente
+    ricevute: list = field(default_factory=list)   # {club, cede_u, cede_s, giornata}: proposte del computer all'utente
     contro: dict = field(default_factory=dict)     # club → (cede_u, cede_s): controproposta aperta
     computer: list = field(default_factory=list)   # scambi tra club del computer
+    conclusi: set = field(default_factory=set)     # club del computer che hanno già concluso uno scambio tra loro
     aperta: bool = True
-
-    def rimaste(self, numero):
-        return self.massimo - self.proposte.get(numero, 0)
 
 
 # ---------------------------------------------------------------- elementi
@@ -151,6 +155,8 @@ def attese_lotteria(pesi, estratte):
     """Numero di scelta atteso di ogni partecipante alla lotteria (in ordine dal peggiore), con le prime «estratte»
     scelte estratte con quei pesi (tupla) e le altre in ordine. Si calcola una volta sola per pesi."""
     n = len(pesi)
+    if estratte >= n and len(set(pesi)) <= 1:     # 1985 (DEC56): tutte uguali, tutto l'ordine estratto
+        return ((n + 1) / 2,) * n
     attese = [0.0] * n
 
     def giro(rimasti, presi, p):
@@ -168,20 +174,19 @@ def attese_lotteria(pesi, estratte):
 
 
 def prevedi(squadre, giri, lotteria, classifica=None, qualificate=None):
-    """LEG094: numero di scelta atteso di ogni scelta: in estate dalla forza delle rose (la più debole sceglie prima),
-    a metà stagione dalla classifica parziale (squadre dalla prima all'ultima); al primo giro con la lotteria tra le
-    14 peggiori fuori dai playoff (qualificate: le squadre ai playoff, DEC51; None = secondo il numero di squadre).
-    Restituisce {(origine, giro): numero atteso}."""
+    """LEG094: numero di scelta atteso di ogni scelta: in estate e a inizio stagione dalla forza delle rose (la più
+    debole sceglie prima), in stagione dalla classifica (squadre dalla prima all'ultima); al primo giro con la
+    lotteria del formato della carriera (DEC56) tra chi è fuori dai playoff (qualificate: le squadre ai playoff,
+    DEC51; None = secondo il numero di squadre). Restituisce {(origine, giro): numero atteso}."""
     n = len(squadre)
     ordine = (sorted(squadre, key=lambda s: (s.forza(), s.numero)) if classifica is None
               else list(classifica)[::-1])
     base = {s.numero: i for i, s in enumerate(ordine, start=1)}
     primo = dict(base)
-    if lotteria:
-        dentro = qualificate or cal.formato(n).qualificate
-        fuori = ordine[:max(0, n - dentro)]      # chi resta fuori dai playoff va in lotteria
-        partecipanti = fuori[:len(draft.LOTTERIA_PESI)]
-        attese = attese_lotteria(tuple(draft.LOTTERIA_PESI[:len(partecipanti)]), draft.LOTTERIA_SCELTE)
+    dentro = qualificate or cal.formato(n).qualificate
+    partecipanti, pesi, estratte = draft.lotteria_di(lotteria, ordine[:max(0, n - dentro)])
+    if partecipanti:
+        attese = attese_lotteria(pesi, estratte)
         primo.update({s.numero: k for s, k in zip(partecipanti, attese)})
     return {(s.numero, g): (primo[s.numero] if g == 1 else (g - 1) * n + base[s.numero])
             for s in squadre for g in range(1, giri + 1)}
@@ -538,15 +543,16 @@ def guadagno_vero(q, s, o, cede_s, cede_o):
     return guadagno(Rosa(q, s, veri), cede_s, cede_o)[0]
 
 
-def tra_computer(q, squadre, massimo):
-    """LEG095: ogni club del computer, in ordine casuale, propone fino a «massimo» scambi agli altri club del
-    computer; al massimo uno scambio concluso per club. Restituisce gli scambi fatti con, per i controlli, il guadagno
-    di ognuno secondo le proprie stime e secondo i valori veri (niente scambi a senso unico) e il cambio della forza
-    vera delle due rotazioni."""
+def tra_computer(q, squadre, massimo, conclusi=None, chi=None):
+    """LEG095: ogni club del computer (o solo quelli in «chi»), in ordine casuale, propone fino a «massimo» scambi
+    agli altri club del computer; al massimo uno scambio concluso per club nella finestra («conclusi», che si
+    aggiorna, DEC54). Restituisce gli scambi fatti con, per i controlli, il guadagno di ognuno secondo le proprie
+    stime e secondo i valori veri (niente scambi a senso unico) e il cambio della forza vera delle due rotazioni."""
     club_ia = [s for s in squadre if not s.utente]
-    ordine = list(club_ia)
+    ordine = list(club_ia) if chi is None else [s for s in club_ia if s in chi]
     q.rnd.shuffle(ordine)
-    conclusi, fatti = set(), []
+    conclusi = set() if conclusi is None else conclusi
+    fatti = []
     for s in ordine:
         if s.numero in conclusi:
             continue
@@ -580,11 +586,14 @@ def stima_pubblica(q, o, x):
     return club.stima_pubblica(x)
 
 
-def proposte_all_utente(q, u, squadre, finestra, quante=RICEVUTE_MASSIME):
+def proposte_all_utente(q, u, squadre, finestra, quante=RICEVUTE_MASSIME, tentativi=None, giornata=None):
     """LEG095: club del computer in ordine casuale propongono all'utente scambi buoni per loro che, secondo la stima
-    pubblica, l'utente potrebbe accettare: fino a 3 proposte aperte, una per club, ognuna per un giocatore diverso."""
+    pubblica, l'utente potrebbe accettare: fino a 3 proposte aperte, una per club, ognuna per un giocatore diverso.
+    In stagione provano solo «tentativi» club e la proposta ricorda la giornata (DEC54)."""
     altri = [s for s in squadre if s is not u and not s.utente]
     q.rnd.shuffle(altri)
+    if tentativi is not None:
+        altri = altri[:tentativi]
     chiesti = {x.id for p in finestra.ricevute for x in p["cede_u"]}
     for s in altri:
         if len(finestra.ricevute) >= quante:
@@ -595,7 +604,7 @@ def proposte_all_utente(q, u, squadre, finestra, quante=RICEVUTE_MASSIME):
         if p is not None:
             _, cede_s, cede_u, _, _ = p
             chiesti.update(x.id for x in cede_u)
-            finestra.ricevute.append({"club": s.numero, "cede_u": cede_u, "cede_s": cede_s})
+            finestra.ricevute.append({"club": s.numero, "cede_u": cede_u, "cede_s": cede_s, "giornata": giornata})
 
 
 # ---------------------------------------------------------------- l'utente (LEG095)
@@ -607,8 +616,6 @@ def proponi(q, u, s, cede_u, cede_s, finestra):
         raise ValueError("La finestra degli scambi è chiusa")
     if s.utente or s is u:
         raise ValueError("Si propone a un club del computer")
-    if finestra.rimaste(s.numero) <= 0:
-        raise ValueError("Proposte finite con questo club in questa finestra")
     problemi = ostacoli(q, u, s, cede_u, cede_s)
     if problemi:
         raise ValueError("; ".join(problemi))

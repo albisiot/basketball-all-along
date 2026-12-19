@@ -34,6 +34,11 @@ RUMORE = 0.3
 # LEG089: taglio del computer per far posto a uno svincolato
 SCARTO_TAGLIO = 5.0         # lo svincolato deve valere almeno tanto più del tagliato, secondo il club
 TAGLI_SESSIONE = 1
+# DEC54: svincolati in stagione
+MANCANO_FIRME = 10          # si firma finché mancano almeno 10 giornate alla fine della regular season
+RIALZO_SVINCOLATO = 0.05    # ogni offerta rifiutata alza del 5% la richiesta di quel giocatore fino a fine stagione
+FUORI_LUNGO = 15            # il computer cerca un sostituto per chi della rotazione è fuori almeno 15 partite
+CONSIDERATI_STAGIONE = 40   # gli svincolati migliori per stima pubblica che il computer esamina in stagione
 EPS = 1e-9
 
 
@@ -246,22 +251,25 @@ def contratto_esordiente(g, s, numero, totale):
 
 
 class _Club:
-    """Quello che un club sa di sé durante la sessione degli svincolati: stime, rotazione, forza vera."""
+    """Quello che un club sa di sé durante la sessione degli svincolati: stime, rotazione, forza vera. In stagione
+    (DEC54) la rotazione si fa senza gli «assenti» (gli infortunati lunghi), che non si tagliano."""
 
-    def __init__(self, s, rnd):
-        self.s, self.rnd = s, rnd
+    def __init__(self, s, rnd, assenti=frozenset()):
+        self.s, self.rnd, self.assenti = s, rnd, frozenset(assenti)
         self.aggiorna()
 
     def aggiorna(self):
         s = self.s
         self.valori = {g.id: club.stima_attuale(s, g, self.rnd) for g in s.rosa}
-        self.rotatore = c.Rotatore(s.rosa, self.valori)
+        self.rotatore = c.Rotatore([g for g in s.rosa if g.id not in self.assenti] if self.assenti else s.rosa,
+                                   self.valori)
         self.rotazione = rot = self.rotatore.rotazione()
         # chi non vale più del più debole della rotazione (nel suo posto) non ci entra: niente rotazione da rifare
         nei_posti = [self.valori[g.id] + c.scarto_posizione(g.posizione, g.secondarie, p) for g, p in rot.quintetto]
         piena = len(rot.quintetto) + len(rot.riserve) == len(c.MINUTI_QUINTETTO) + len(c.MINUTI_RISERVE)
         self.soglia = min(nei_posti + [self.valori[g.id] for g in rot.riserve]) if piena else -math.inf
-        self.dentro = {g.id for g, _ in self.rotazione.quintetto} | {g.id for g in self.rotazione.riserve}
+        self.dentro = ({g.id for g, _ in self.rotazione.quintetto} | {g.id for g in self.rotazione.riserve}
+                       | self.assenti)
         self.forza = c.rotazione(s.rosa, lambda g: g.valore).forza
         self.copertura = s.copertura()
 
@@ -423,6 +431,60 @@ def svincolati(squadre, liberi, modo, valore_tetto, rif, rnd, conteggi):
         s.offerte.clear()
         s.durate.clear()
     return [g for g in liberi if g.id not in firmati] + tagliati
+
+
+def richiesta_stagione(g, rif, rifiuti):
+    """DEC54, LEG160: in stagione lo svincolato chiede lo stipendio di mercato, 5% in più per ogni offerta che ha già
+    rifiutato in questa stagione."""
+    return round(richiesta(g, rif) * (1 + RIALZO_SVINCOLATO * rifiuti), 2)
+
+
+def firma_in_stagione(g, s, stipendio, anni, modo, valore_tetto, rif, rifiuti):
+    """DEC54, LEG160: l'offerta dell'utente a uno svincolato in stagione: se lo stipendio arriva alla richiesta e
+    rispetta le regole del tetto (con i diritti Bird se li ha, sopra il tetto con NBA leggero il minimo) firma subito.
+    Solleva ValueError se l'offerta non si può fare; restituisce vero se firma, falso se rifiuta."""
+    if len(s.rosa) >= c.ROSA_MASSIMA:
+        raise ValueError(f"La rosa è già di {c.ROSA_MASSIMA} giocatori: taglia qualcuno per fargli posto")
+    ecc = eccezione(g, s)
+    if not ct.firma_ammessa(modo, valore_tetto, s.monte(), stipendio, ecc):
+        raise ValueError("Lo stipendio non entra nelle regole del tetto ingaggi" +
+                         (": sopra il tetto puoi offrire solo il minimo" if modo == ct.NBA and ecc is None else ""))
+    if stipendio < richiesta_stagione(g, rif, rifiuti) - EPS:
+        return False
+    sopra = s.monte() + stipendio > valore_tetto + EPS
+    firma(g, s, ct.Contratto(stipendio=round(stipendio, 2), durata=anni, anni=anni, bird=sopra and ecc == ct.BIRD,
+                             minimo=stipendio <= ct.MINIMO + EPS))
+    return True
+
+
+def firma_per_infortunio(s, assenti, liberi, modo, valore_tetto, rif, rnd):
+    """DEC54, LEG161: in stagione un club del computer con giocatori della rotazione fuori a lungo («assenti») cerca
+    tra i 40 svincolati migliori per stima pubblica chi entrerebbe nella sua rotazione senza di loro: gli offre quello
+    che offrirebbe d'estate (LEG088, con il taglio di una riserva se la rosa è piena) e, se l'offerta arriva alla
+    richiesta, firma il migliore secondo le sue stime per una stagione. Restituisce (giocatore, stipendio, tagliato)
+    o None."""
+    stato = _Club(s, rnd, assenti)
+    candidati = sorted(liberi, key=lambda g: (-club.stima_pubblica(g), g.id))[:CONSIDERATI_STAGIONE]
+    migliore = None
+    for g in candidati:
+        if g.ex_squadra == s.numero and um.fedelta(g.umore) is None:   # LEG153: non torna da chi ha lasciato scontento
+            continue
+        v = club.stima_attuale(s, g, rnd)
+        if migliore is not None and v <= migliore[0]:
+            continue
+        rich = richiesta(g, rif)
+        o = offerta_computer(stato, g, rich, modo, valore_tetto, {})
+        if o is None or o[0] < rich - EPS or not ruolo_promesso(stato, g, v)[0]:
+            continue
+        migliore = (v, g, o)
+    if migliore is None:
+        return None
+    _, g, (offerta, _, _, taglio, ecc) = migliore
+    if taglio is not None:
+        club.taglia(s, taglio)
+    firma(g, s, ct.Contratto(stipendio=offerta, durata=1, anni=1, bird=ecc == ct.BIRD,
+                             minimo=offerta <= ct.MINIMO + EPS))
+    return g, offerta, taglio
 
 
 def completa_contratti(squadre):

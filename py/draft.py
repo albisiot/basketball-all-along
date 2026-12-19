@@ -19,9 +19,19 @@ ETA_BACINO = (19, 34, 26)          # minimo, massimo, moda
 ETA_CLASSE = (18, 22, 19)
 CANDIDATI_PER_SCELTA = 2           # classe = giri × squadre × 2
 CANDIDATI_PER_POSIZIONE = 6
-# LEG022: lotteria per le prime 4 scelte tra le 14 peggiori fuori dai playoff
+# LEG022, DEC56: formati della lotteria, scelti a inizio carriera. Moderna (NBA dal 2019): prime 4 scelte tra le 14
+# peggiori fuori dai playoff; 1994 (NBA 1994-2018, pesi su 1000): prime 3 scelte tra le 14 peggiori; 1985: tutte le
+# squadre fuori dai playoff con la stessa probabilità, tutto il loro ordine estratto; nessuna: ordine inverso.
 LOTTERIA_PESI = (14, 14, 14, 12.5, 10.5, 9, 7.5, 6, 4.5, 3, 2, 1.5, 1, 0.5)
 LOTTERIA_SCELTE = 4
+MODERNA, NOVANTAQUATTRO, OTTANTACINQUE, NESSUNA = "moderna", "1994", "1985", "nessuna"
+LOTTERIE = {
+    MODERNA: (LOTTERIA_PESI, LOTTERIA_SCELTE),
+    NOVANTAQUATTRO: ((250, 199, 156, 119, 88, 63, 43, 28, 17, 11, 8, 7, 6, 5), 3),
+    OTTANTACINQUE: (None, None),
+}
+NOMI_LOTTERIE = {MODERNA: "Moderna (NBA dal 2019)", NOVANTAQUATTRO: "1994–2018", OTTANTACINQUE: "1985",
+                 NESSUNA: "Nessuna"}
 
 
 def estrai_bacino(giocatori, rnd):
@@ -208,18 +218,42 @@ def nuove_scelte(squadre, giri):
         s.scelte = [club.Scelta(s.numero, giro) for giro in range(1, giri + 1)]
 
 
+def modo_lotteria(valore):
+    """Il formato della lotteria (DEC56); nei salvataggi di prima vero vale moderna e falso nessuna."""
+    if valore is True:
+        return MODERNA
+    if valore in (False, None, ""):
+        return NESSUNA
+    if valore not in NOMI_LOTTERIE:
+        raise ValueError(f"lotteria sconosciuta: {valore}")
+    return valore
+
+
+def lotteria_di(modo, fuori):
+    """LEG022, DEC56: chi va in lotteria (fuori: chi è fuori dai playoff, dal peggiore), con quali pesi e quante
+    scelte si estraggono: (partecipanti, pesi, estratte). Senza lotteria nessun partecipante."""
+    modo = modo_lotteria(modo)
+    if modo == NESSUNA:
+        return [], (), 0
+    pesi, estratte = LOTTERIE[modo]
+    if pesi is None:                        # 1985: tutte uguali, tutto l'ordine estratto
+        return list(fuori), (1,) * len(fuori), len(fuori)
+    partecipanti = list(fuori[:len(pesi)])
+    return partecipanti, tuple(pesi[:len(partecipanti)]), min(estratte, len(partecipanti))
+
+
 def ordine_annuale(classifica, ai_playoff, lotteria, rnd):
     """LEG022: prima chi è fuori dai playoff in ordine inverso di classifica, poi chi c'è in ordine inverso di regular
-    season; le prime 4 scelte del primo giro a lotteria tra le 14 peggiori fuori dai playoff. Il secondo giro va in
-    ordine inverso, senza lotteria. Restituisce (primo giro, secondo giro, estratte)."""
+    season; le prime scelte del primo giro a lotteria tra chi è fuori dai playoff, secondo il formato (DEC56). Il
+    secondo giro va in ordine inverso, senza lotteria. Restituisce (primo giro, secondo giro, estratte)."""
     fuori = [s for s in classifica[::-1] if s.numero not in ai_playoff]
     dentro = [s for s in classifica[::-1] if s.numero in ai_playoff]
     base = fuori + dentro
     estratte = []
-    if lotteria:
-        partecipanti = fuori[:len(LOTTERIA_PESI)]
-        pesi = list(LOTTERIA_PESI[:len(partecipanti)])
-        for _ in range(min(LOTTERIA_SCELTE, len(partecipanti))):
+    partecipanti, pesi, quante = lotteria_di(lotteria, fuori)
+    if partecipanti:
+        pesi = list(pesi)
+        for _ in range(quante):
             i = rnd.choices(range(len(partecipanti)), weights=pesi)[0]
             estratte.append(partecipanti.pop(i))
             pesi.pop(i)
