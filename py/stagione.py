@@ -15,6 +15,7 @@ rinnovi e offerte: le funzioni dell'utente stanno nelle sezioni di ogni sistema.
 Le funzioni che riassumono la stagione (riassunto) non applicano regole. In una carriera con l'utente ogni gara lascia
 il suo dettaglio per l'app (registra_gara, DEC32); la simulazione senza utente non ne tiene.
 """
+import math
 import statistics
 
 import albo
@@ -74,7 +75,8 @@ def tagli(lega):
 
 
 def meta(lega):
-    """Giornate del girone d'andata: n − 1, o n con un numero dispari di squadre (DEC35)."""
+    """Giornate della prima metà della regular season: con due incontri il girone d'andata, n − 1 giornate (n con un
+    numero dispari di squadre, DEC35); con 3 o 4 incontri (DEC60) la metà delle giornate, per difetto."""
     return len(lega.stagione.calendario) // 2
 
 
@@ -86,9 +88,14 @@ def giocate(lega, k):
     return sum(1 for g in st.calendario[:st.giornata] for coppia in g if k in coppia)
 
 
+def gironi(lega):
+    """DEC60: incontri tra due club in regular season (2 nelle carriere di prima)."""
+    return getattr(lega.regole, "gironi", 2)
+
+
 def mancano(lega, k):
-    """Gare di regular season che restano al club k: 2(n − 1) in tutto."""
-    return 2 * (len(lega.squadre) - 1) - giocate(lega, k)
+    """Gare di regular season che restano al club k: gironi·(n − 1) in tutto (DEC60)."""
+    return gironi(lega) * (len(lega.squadre) - 1) - giocate(lega, k)
 
 
 def forze(lega):
@@ -583,7 +590,6 @@ def quadro_scambi(lega, meta):
     stagione che resta, diviso l'orizzonte del direttore) e assenze per infortunio. meta: la finestra della stagione
     in corso. Il quadro ricorda la giornata."""
     st = lega.stagione
-    n = len(lega.squadre)
     gare = len(st.calendario)
     classifica = None
     if meta:
@@ -594,15 +600,44 @@ def quadro_scambi(lega, meta):
         classifica = [lega.per_numero[k] for k in ordine] if ordine else None
     else:
         rimaste, frazione, pausa = gare, 1.0, sl.PAUSA_ESTIVA
-    previsti = sc.prevedi(lega.squadre, lega.regole.giri_annuali, lega.regole.lotteria, classifica,
-                          formato(lega).qualificate)
     inserimento = {s.numero: sc.INSERIMENTO * max(0.0, affiatamento(lega, s) - sc.AFFIATAMENTO_RIF) * frazione
                    / sc.orizzonte(s) for s in lega.squadre}
     assenze = {g.id: min(1.0, (g.salute.fuori - pausa) / rimaste) for s in lega.squadre for g in s.rosa
                if g.salute.fuori > pausa}
+    return quadro_scelte(lega, classifica, frazione, inserimento=inserimento, assenze=assenze, meta=meta)
+
+
+def quadro_scelte(lega, classifica=None, frazione=1.0, **altro):
+    """LEG094 (DEC57): il quadro con quello che serve al valore delle scelte: posto atteso di ogni club (dalla forza
+    delle rose o dalla classifica), deviazione 0,2·n·√frazione per il prossimo draft, lotteria, squadre ai playoff,
+    giri e prossimo draft. Le letture lo usano anche a finestra chiusa, per il numero di scelta atteso."""
+    st = lega.stagione
+    n = len(lega.squadre)
     return sc.Quadro(modo=lega.regole.tetto, tetto=lega.contesto.tetto, rif=lega.contesto.riferimento,
-                     par=lega.regole.cassa, rnd=lega.rnd, squadre=n, previsti=previsti, inserimento=inserimento,
-                     assenze=assenze, meta=meta, giornata=st.giornata)
+                     par=lega.regole.cassa, rnd=lega.rnd, squadre=n, posti=sc.posti_attesi(lega.squadre, classifica),
+                     sigma=sc.SIGMA_POSTO * n * math.sqrt(max(0.0, frazione)),
+                     prossimo=draft.prossimo_draft(lega.squadre), lotteria=lega.regole.lotteria,
+                     qualificate=formato(lega).qualificate, giri=lega.regole.giri_annuali, tutte=lega.squadre,
+                     giornata=st.giornata if st is not None else -1, **altro)
+
+
+def quadro_lettura(lega):
+    """Per le letture (DEC32: senza toccare la carriera): il quadro della finestra aperta se è di oggi, altrimenti
+    uno con le sole scelte: dalla forza delle rose prima della stagione e dopo il draft, in regular season come nella
+    finestra della stagione, a regular season finita dalla classifica."""
+    st = lega.stagione
+    if (st is not None and st.quadro is not None and st.finestra is not None and st.finestra.aperta
+            and (not st.finestra.meta or st.quadro.giornata == st.giornata)):
+        return st.quadro
+    if st is None or not st.calendario or draft.prossimo_draft(lega.squadre) > st.numero:
+        return quadro_scelte(lega)
+    if st.classifica:
+        return quadro_scelte(lega, [lega.per_numero[k] for k in st.classifica], 0.0)
+    gare = len(st.calendario)
+    ordine = (st.classifica_meta or (sorted(st.provvisoria, key=lambda k: (st.provvisoria[k], k))
+                                     if st.giornata >= GIORNATE_CLASSIFICA else None))
+    return quadro_scelte(lega, [lega.per_numero[k] for k in ordine] if ordine else None,
+                         max(1, gare - st.giornata) / gare)
 
 
 def quadro_di(lega):
@@ -664,8 +699,8 @@ def giro_computer(lega, massimo, chi, momento):
 
 def mercato_giornata(lega):
     """DEC54: dopo ogni giornata del girone d'andata, con la finestra della stagione aperta, le controproposte
-    scadono e le proposte ricevute dopo 3 giornate; ogni club del computer con probabilità 5% prova uno scambio con
-    gli altri e un club del computer a caso prova una proposta all'utente. Poi, finché mancano
+    scadono e le proposte ricevute dopo 3 giornate; ogni club del computer con probabilità 5% (×2/incontri, DEC60)
+    prova uno scambio con gli altri e un club del computer a caso prova una proposta all'utente. Poi, finché mancano
     almeno 10 giornate, le firme del computer per gli infortuni lunghi (LEG161)."""
     st = lega.stagione
     f = st.finestra
@@ -673,7 +708,8 @@ def mercato_giornata(lega):
         f.contro.clear()
         f.ricevute = [p for p in f.ricevute
                       if p.get("giornata") is None or st.giornata - p["giornata"] < sc.RICEVUTE_GIORNATE]
-        chi = [s for s in lega.squadre if not s.utente and lega.rnd.random() < sc.TENTATIVO_GIORNATA]
+        prova = sc.TENTATIVO_GIORNATA * 2 / gironi(lega)     # DEC60: con più giornate, tante prove a stagione
+        chi = [s for s in lega.squadre if not s.utente and lega.rnd.random() < prova]
         if chi and giro_computer(lega, 1, chi, "stagione"):
             dopo_scambi(lega, estate=False)
         for u in [s for s in lega.squadre if s.utente]:
@@ -759,7 +795,9 @@ def momento_mercato(lega):
 
 
 def elementi(lega, s, ids, importo=0.0):
-    """Giocatori e scelte del club s dagli id, più i crediti."""
+    """Giocatori, scelte e diritti di scambio che il club s cede, dagli id, più i crediti. Le scelte che il club
+    ricava dalle sue (protetta, migliore o peggiore tra due, diritto di scambio: LEG162, LEG163) si riconoscono
+    dall'id; se le può cedere lo dicono gli ostacoli."""
     scelte = {x.id: x for x in s.scelte}
     cede = []
     for i in ids:
@@ -767,6 +805,8 @@ def elementi(lega, s, ids, importo=0.0):
             cede.append(scelte[i])
         elif i in lega.giocatori:
             cede.append(lega.giocatori[i])
+        elif club.leggi_scelta(i) is not None:
+            cede.append(club.leggi_scelta(i))
         else:
             raise ValueError(f"elemento sconosciuto: {i}")
     return sc.con_crediti(cede, importo)
@@ -1091,7 +1131,7 @@ def inizio(lega):
     st.forze_rose = {s.numero: s.rotazione.forza for s in lega.squadre}
     dr.fissa_obiettivi(lega.squadre, lambda s: s.rotazione.forza + tc.effetto(s.tecnico))
     st.obiettivi = {s.numero: s.direttore.obiettivo for s in lega.squadre}
-    st.calendario = cal.calendario(numeri(lega), lega.rnd)
+    st.calendario, st.neutre = cal.calendario_gironi(numeri(lega), lega.rnd, gironi(lega))
     st.record = {s.numero: [0, 0] for s in lega.squadre}
     piani_inizio(lega)
     allinea_intesa(lega)
@@ -1109,8 +1149,9 @@ def gioca_giornate(lega, fino):
         st.giorno += 1
         if lega.regole.motore:
             discorsi_computer(lega)
+        neutro = st.giornata in st.neutre        # DEC60, LEG164: il terzo incontro in campo neutro
         for casa, ospite in st.calendario[st.giornata]:
-            pc, po, ot = gioca(casa, ospite)
+            pc, po, ot = gioca(casa, ospite, neutro)
             st.risultati.append(cal.Risultato(st.giornata + 1, casa, ospite, pc, po, ot))
             for k, fatti, subiti in ((casa, pc, po), (ospite, po, pc)):
                 st.record[k][0] += fatti > subiti
@@ -1127,7 +1168,7 @@ def gioca_giornate(lega, fino):
 
 
 def andata(lega):
-    """2. Girone d'andata: giornate 1 … n − 1 (n con un numero dispari di squadre), poi la classifica di metà
+    """2. Girone d'andata (prima metà della regular season, DEC60): giornate 1 … meta, poi la classifica di metà
     stagione."""
     gioca_giornate(lega, meta(lega))
     lega.stagione.classifica_meta = cal.classifica(numeri(lega), lega.stagione.risultati, lega.rnd)[0]
@@ -1186,7 +1227,7 @@ def ritorno(lega):
     gioca_giornate(lega, len(st.calendario))
     st.classifica, st.tabella = cal.classifica(numeri(lega), st.risultati, lega.rnd)
     st.provvisoria = {k: i for i, k in enumerate(st.classifica, start=1)}
-    st.problemi += cal.controlla_regular(numeri(lega), st.risultati)
+    st.problemi += cal.controlla_regular(numeri(lega), st.risultati, gironi(lega))
     st.conteggi["morale_fine_regular"] = statistics.fmean(s.morale for s in lega.squadre)
 
 
@@ -1390,8 +1431,11 @@ def apri_draft(lega):
         primo, secondo, estratte = draft.ordine_annuale(classifica, ai_playoff, lega.regole.lotteria, lega.rnd)
         giri = [primo, secondo][:lega.regole.giri_annuali]
         st.ordine_draft = [s.numero for s in primo]
+        st.ordine_base = [s.numero for s in secondo]
         st.estratte = [s.numero for s in estratte]
-        st.draft = draft.apri_annuale(giri, lega.squadre, st.classe)
+        st.anno_draft = draft.prossimo_draft(lega.squadre)
+        possessori, st.esiti_scelte = draft.risolvi_scelte(lega.squadre, st.anno_draft, *giri)
+        st.draft = draft.apri_annuale(giri, possessori, st.classe)
     return st.draft
 
 
@@ -1418,7 +1462,7 @@ def draft_annuale(lega):
         st.conteggi["deviazione_scelte"] = statistics.fmean(
             lega.per_numero[chi].conoscenza.deviazione(lega.giocatori[gid]) for _, _, chi, gid in st.scelte)
     lega.liberi += non_scelti
-    draft.nuove_scelte(lega.squadre, lega.regole.giri_annuali)
+    draft.rinnova_scelte(lega.squadre, lega.regole.giri_annuali, st.anno_draft)
     allinea_intesa(lega, estate=True)
 
 
@@ -1586,6 +1630,8 @@ def mercato_stagione(lega):
                                               if s.tecnico is not None),
         "scambi": len(scambi_fatti),
         "scambi_crediti": sum(1 for x in scambi_fatti if x["crediti"] > 0),
+        "scambi_scelte": sum(x.get("scelte", 0) for x in scambi_fatti),
+        "scambi_future": sum(x.get("future", 0) for x in scambi_fatti),
         "scambi_vero_min": min((min(x["vero_da"], x["vero_a"]) for x in scambi_fatti), default=0.0),
         "scambi_vero_medio": (statistics.fmean(x["vero_da"] + x["vero_a"] for x in scambi_fatti) / 2
                               if scambi_fatti else 0.0),

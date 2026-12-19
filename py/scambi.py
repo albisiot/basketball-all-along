@@ -32,7 +32,7 @@ import umore as um
 
 # LEG092: finestre e regole
 MASSIMO_PER_PARTE = 3
-MASSIMO_SCELTE = 2
+MASSIMO_SCELTE = 4         # DEC57: scelte (e diritti di scambio) per parte; prima 2
 TENTATIVI_ESTATE = 3       # proposte che ogni club del computer prova agli altri all'apertura della finestra estiva
 TENTATIVI_META = 2         # e nell'ultimo giro di metà stagione
 RICEVUTE_MASSIME = 3       # proposte del computer all'utente aperte in una finestra, una per club
@@ -54,6 +54,13 @@ AFFIATAMENTO_RIF = 55.0
 # annuali del basket, 4 leghe × 10 stagioni, dicembre 2026: scelta 1 circa 64, 24 circa 46, 48 circa 40)
 SCELTA_VALORE = (71.6, 8.2)
 SCELTA_DEFICIT = 12.8
+# LEG094, DEC57: le scelte contano a parte, per il giocatore atteso al suo picco; numero di scelta come distribuzione
+PESO_SCELTA = 0.05         # punti di forza per punto del picco atteso sopra RIF − 10, con l'orizzonte pieno
+ORIZZONTE_SCELTE = 3       # per le scelte un club guarda almeno 3 stagioni: le tiene anche per gli scambi
+ORIZZONTE_PIENO = 5        # con 5 stagioni (l'orizzonte più lungo dei direttori) la scelta vale per intero
+SCONTO_ANNO = 0.8          # una scelta vale così di meno per ogni draft più in là
+SIGMA_POSTO = 0.2          # deviazione del posto in classifica finale, in squadre: 0,2·n·√(parte di stagione che resta)
+PESO_ANNO = 0.5            # per ogni draft più in là il posto di oggi conta la metà (il resto è a caso)
 # LEG095: controproposte e proposte del computer
 MARGINE_CONTRO = 0.5       # la controproposta deve rendere al club anche questo in più
 BERSAGLI = 8               # giocatori degli altri club che il proponente considera
@@ -61,6 +68,7 @@ BERSAGLI_RISERVE = 2       # per club: riserve dell'altro tra i bersagli
 BERSAGLI_TITOLARI = 1      # per club: giocatori della rotazione dell'altro tra i bersagli
 MARGINE_BERSAGLIO = 1.0    # un bersaglio vale almeno tanto più del giocatore più debole del suo ruolo in rotazione
 CEDIBILI_IA = 4            # riserve del proponente tra cui sceglie che cosa offrire
+SCELTE_IA = 4              # scelte del proponente tra cui sceglie che cosa offrire: quelle che valgono di più per lui
 AGGIUNTE = 2               # offerte quasi buone che il proponente prova a migliorare
 SOGLIA_UTENTE = 0.0        # proposte all'utente: quanto l'utente ci guadagna secondo la stima pubblica
 REPARTI = {c.GUARDIA: "tra le guardie", c.ALA: "tra le ali", c.CENTRO: "sotto canestro"}
@@ -88,11 +96,23 @@ class Quadro:
     par: cs.Parametri
     rnd: object
     squadre: int                                  # numero di club della lega
-    previsti: dict = field(default_factory=dict)  # (origine, giro) → numero di scelta atteso
+    posti: dict = field(default_factory=dict)     # numero del club → posto atteso in classifica finale (1 = primo)
+    sigma: float = 0.0                            # deviazione del posto per il prossimo draft (LEG094)
+    prossimo: int = 0                             # il prossimo draft (DEC57)
+    lotteria: str = draft.MODERNA
+    qualificate: int = 8                          # squadre ai playoff
+    giri: int = 2                                 # giri del draft annuale
+    tutte: list = field(default_factory=list)     # tutti i club, per le scelte impegnate (LEG162)
     inserimento: dict = field(default_factory=dict)   # numero del club → costo per giocatore nuovo della rotazione
     assenze: dict = field(default_factory=dict)   # id → parte del resto della stagione che salterà
     meta: bool = False                            # finestra della stagione in corso (DEC54)
     giornata: int = -1                            # giornata in cui è stato preparato
+    cache: dict = field(default_factory=dict, repr=False, compare=False)
+
+    def __getstate__(self):
+        stato = dict(self.__dict__)
+        stato["cache"] = {}
+        return stato
 
 
 @dataclass
@@ -117,7 +137,8 @@ def giocatori(cede):
 
 
 def scelte_in(cede):
-    return [x for x in cede if isinstance(x, club.Scelta)]
+    """Scelte e diritti di scambio (DEC58)."""
+    return [x for x in cede if isinstance(x, (club.Scelta, club.Diritto))]
 
 
 def crediti(cede):
@@ -139,8 +160,9 @@ def stipendi(cede):
 
 
 def valutata(s):
-    """Rosa del club più le sue scelte: quello che il club ha da valutare."""
-    return list(s.rosa) + list(s.scelte)
+    """I giocatori del club: quelli che contano nella rotazione e in panchina (le scelte si valutano a parte,
+    LEG094)."""
+    return list(s.rosa)
 
 
 def dopo(elementi, cede, riceve):
@@ -151,45 +173,105 @@ def dopo(elementi, cede, riceve):
 # ---------------------------------------------------------------- scelte del draft (LEG094)
 
 @functools.cache
-def attese_lotteria(pesi, estratte):
-    """Numero di scelta atteso di ogni partecipante alla lotteria (in ordine dal peggiore), con le prime «estratte»
-    scelte estratte con quei pesi (tupla) e le altre in ordine. Si calcola una volta sola per pesi."""
+def numeri_lotteria(pesi, estratte):
+    """Per ogni partecipante alla lotteria (in ordine dal peggiore) la probabilità di ogni numero di scelta (da 1),
+    con le prime «estratte» scelte estratte con quei pesi (tupla) e le altre in ordine. Una volta sola per pesi."""
     n = len(pesi)
     if estratte >= n and len(set(pesi)) <= 1:     # 1985 (DEC56): tutte uguali, tutto l'ordine estratto
-        return ((n + 1) / 2,) * n
-    attese = [0.0] * n
+        return tuple((1.0 / n,) * n for _ in range(n))
+    tabella = [[0.0] * n for _ in range(n)]
+    quante = min(estratte, n)
+    insiemi = {}                       # estratti (senza ordine) → probabilità: decide il posto degli altri
 
-    def giro(rimasti, presi, p):
-        if len(presi) == min(estratte, n):
-            ordine = presi + [i for i in range(n) if i not in presi]
-            for k, i in enumerate(ordine, start=1):
-                attese[i] += p * k
+    def giro(totale, presi, p):
+        if len(presi) == quante:
+            for k, i in enumerate(presi):
+                tabella[i][k] += p
+            chiave = frozenset(presi)
+            insiemi[chiave] = insiemi.get(chiave, 0.0) + p
             return
-        totale = sum(pesi[i] for i in rimasti)
-        for i in rimasti:
-            giro([j for j in rimasti if j != i], presi + [i], p * pesi[i] / totale)
+        for i in range(n):
+            if i not in presi:
+                giro(totale - pesi[i], presi + (i,), p * pesi[i] / totale)
 
-    giro(list(range(n)), [], 1.0)
-    return tuple(attese)
+    giro(float(sum(pesi)), (), 1.0)
+    for presi, p in insiemi.items():
+        prima = 0
+        for i in range(n):
+            if i in presi:
+                prima += 1
+            else:
+                tabella[i][quante + i - prima] += p
+    return tuple(tuple(r) for r in tabella)
 
 
-def prevedi(squadre, giri, lotteria, classifica=None, qualificate=None):
-    """LEG094: numero di scelta atteso di ogni scelta: in estate e a inizio stagione dalla forza delle rose (la più
-    debole sceglie prima), in stagione dalla classifica (squadre dalla prima all'ultima); al primo giro con la
-    lotteria del formato della carriera (DEC56) tra chi è fuori dai playoff (qualificate: le squadre ai playoff,
-    DEC51; None = secondo il numero di squadre). Restituisce {(origine, giro): numero atteso}."""
-    n = len(squadre)
-    ordine = (sorted(squadre, key=lambda s: (s.forza(), s.numero)) if classifica is None
-              else list(classifica)[::-1])
-    base = {s.numero: i for i, s in enumerate(ordine, start=1)}
-    primo = dict(base)
-    dentro = qualificate or cal.formato(n).qualificate
-    partecipanti, pesi, estratte = draft.lotteria_di(lotteria, ordine[:max(0, n - dentro)])
-    if partecipanti:
-        attese = attese_lotteria(pesi, estratte)
-        primo.update({s.numero: k for s, k in zip(partecipanti, attese)})
-    return {(s.numero, g): (primo[s.numero] if g == 1 else (g - 1) * n + base[s.numero])
-            for s in squadre for g in range(1, giri + 1)}
+def attese_lotteria(pesi, estratte):
+    """Numero di scelta atteso di ogni partecipante alla lotteria (in ordine dal peggiore)."""
+    return tuple(sum(k * p for k, p in enumerate(r, start=1)) for r in numeri_lotteria(tuple(pesi), estratte))
+
+
+def posti_attesi(squadre, classifica=None):
+    """LEG094: il posto atteso in classifica finale di ogni club (1 = primo): in estate e a inizio stagione dalla
+    forza delle rose, in stagione dalla classifica (squadre dalla prima all'ultima)."""
+    ordine = (sorted(squadre, key=lambda s: (-s.forza(), s.numero)) if classifica is None else list(classifica))
+    return {s.numero: i for i, s in enumerate(ordine, start=1)}
+
+
+def distribuzione_posto(q, numero, t):
+    """LEG094: probabilità di ogni posto in classifica finale (da 1) del club per il draft tra t anni (0 = il
+    prossimo): normale attorno al posto atteso, con deviazione q.sigma per il prossimo draft e 0,2·n per gli altri,
+    e per ogni draft più in là metà del peso al caso."""
+    chiave = ("posto", numero, t)
+    if chiave in q.cache:
+        return q.cache[chiave]
+    n = q.squadre
+    centro = q.posti.get(numero, (n + 1) / 2)
+    sigma = q.sigma if t <= 0 else SIGMA_POSTO * n
+    if sigma < 1e-6:
+        base = [1.0 if r == round(centro) else 0.0 for r in range(1, n + 1)]
+    else:
+        base = [math.exp(-0.5 * ((r - centro) / sigma) ** 2) for r in range(1, n + 1)]
+    somma = sum(base)
+    peso = PESO_ANNO ** max(0, t)
+    esito = q.cache[chiave] = [peso * b / somma + (1 - peso) / n for b in base]
+    return esito
+
+
+def distribuzione_scelta(q, origine, giro, anno):
+    """LEG094: {numero di scelta: probabilità} della scelta del club «origine» (al primo giro da 1 a n, con la
+    lotteria del formato della carriera tra chi è fuori dai playoff; al secondo da n + 1 a 2n, in ordine inverso)."""
+    chiave = ("scelta", origine, giro, anno)
+    if chiave in q.cache:
+        return q.cache[chiave]
+    n, dentro = q.squadre, q.qualificate
+    posti = distribuzione_posto(q, origine, anno - q.prossimo)
+    esito = {}
+    if giro >= 2:
+        for r, p in enumerate(posti, start=1):
+            k = (giro - 1) * n + n - r + 1
+            esito[k] = esito.get(k, 0.0) + p
+    else:
+        partecipanti, pesi, estratte = draft.lotteria_di(q.lotteria, list(range(max(0, n - dentro))))
+        tabella = numeri_lotteria(tuple(pesi), estratte) if partecipanti else ()
+        for r, p in enumerate(posti, start=1):
+            if p <= 0:
+                continue
+            j = n - r                       # tra chi è fuori: 0 = il peggiore
+            if r <= dentro:
+                esito[n - r + 1] = esito.get(n - r + 1, 0.0) + p
+            elif j < len(partecipanti):
+                for k, pk in enumerate(tabella[j], start=1):
+                    esito[k] = esito.get(k, 0.0) + p * pk
+            else:
+                esito[j + 1] = esito.get(j + 1, 0.0) + p
+    q.cache[chiave] = esito
+    return esito
+
+
+def numero_atteso(q, x):
+    """Il numero di scelta atteso di una scelta semplice (per la pagina)."""
+    d = distribuzione_scelta(q, x.origine, x.giro, x.anno)
+    return sum(k * p for k, p in d.items())
 
 
 def atteso(k):
@@ -201,18 +283,67 @@ def orizzonte(s):
     return s.direttore.orizzonte if s.direttore is not None else 3
 
 
-def valore_scelta(q, s, x):
-    """LEG094: il giocatore atteso arriva con il prossimo draft, quindi conta dalla seconda stagione dell'orizzonte
-    del direttore; nella prima vale un rimpiazzo (RIF − 10)."""
-    k = q.previsti.get((x.origine, x.giro), (x.giro - 0.5) * q.squadre)
-    v0, d0 = atteso(k)
-    stagioni = orizzonte(s)
+def contributi(q, stagioni, t):
+    """LEG094 (DEC57): quanto vale, in punti di forza, la scelta numero k (da 1 a 2n) per un club che guarda
+    «stagioni» stagioni (almeno 3), per il draft tra t anni: 0,05 per ogni punto del giocatore atteso al suo picco
+    (valore atteso più crescita che manca) sopra il rimpiazzo (RIF − 10), × stagioni/5, ×0,8 per ogni draft più in
+    là. Una scelta è un bene che dura: un club che guarda poco lontano la vale meno, ma non la regala."""
+    chiave = ("contributi", stagioni, t)
+    if chiave in q.cache:
+        return q.cache[chiave]
     base = q.rif - RIMPIAZZO
-    if stagioni <= 1:
-        return base
-    crescita = gm.CRESCITA_ANNUA * gm.MINUTAGGIO_CRESCITA[c.RISERVA_ROSA]
-    media = sum(v0 + min(d0, crescita * t) for t in range(stagioni - 1)) / (stagioni - 1)
-    return base + (media - base) * (stagioni - 1) / stagioni
+    fattore = PESO_SCELTA * min(stagioni, ORIZZONTE_PIENO) / ORIZZONTE_PIENO * SCONTO_ANNO ** max(0, t)
+    esito = [0.0]
+    for k in range(1, 2 * q.squadre + 1):
+        v0, d0 = atteso(k)
+        esito.append(max(0.0, v0 + d0 - base) * fattore)
+    q.cache[chiave] = esito
+    return esito
+
+
+def valore_scelta(q, s, x):
+    """LEG094, LEG162, LEG163: quanto vale per il club s, in punti di forza, una scelta (semplice, protetta, la
+    migliore o la peggiore tra due) o un diritto di scambio: la media sul numero di scelta. La protetta vale per chi
+    la riceve quello che vale fuori dalle protette, più, con la probabilità di cadere tra le protette, quello che
+    riceve in cambio; il diritto quanto la migliore delle due vale più della scelta di chi lo riceve."""
+    stagioni = max(orizzonte(s), ORIZZONTE_SCELTE)
+    chiave = ("valore", stagioni, x)
+    if chiave in q.cache:
+        return q.cache[chiave]
+    if isinstance(x, club.Diritto):
+        v = (valore_scelta(q, s, club.coppia(x.data, x.ricevuta, x.giro, x.anno, club.MIGLIORE))
+             - valore_scelta(q, s, club.Scelta(x.ricevuta, x.giro, x.anno)))
+    else:
+        f = contributi(q, stagioni, x.anno - q.prossimo)
+        d = distribuzione_scelta(q, x.origine, x.giro, x.anno)
+        if x.quale:
+            d2 = distribuzione_scelta(q, x.altra, x.giro, x.anno)
+            scegli = min if x.quale == club.MIGLIORE else max
+            v = sum(p1 * p2 * f[scegli(k1, k2)] for k1, p1 in d.items() for k2, p2 in d2.items())
+        elif x.protezione:
+            fuori = sum(p * f[k] for k, p in d.items() if k > x.protezione)
+            dentro = sum(p for k, p in d.items() if k <= x.protezione)
+            v = fuori + dentro * valore_cambio(q, s, x)
+        else:
+            v = sum(p * f[k] for k, p in d.items())
+    q.cache[chiave] = v
+    return v
+
+
+def valore_cambio(q, s, x):
+    """LEG162: quello che riceve chi ha la scelta protetta se cade tra le protette."""
+    if x.poi == club.LIBERA:
+        return valore_scelta(q, s, club.Scelta(x.origine, 1, x.anno + 1))
+    if x.poi == club.STESSA and x.slittamenti < club.SLITTAMENTI:
+        return valore_scelta(q, s, club.Scelta(x.origine, 1, x.anno + 1, protezione=x.protezione, poi=club.STESSA,
+                                               slittamenti=x.slittamenti + 1))
+    if x.poi in (club.STESSA, club.SECONDO) and q.giri >= 2:
+        return valore_scelta(q, s, club.Scelta(x.origine, 2, x.anno))
+    return 0.0
+
+
+def valore_scelte(q, s, elementi):
+    return sum(valore_scelta(q, s, x) for x in scelte_in(elementi))
 
 
 def propria(s, g):
@@ -223,11 +354,8 @@ def propria(s, g):
 
 
 def valore_di(q, s, x):
-    """Valore per il club s di un giocatore o di una scelta: i propri senza errori (DEC34), gli altri con la stima
-    del club. A metà stagione un infortunato vale meno per la parte di stagione che salterà, spalmata sull'orizzonte
+    """Valore per il club s di un giocatore: i propri senza errori (DEC34), gli altri con la stima del club. A metà stagione un infortunato vale meno per la parte di stagione che salterà, spalmata sull'orizzonte
     del direttore. Un proprio giocatore che ha chiesto la cessione vale 3 punti in meno (LEG152)."""
-    if isinstance(x, club.Scelta):
-        return valore_scelta(q, s, x)
     v = propria(s, x) if x.squadra == s.numero else club.stima(s, x, q.rnd)
     if x.squadra == s.numero and x.cessione:
         v -= um.SCONTO_CESSIONE   # DEC45, LEG152: chi ha chiesto la cessione il suo club lo lascia andare più volentieri
@@ -290,9 +418,9 @@ class Rosa:
 
     def bilancio(self, cede, riceve):
         """(forza della rotazione, panchina, rotazione) dopo aver ceduto «cede» e ricevuto «riceve». Le scelte non
-        giocano: contano solo nella panchina."""
+        giocano e non stanno in panchina: si contano a parte (guadagno)."""
         via = {x.id for x in cede}
-        nuovi = [x for x in riceve if not isinstance(x, Crediti)]
+        nuovi = giocatori(riceve)
         rot = self.rotazione([g.id for g in giocatori(cede)], giocatori(nuovi))
         dentro = {g.id for g, _ in rot.quintetto} | {g.id for g in rot.riserve}
         fuori = []
@@ -307,8 +435,9 @@ class Rosa:
 
 
 def guadagno(rosa, cede, riceve):
-    """LEG093: Δrotazione + 0,1·Δpanchina + 0,03·crediti liberati nel tetto − costo d'inserimento − Δtassa·valore
-    del credito + Δcrediti·valore del credito, per il club di «rosa» che cede «cede» e riceve «riceve». Il costo
+    """LEG093: Δrotazione + 0,1·Δpanchina + Δscelte + 0,03·crediti liberati nel tetto − costo d'inserimento −
+    Δtassa·valore del credito + Δcrediti·valore del credito, per il club di «rosa» che cede «cede» e riceve «riceve»;
+    le scelte con il loro valore per quel club (LEG094). Il costo
     d'inserimento di ogni nuovo arrivo della rotazione pesa per i suoi minuti. Restituisce (guadagno, rotazione
     prima, rotazione dopo)."""
     q, s = rosa.q, rosa.s
@@ -321,7 +450,8 @@ def guadagno(rosa, cede, riceve):
     vc = cs.valore_credito(s, q.par)
     minuti = r1.minuti()
     inserimento = q.inserimento.get(s.numero, 0.0) * sum(minuti.get(id(g), 0) for g in giocatori(riceve))
-    totale = (u1 - u0 + PESO_PANCHINA * (p1 - p0) + spazio - inserimento / c.MINUTI_SQUADRA
+    scelte = valore_scelte(q, s, riceve) - valore_scelte(q, s, cede)
+    totale = (u1 - u0 + PESO_PANCHINA * (p1 - p0) + scelte + spazio - inserimento / c.MINUTI_SQUADRA
               - tassa * vc + (crediti(riceve) - crediti(cede)) * vc)
     return totale, r0, r1
 
@@ -389,9 +519,8 @@ def ostacoli(q, a, b, cede_a, cede_b, nome=None):
         for x in cede:
             if isinstance(x, Crediti):
                 continue
-            if isinstance(x, club.Scelta):
-                if x not in s.scelte:
-                    problemi.append(f"la scelta {x.id} non è di {nome(s)}")
+            if isinstance(x, (club.Scelta, club.Diritto)):
+                problemi += problemi_scelta(q, s, b if s is a else a, x, nome)
                 continue
             if x.squadra != s.numero or x not in s.rosa:
                 problemi.append(f"{x.nome} non è nella rosa di {nome(s)}")
@@ -401,6 +530,9 @@ def ostacoli(q, a, b, cede_a, cede_b, nome=None):
                 problemi.append(f"{x.nome} ha firmato quest'estate o è appena arrivato: non si può scambiare")
     if len({x.id for x in cede_a} | {x.id for x in cede_b}) != len(cede_a) + len(cede_b):
         problemi.append("elementi ripetuti")
+    usate = [u for s, o, cede in ((a, b, cede_a), (b, a, cede_b)) for x in scelte_in(cede) for u in usate_da(q, s, o, x)]
+    if len(set(usate)) != len(usate):
+        problemi.append("la stessa scelta compare due volte nello scambio")
     if problemi:
         return problemi
     for s, cede, riceve in ((a, cede_a, cede_b), (b, cede_b, cede_a)):
@@ -420,6 +552,110 @@ def ostacoli(q, a, b, cede_a, cede_b, nome=None):
     return problemi
 
 
+def bloccate(q):
+    """LEG162: le scelte semplici impegnate da una protezione, che non si scambiano."""
+    return draft.impegnate(q.tutte)
+
+
+def esiste(q, chiave):
+    """Se la scelta (origine, giro, anno) è già tra quelle dei 7 draft (le altre nasceranno al club d'origine)."""
+    _, giro, anno = chiave
+    return giro <= q.giri and anno < q.prossimo + club.ANNI_SCELTE
+
+
+def usate_da(q, s, altro, x):
+    """Le scelte semplici, (club, chiave), che l'elemento x ceduto da s consuma o impegna nello scambio con altro."""
+    if isinstance(x, club.Diritto):
+        return [(s.numero, (x.data, x.giro, x.anno)), (altro.numero, (x.ricevuta, x.giro, x.anno))]
+    if x in s.scelte:
+        return [(s.numero, x.chiave)] if x.semplice else [(s.numero, x.id)]
+    if x.quale:
+        return [(s.numero, k) for k in x.basi()]
+    return [(s.numero, x.chiave)] + [(s.numero, k) for k in sorted(x.impegni()) if esiste(q, k)]
+
+
+def descrivi(q, x, nome=None):
+    """Una scelta in parole, per i messaggi degli ostacoli."""
+    nomi = {o.numero: (nome(o) if nome else o.nome) for o in q.tutte}
+    if isinstance(x, club.Diritto):
+        return (f"il diritto di scambio tra le scelte del {x.giro}° giro del draft {x.anno} di {nomi.get(x.data)} e "
+                f"di {nomi.get(x.ricevuta)}")
+    return f"la scelta del {x.giro}° giro del draft {x.anno} di {nomi.get(x.origine, x.origine)}"
+
+
+def problemi_scelta(q, s, altro, x, nome=None):
+    """LEG092, LEG162, LEG163: perché il club s non può cedere la scelta o il diritto x ad altro (lista vuota se può).
+    Una scelta che ha si cede così com'è, se non è impegnata da una protezione; dalle sue scelte semplici non
+    impegnate ricava la protetta (solo le proprie del primo giro, con le scelte che la protezione impegna ancora
+    sue e libere), la migliore o la peggiore tra due dello stesso draft e giro, e il diritto di scambio con una
+    scelta semplice dell'altro club dello stesso draft e giro."""
+    ferme = bloccate(q)
+    nome = nome or (lambda o: o.nome)
+
+    def libera(o, chiave):
+        if club.Scelta(*chiave) not in o.scelte:
+            return [f"{descrivi(q, club.Scelta(*chiave), nome)} non è di {nome(o)}"]
+        if chiave in ferme:
+            return [f"{descrivi(q, club.Scelta(*chiave), nome)} è impegnata da una protezione"]
+        return []
+
+    if isinstance(x, club.Diritto):
+        if x.data == x.ricevuta:
+            return ["il diritto di scambio è tra due scelte diverse"]
+        return libera(s, (x.data, x.giro, x.anno)) + libera(altro, (x.ricevuta, x.giro, x.anno))
+    if x in s.scelte:
+        return [f"{descrivi(q, x, nome)} è impegnata da una protezione"] if x.semplice and x.chiave in ferme else []
+    if x.semplice:
+        return [f"{descrivi(q, x, nome)} non è di {nome(s)}"]
+    if x.quale:
+        return [p for k in x.basi() for p in libera(s, k)]
+    if x.giro != 1 or x.origine != s.numero or x.slittamenti:
+        return ["si proteggono solo le proprie scelte del primo giro"]
+    if not 1 <= x.protezione < q.squadre:
+        return [f"la protezione va da 1 a {q.squadre - 1}"]
+    if x.poi not in club.POI:
+        return ["protezione sconosciuta"]
+    if x.poi in (club.SECONDO, club.STESSA) and q.giri < 2:
+        return ["senza secondo giro la protezione non può ricadere sul secondo giro"]
+    return libera(s, x.chiave) + [p for k in sorted(x.impegni()) if esiste(q, k) for p in libera(s, k)]
+
+
+def sposta_scelta(da, verso, x):
+    """LEG024, LEG162, LEG163: passa a «verso» la scelta x che «da» cede (o che ricava dalle sue scelte semplici); il
+    diritto di scambio dà a «verso» la migliore delle due scelte e a «da» la peggiore."""
+    if isinstance(x, club.Diritto):
+        da.scelte.remove(club.Scelta(x.data, x.giro, x.anno))
+        verso.scelte.remove(club.Scelta(x.ricevuta, x.giro, x.anno))
+        verso.scelte.append(club.coppia(x.data, x.ricevuta, x.giro, x.anno, club.MIGLIORE))
+        da.scelte.append(club.coppia(x.data, x.ricevuta, x.giro, x.anno, club.PEGGIORE))
+    elif x in da.scelte:
+        da.scelte.remove(x)
+        verso.scelte.append(x)
+    elif x.quale:
+        for k in x.basi():
+            da.scelte.remove(club.Scelta(*k))
+        altra = club.PEGGIORE if x.quale == club.MIGLIORE else club.MIGLIORE
+        da.scelte.append(club.coppia(x.origine, x.altra, x.giro, x.anno, altra))
+        verso.scelte.append(x)
+    else:
+        da.scelte.remove(club.Scelta(*x.chiave))
+        verso.scelte.append(x)
+
+
+def offribili(q, s):
+    """Le scelte che il club s può cedere così come sono: tutte tranne quelle impegnate da una protezione."""
+    ferme = bloccate(q)
+    return [x for x in s.scelte if not (x.semplice and x.chiave in ferme)]
+
+
+def scelte_da_offrire(q, s, quante=SCELTE_IA, per=None):
+    """Le scelte che un club offre o chiede: le cedibili di s che valgono qualcosa per il club «per» (s se manca),
+    dalla più preziosa, al massimo «quante»."""
+    per = per or s
+    valori = sorted(((valore_scelta(q, per, x), x.id, x) for x in offribili(q, s)), key=lambda z: (-z[0], z[1]))
+    return [x for v, _, x in valori if v > 0][:quante]
+
+
 def esegui(a, b, cede_a, cede_b):
     """I contratti passano come sono, con le stagioni di fila (i diritti Bird passano con il giocatore); chi arriva
     con uno scambio non si scambia fino alla prossima estate; il piano di allenamento resta al club di prima e si
@@ -432,9 +668,8 @@ def esegui(a, b, cede_a, cede_b):
         for x in cede:
             if isinstance(x, Crediti):
                 continue
-            if isinstance(x, club.Scelta):
-                da.scelte.remove(x)
-                verso.scelte.append(x)
+            if isinstance(x, (club.Scelta, club.Diritto)):
+                sposta_scelta(da, verso, x)
                 continue
             da.piani.pop(x.id, None)
             da.rosa.remove(x)
@@ -480,6 +715,7 @@ def proposta_del_computer(q, s, altri, esclusi=(), stima_altro=None, soglia_altr
     cedibili = [g for g in s.rosa if not g.bloccato and g.contratto is not None]
     riserve = sorted((g for g in cedibili if g.id not in in_rot), key=lambda g: (-valori[g.id], g.id))[:CEDIBILI_IA]
     cassa_s = cs.disponibile(s)
+    scelte_s = scelte_da_offrire(q, s)
     migliore = None
     lettura = {}   # numero di o → (Rosa di o, Rosa di s) secondo stima_altro
     for _, _, t, o in bersagli[:BERSAGLI]:
@@ -489,7 +725,7 @@ def proposta_del_computer(q, s, altri, esclusi=(), stima_altro=None, soglia_altr
             lettura[o.numero] = Rosa(q, o, propri_o), Rosa(q, s, valori_o)
         stesso = [g for g in cedibili if g.id in in_rot and g.ruolo == t.ruolo]
         sostituito = [min(stesso, key=lambda g: (valori[g.id], g.id))] if stesso else []
-        aggiunte = riserve[:2] + list(s.scelte)
+        aggiunte = riserve[:2] + scelte_s
         soglia_o = SOGLIA if soglia_altro is None else soglia_altro
         vc_o = cs.valore_credito(o, q.par) or cs.VALORE_CREDITO
         solo_crediti = []
@@ -502,7 +738,7 @@ def proposta_del_computer(q, s, altri, esclusi=(), stima_altro=None, soglia_altr
         da_migliorare = []
         for giro in (0, 1):
             if giro == 0:
-                offerte = [[x] for x in riserve + sostituito + list(s.scelte)] + solo_crediti
+                offerte = [[x] for x in riserve + sostituito + scelte_s] + solo_crediti
             else:
                 vicine = sorted(da_migliorare, key=lambda z: -z[0])[:AGGIUNTE]
                 offerte = [cede + [x] for _, cede in vicine for x in aggiunte if x is not cede[0]]
@@ -538,8 +774,7 @@ def proposta_del_computer(q, s, altri, esclusi=(), stima_altro=None, soglia_altr
 def guadagno_vero(q, s, o, cede_s, cede_o):
     """Per i controlli (non è una regola): il guadagno di s secondo i valori veri, cioè la proiezione sul suo
     orizzonte senza errori di giudizio e di conoscenza; le scelte con il loro valore atteso."""
-    veri = {x.id: valore_scelta(q, s, x) if isinstance(x, club.Scelta) else x.proiezione(orizzonte(s))
-            for x in valutata(s) + valutata(o)}
+    veri = {x.id: x.proiezione(orizzonte(s)) for x in valutata(s) + valutata(o)}
     return guadagno(Rosa(q, s, veri), cede_s, cede_o)[0]
 
 
@@ -572,6 +807,8 @@ def tra_computer(q, squadre, massimo, conclusi=None, chi=None):
                 conclusi.update((s.numero, o.numero))
                 fatti.append({"da": s.numero, "a": o.numero, "cede_da": [x.id for x in cede_s],
                               "cede_a": [x.id for x in cede_o], "crediti": crediti(cede_s) + crediti(cede_o),
+                              "scelte": len(scelte_in(cede_s + cede_o)),
+                              "future": sum(1 for x in scelte_in(cede_s + cede_o) if x.anno > q.prossimo),
                               "stima_da": mio, "stima_a": mio_o, "vero_da": vero[0], "vero_a": vero[1],
                               "forza_da": s.forza() - prima[0], "forza_a": o.forza() - prima[1]})
                 break
@@ -645,7 +882,8 @@ def controproposta(q, s, u, cede_u, cede_s, rifiuti):
         varianti += [(cede_u + [g], cede_s) for g in u.rosa
                      if g not in cede_u and not g.bloccato and g.contratto is not None]
     if len(scelte_in(cede_u)) < MASSIMO_SCELTE:
-        varianti += [(cede_u + [x], cede_s) for x in u.scelte if x not in cede_u]
+        varianti += [(cede_u + [x], cede_s) for x in scelte_da_offrire(q, u, MASSIMO_SCELTE * 2, per=s)
+                     if x not in cede_u]
     if len(cede_s) > 1:
         varianti += [(cede_u, [y for y in cede_s if y is not x]) for x in cede_s]
     _, _, mio0, _ = valuta(q, s, u, cede_s, cede_u, rifiuti)

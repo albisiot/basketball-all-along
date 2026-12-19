@@ -48,6 +48,7 @@ NOMI_TURNI = {4: ("Semifinali", FINALE), 8: ("Quarti", "Semifinali", FINALE),
               16: ("Ottavi", "Quarti", "Semifinali", FINALE)}
 POSTO = {4: "Quarto posto", 8: "Ottavo posto", 16: "Sedicesimo posto"}
 SQUADRE_PLAYOFF = tuple(ACCOPPIAMENTI)       # DEC51: le scelte a inizio carriera
+GIRONI = (2, 3, 4)                           # DEC60, LEG164: incontri tra due club in regular season
 SQUADRE_GRANDE = 16
 
 
@@ -182,7 +183,7 @@ def calendario(numeri, rnd):
     """LEG006: doppio turno con il metodo del cerchio, ordine mescolato. Restituisce 2(n − 1) giornate, ognuna un
     elenco di (casa, ospite); il ritorno ripete l'andata a campi invertiti. Con un numero dispari di squadre (DEC35)
     al cerchio si aggiunge un posto vuoto: chi ci capita riposa, e le giornate sono 2n, con un riposo a testa per
-    girone."""
+    girone. Per 3 o 4 incontri vedi calendario_gironi."""
     squadre = list(numeri)
     rnd.shuffle(squadre)
     if len(squadre) % 2:
@@ -200,6 +201,26 @@ def calendario(numeri, rnd):
         squadre = [squadre[0], squadre[-1]] + squadre[1:-1]
     rnd.shuffle(andata)
     return andata + [[(o, k) for k, o in giornata] for giornata in andata]
+
+
+def calendario_gironi(numeri, rnd, gironi=2):
+    """LEG006, LEG164 (DEC60): la regular season con 2, 3 o 4 incontri tra ogni coppia di club. Si parte dal doppio
+    turno (lo stesso, con lo stesso caso, di calendario); il terzo girone ripete le coppie dell'andata in un altro
+    ordine, in campo neutro (la «casa» è solo il nome scritto per primo); il quarto e il quinto, per 4 incontri,
+    sono un'altra andata in un altro ordine e il suo ritorno. Restituisce (giornate, giornate in campo neutro)."""
+    giornate = calendario(numeri, rnd)
+    andata = giornate[:len(giornate) // 2]
+    neutre = set()
+    if gironi == 3:
+        terzo = rnd.sample(andata, len(andata))
+        neutre = set(range(len(giornate), len(giornate) + len(terzo)))
+        giornate = giornate + terzo
+    elif gironi == 4:
+        altra = rnd.sample(andata, len(andata))
+        giornate = giornate + altra + [[(o, k) for k, o in g] for g in altra]
+    elif gironi != 2:
+        raise ValueError(f"incontri in regular season: {', '.join(map(str, GIRONI))}")
+    return giornate, neutre
 
 
 def gara(forza_casa, forza_ospite, rnd, neutro=False):
@@ -467,9 +488,9 @@ def playoff(classifica_finale, settima, ottava, gioca, f=None):
     return t.turni
 
 
-def controlla_regular(numeri, risultati):
-    """Problemi della regular season giocata (LEG006): ogni coppia di club una volta in casa di ciascuno, niente
-    pareggi, al massimo una gara a giornata per club."""
+def controlla_regular(numeri, risultati, gironi=2):
+    """Problemi della regular season giocata (LEG006, LEG164): ogni coppia di club si incontra «gironi» volte, almeno
+    una volta in casa di ciascuno (con 4 incontri due), niente pareggi, al massimo una gara a giornata per club."""
     problemi = []
     numeri = list(numeri)
     incontri = {}
@@ -481,7 +502,8 @@ def controlla_regular(numeri, risultati):
         if r.punti_casa == r.punti_ospite:
             problemi.append(f"regular season, giornata {r.giornata}: pareggio")
     attesi = {(a, b) for a in numeri for b in numeri if a != b}
-    if set(incontri) != attesi or any(v != 1 for v in incontri.values()):
+    if (set(incontri) != attesi or any(v < gironi // 2 for v in incontri.values())
+            or any(incontri[(a, b)] + incontri[(b, a)] != gironi for a, b in attesi)):
         problemi.append("regular season: incontri sbagliati")
     if any(len(g) != len(set(g)) for g in giornate.values()):
         problemi.append("regular season: un club gioca due volte nella stessa giornata")

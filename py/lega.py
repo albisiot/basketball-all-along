@@ -39,6 +39,7 @@ class Regole:
     inventati: bool = False      # giocatori e tecnici inventati al posto di quelli veri (LEG027, LEG035, DEC37)
     playoff: int = 0             # squadre ai playoff, 4, 8 o 16; 0 = secondo il numero di squadre (DEC35, DEC51)
     play_in: bool = True         # gli ultimi due posti dei playoff si giocano nel play-in (LEG008, DEC51)
+    gironi: int = 2              # incontri tra due club in regular season: 2, 3 (il terzo in campo neutro) o 4 (DEC60)
 
     def __post_init__(self):
         object.__setattr__(self, "lotteria", draft.modo_lotteria(self.lotteria))
@@ -49,6 +50,8 @@ class Regole:
         if self.tetto not in ct.TETTI:
             raise ValueError(f"tetto sconosciuto: {self.tetto}")
         cal.formato(self.squadre, self.playoff, self.play_in)      # LEG158: almeno una squadra resta fuori
+        if self.gironi not in cal.GIRONI:
+            raise ValueError(f"incontri in regular season: {', '.join(map(str, cal.GIRONI))}")
 
     @property
     def cassa(self):
@@ -101,6 +104,7 @@ class Stagione:
     """Stato della stagione in corso; a fine stagione il riassunto va nello storico."""
     numero: int
     calendario: list = field(default_factory=list)
+    neutre: set = field(default_factory=set)          # giornate (da 0) giocate in campo neutro (DEC60, LEG164)
     giornata: int = 0
     risultati: list = field(default_factory=list)
     obiettivi: dict = field(default_factory=dict)
@@ -158,7 +162,10 @@ class Stagione:
     classe: list = field(default_factory=list)
     ritirati: list = field(default_factory=list)
     ordine_draft: list = field(default_factory=list)
+    ordine_base: list = field(default_factory=list)   # ordine del draft prima della lotteria (e del 2° giro)
     estratte: list = field(default_factory=list)
+    anno_draft: int = 0                               # il draft delle scelte di questa stagione (DEC57)
+    esiti_scelte: list = field(default_factory=list)  # protette e coppie risolte al draft (LEG162, LEG163)
     scelte: list = field(default_factory=list)
     draft: object = None                              # draft.Draft annuale in corso o finito (DEC31)
     esonero_utente: int | None = None                 # club che l'utente ha lasciato perché esonerato (LEG042)
@@ -307,7 +314,7 @@ def contratti_iniziali(lega):
     lega.liberi = d.candidati.rimasti()
     lega.inizio["scelte"] = list(d.fatte)
     lega.inizio["prime_scelte"] = [x[3] for x in d.fatte if x[0] == 1]
-    draft.nuove_scelte(lega.squadre, lega.regole.giri_annuali)
+    draft.nuove_scelte(lega.squadre, lega.regole.giri_annuali, lega.contesto.stagione)
     lega.contesto.riferimento = mc.riferimento(lega.squadre)
     mc.contratti_iniziali(lega.squadre, lega.contesto.riferimento, lega.rnd)
     lega.contesto.tetto = mc.calcola_tetto(lega.squadre, lega.regole.tetto)
@@ -412,4 +419,31 @@ def controlla(lega):
     in_squadra = [t for t in lega.tecnici if t.stato == tc.SQUADRA]
     if len({t.squadra for t in in_squadra}) != len(in_squadra):
         problemi.append("due tecnici nella stessa squadra")
+    return problemi + controlla_scelte(lega)
+
+
+def controlla_scelte(lega):
+    """DEC57, LEG162, LEG163: ogni scelta dei 7 draft (club d'origine, giro, anno) è di un solo club, semplice o
+    protetta, oppure in una coppia di cui un club ha la migliore e un altro (o lo stesso) la peggiore."""
+    problemi = []
+    scelte = [x for s in lega.squadre for x in s.scelte]
+    if not scelte:
+        return ["nessuna scelta del draft"]
+    prossimo = min(x.anno for x in scelte)
+    coperte, coppie = {}, {}
+    for x in scelte:
+        if x.quale:
+            coppie.setdefault((x.origine, x.altra, x.giro, x.anno), []).append(x.quale)
+        else:
+            coperte[x.chiave] = coperte.get(x.chiave, 0) + 1
+    for (o, altra, giro, anno), quali in coppie.items():
+        if sorted(quali) != sorted([club.MIGLIORE, club.PEGGIORE]):
+            problemi.append(f"coppia di scelte {o}-{altra} del draft {anno} incompleta")
+        for k in ((o, giro, anno), (altra, giro, anno)):
+            coperte[k] = coperte.get(k, 0) + 1
+    attese = {(s.numero, giro, anno) for s in lega.squadre for giro in range(1, lega.regole.giri_annuali + 1)
+              for anno in range(prossimo, prossimo + club.ANNI_SCELTE)}
+    for k in sorted(attese | set(coperte)):
+        if coperte.get(k, 0) != 1:
+            problemi.append(f"scelta {k[0]}-{k[1]} del draft {k[2]}: {coperte.get(k, 0)} volte")
     return problemi

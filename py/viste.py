@@ -18,6 +18,7 @@ import unicodedata
 import albo
 import calendario as cal
 import cassa as cs
+import club as cb
 import conoscenza as cn
 import contratti as ct
 import costanti as c
@@ -490,7 +491,8 @@ def intesa(car, g):
 
 def rosa(car, club=None):
     """Rosa di un club (dell'utente se manca): tecnico, staff, formazione prevista, conteggi per ruolo, giocatori e
-    scelte del prossimo draft (per gli scambi); in regular season anche vinte e perse e il posto in classifica."""
+    scelte dei prossimi 7 draft (per gli scambi, DEC57); in regular season anche vinte e perse e il posto in
+    classifica."""
     L = car.lega
     s = L.per_numero[numero(club, "Club")] if club is not None else car.u
     stat = statistiche(car)
@@ -502,7 +504,7 @@ def rosa(car, club=None):
              "ruoli": {r: s.conta(r) for r in c.RUOLI}, "minimi": dict(c.MINIMI), "massimi": dict(c.MASSIMI),
              "rosa_minima": c.ROSA_MINIMA, "rosa_massima": c.ROSA_MASSIMA, "formazione": formazione(car, s),
              "giocatori": giocatori,
-             "scelte": [elemento(car, x) for x in sorted(s.scelte, key=lambda x: (x.giro, x.origine))]}
+             "scelte": scelte_club(car, s)}
     if st is not None and st.record:
         giocate = sum(s.numero in (r.casa, r.ospite) for r in st.risultati)
         esito["record"] = [st.record[s.numero][0], giocate - st.record[s.numero][0]]
@@ -821,6 +823,8 @@ def gara_calendario(car, k, giocate=None):
         return {"giornata": k, "data": data, "riposo": True, "giocata": k <= st.giornata}
     casa, ospite = coppia
     d = {"giornata": k, "data": data, "in_casa": casa == n, "avversario": club(car, ospite if casa == n else casa)}
+    if k - 1 in getattr(st, "neutre", ()):     # DEC60, LEG164: il terzo incontro in campo neutro
+        d["neutro"] = True
     if giocate is None:
         r = next((r for r in st.risultati if (r.giornata, r.casa, r.ospite) == (k, casa, ospite)), None)
     else:
@@ -1372,13 +1376,85 @@ def mercato_cerca(car, ruolo=None, pos=None, eta_max=None, stima_min=None, club=
     return {"giocatori": righe, "totale": len(scelti), "finestra": finestra}
 
 
-def elemento(car, x):
-    """Un elemento di uno scambio: giocatore, scelta del draft o crediti."""
+def nome_draft(car, anno):
+    """Il draft che chiude la stagione «anno», in parole (DEC57)."""
+    return f"draft della stagione {anno}"
+
+
+def nome_scelta(car, x):
+    """Una scelta o un diritto di scambio in parole (LEG024, LEG162, LEG163)."""
+    draft_ = nome_draft(car, x.anno)
+    if isinstance(x, cb.Diritto):
+        return (f"Diritto di scambio tra le scelte del {x.giro}° giro di {car.nome(x.data)} e di "
+                f"{car.nome(x.ricevuta)}, {draft_}: a chi lo riceve la migliore")
+    if x.quale:
+        quale = "migliore" if x.quale == cb.MIGLIORE else "peggiore"
+        return (f"La {quale} tra le scelte del {x.giro}° giro di {car.nome(x.origine)} e di {car.nome(x.altra)}, "
+                f"{draft_}")
+    testo = f"Scelta del {x.giro}° giro di {car.nome(x.origine)}, {draft_}"
+    if x.protezione:
+        testo += f", protetta 1–{x.protezione}"
+    return testo
+
+
+def corto_scelta(car, x):
+    """Lo stesso, corto e senza il draft, per gli elenchi divisi per draft."""
+    if isinstance(x, cb.Diritto):
+        return f"diritto di scambio {x.giro}° giro ({car.nome(x.data)} ↔ {car.nome(x.ricevuta)})"
+    if x.quale:
+        quale = "migliore" if x.quale == cb.MIGLIORE else "peggiore"
+        return f"{quale} {x.giro}° giro ({car.nome(x.origine)} o {car.nome(x.altra)})"
+    testo = f"{x.giro}° giro {car.nome(x.origine)}"
+    return testo + (f" (protetta 1–{x.protezione})" if x.protezione else "")
+
+
+def breve_scelta(car, x):
+    """Corto con il draft, per le pillole dello scambio."""
+    testo = corto_scelta(car, x)
+    return f"{testo[0].upper()}{testo[1:]}, draft {x.anno}"
+
+
+def impegni_scelte(car):
+    """LEG162: per ogni scelta semplice impegnata, la protetta che la impegna e chi la ha: {chiave: (club, x)}."""
+    return {k: (s.numero, x) for s in car.lega.squadre for x in s.scelte for k in x.impegni()}
+
+
+def scelte_club(car, s):
+    """Le scelte del club s, dal draft più vicino (DEC57), con il numero atteso e le impegnate."""
+    q, impegni = sg.quadro_lettura(car.lega), impegni_scelte(car)
+    return [elemento(car, x, q, impegni) for x in sorted(s.scelte, key=lambda x: (x.anno, x.giro, x.origine,
+                                                                                  x.altra, x.id))]
+
+
+def elemento_scelta(car, x, q=None, impegni=None):
+    """Una scelta del draft o un diritto di scambio, per la pagina: nome, giro, draft, protezione e cosa succede se
+    resta al club d'origine, la coppia, il numero di scelta atteso (per le semplici e le protette), se è impegnata
+    da una protezione (non si scambia)."""
+    if isinstance(x, cb.Diritto):
+        return {"id": x.id, "tipo": "diritto", "nome": nome_scelta(car, x), "breve": breve_scelta(car, x),
+                "corto": corto_scelta(car, x), "giro": x.giro, "anno": x.anno, "data": x.data, "ricevuta": x.ricevuta}
+    d = {"id": x.id, "tipo": "scelta", "nome": nome_scelta(car, x), "breve": breve_scelta(car, x),
+         "corto": corto_scelta(car, x), "giro": x.giro,
+         "origine": x.origine, "anno": x.anno, "semplice": x.semplice}
+    if x.protezione:
+        d.update(protezione=x.protezione, poi=x.poi, poi_testo=cb.POI[x.poi], slittamenti=x.slittamenti)
+    if x.quale:
+        d.update(quale=x.quale, altra=x.altra)
+    if q is not None and not x.quale:
+        d["attesa"] = round(sc.numero_atteso(q, cb.Scelta(*x.chiave)), 1)
+    if impegni is not None and x.semplice and x.chiave in impegni:
+        chi, p = impegni[x.chiave]
+        d["impegnata"] = (f"copre la protezione della scelta del 1° giro, draft {p.anno}, che ha "
+                          f"{car.nome(chi)}")
+    return d
+
+
+def elemento(car, x, q=None, impegni=None):
+    """Un elemento di uno scambio: giocatore, scelta del draft, diritto di scambio o crediti."""
     if isinstance(x, sc.Crediti):
         return {"id": x.id, "tipo": "crediti", "nome": x.nome, "importo": x.importo}
-    if hasattr(x, "giro") and hasattr(x, "origine"):
-        return {"id": x.id, "tipo": "scelta", "nome": f"Scelta del {x.giro}° giro di {car.nome(x.origine)}",
-                "giro": x.giro, "origine": x.origine}
+    if isinstance(x, (cb.Scelta, cb.Diritto)):
+        return elemento_scelta(car, x, q, impegni)
     s = stima(car, x)
     return {"id": x.id, "tipo": "giocatore", "nome": x.nome, "pos": x.posizione, "eta": x.eta, "stima": round(s[0]),
             "stipendio": round(x.contratto.stipendio, 2) if x.contratto is not None else None,
@@ -1398,6 +1474,7 @@ def anteprima_scambio(car, club, dai=(), ricevi=()):
     cede_u = sg.elementi(L, u, cede, dati)
     cede_s = sg.elementi(L, s, riceve, chiesti)
     problemi = sc.ostacoli(L.stagione.quadro, u, s, cede_u, cede_s)
+    q, impegni = sg.quadro_lettura(L), impegni_scelte(car)
     via = {x.id for x in sc.giocatori(cede_u)}
     arrivano = sc.giocatori(cede_s)
     dopo = [g for g in u.rosa if g.id not in via] + arrivano
@@ -1407,7 +1484,8 @@ def anteprima_scambio(car, club, dai=(), ricevi=()):
         return round(c.rotazione(rosa, lambda g: valori[g.id]).forza, 1)
     monte = u.monte()
     return {"ammesso": not problemi, "problemi": problemi, "club": car.club(s),
-            "dai": [elemento(car, x) for x in cede_u], "ricevi": [elemento(car, x) for x in cede_s],
+            "dai": [elemento(car, x, q, impegni) for x in cede_u],
+            "ricevi": [elemento(car, x, q, impegni) for x in cede_s],
             "stipendi": [round(sc.stipendi(cede_u), 2), round(sc.stipendi(cede_s), 2)],
             "monte": [round(monte, 2), round(monte - sc.stipendi(cede_u) + sc.stipendi(cede_s), 2)],
             "tetto": tetto(L), "soglia_tassa": soglia(L), "rosa": [len(u.rosa), len(dopo)],
@@ -1582,10 +1660,53 @@ def prossima_classe(car):
             "totale": len(scelti)}
 
 
+def chi_ha_scelta(car, origine, giro, anno):
+    """Chi ha la scelta (origine, giro) del draft «anno», in parole, con la protezione o la coppia (LEG162,
+    LEG163): {"club": numero o None, "testo": ...}."""
+    for s in car.lega.squadre:
+        for x in s.scelte:
+            if x.anno != anno or x.giro != giro:
+                continue
+            if x.quale and origine in (x.origine, x.altra):
+                altra = x.altra if x.origine == origine else x.origine
+                quale = "la migliore" if x.quale == cb.MIGLIORE else "la peggiore"
+                return {"club": None, "testo": f"in coppia con quella di {car.nome(altra)}: {quale} a {car.nome(s.numero)}, "
+                                               f"l'altra a chi ha la coppia opposta"}
+            if x.origine == origine and not x.quale:
+                testo = car.nome(s.numero)
+                if x.protezione:
+                    testo += f" (protetta 1–{x.protezione}: se esce tra le prime {x.protezione} resta al club)"
+                return {"club": s.numero, "testo": testo}
+    return {"club": None, "testo": "nessuno"}
+
+
+def rivelazione(car, quante):
+    """DEC59: le posizioni della lotteria svelate dalla peggiore (l'ultima in lotteria) alla prima: numero, club,
+    posto prima della lotteria, chi usa la scelta, protezione o coppia che ha deciso."""
+    st = car.lega.stagione
+    if st is None or not st.ordine_draft or st.draft is None:
+        return []
+    usa = {(giro, o): chi for giro, o, chi in st.draft.turni}
+    esiti = {(e["giro"], e["origine"]): e for e in getattr(st, "esiti_scelte", [])}
+    base = getattr(st, "ordine_base", []) or st.ordine_draft
+    posti = []
+    for k in range(min(quante, len(st.ordine_draft)), 0, -1):
+        o = st.ordine_draft[k - 1]
+        prima = base.index(o) + 1 if o in base else k
+        chi = usa.get((1, o))
+        d = {"numero": k, "club": club(car, o), "prima": prima, "salto": prima - k, "estratta": o in st.estratte,
+             "usa": club(car, chi) if chi is not None else None}
+        if (1, o) in esiti:
+            d["esito"] = esiti[(1, o)]["testo"]
+        posti.append(d)
+    return posti
+
+
 def lotteria(car):
     """La lotteria del draft (LEG022) nel formato della carriera (DEC56): chi è in lotteria fuori dai playoff con i
-    pesi e la probabilità della prima scelta (provvisoria finché i playoff non sono decisi), poi le estratte e
-    l'ordine del primo giro."""
+    pesi, la probabilità della prima scelta (provvisoria finché i playoff non sono decisi) e chi ha la scelta
+    (protetta o in coppia, LEG162-LEG163); poi le estratte, l'ordine del primo giro e la rivelazione dalla peggiore
+    posizione della lotteria alla prima (DEC59)."""
     L = car.lega
     st = L.stagione
     modo = draft.modo_lotteria(L.regole.lotteria)
@@ -1602,12 +1723,16 @@ def lotteria(car):
     fuori = [k for k in reversed(ordine) if k not in ai_playoff]
     partecipanti, pesi, estratte = draft.lotteria_di(modo, fuori)
     totale = sum(pesi) or 1
+    fatta = bool(st.ordine_draft) and st.draft is not None
+    anno = st.anno_draft if fatta and getattr(st, "anno_draft", 0) else draft.prossimo_draft(L.squadre)
     return {"attiva": True, "modo": modo, "nome": draft.NOMI_LOTTERIE[modo], "provvisoria": not definitiva,
-            "scelte": estratte,
-            "partecipanti": [{"club": club(car, k), "peso": w, "probabilita": round(100.0 * w / totale, 1)}
+            "scelte": estratte, "anno": anno,
+            "partecipanti": [{"club": club(car, k), "peso": w, "probabilita": round(100.0 * w / totale, 1),
+                              "ha_scelta": chi_ha_scelta(car, k, 1, anno)}
                              for k, w in zip(partecipanti, pesi)],
             "estratte": [club(car, k) for k in st.estratte],
-            "ordine": [club(car, k) for k in st.ordine_draft]}
+            "ordine": [club(car, k) for k in st.ordine_draft],
+            "rivelazione": rivelazione(car, len(partecipanti)) if fatta else []}
 
 
 LETTURE = {

@@ -30,6 +30,7 @@ import albo
 import allenamento as al
 import calendario as cal
 import cassa as cs
+import club as cb
 import conoscenza as cn
 import contratti as ct
 import costanti as c
@@ -179,13 +180,14 @@ class Carriera:
     @classmethod
     def nuova(cls, dati, nome="", colori=None, squadre=c.SQUADRE_BASE, livello="Normale", posizione=None,
               esonero=True, tetto=ct.NBA, lotteria=draft.MODERNA, inventati=False, seme=None, motore=True,
-              nomi=None, playoff=0, play_in=True):
+              nomi=None, playoff=0, play_in=True, gironi=2):
         """Carriera nuova (sezione 6, «Il percorso del giocatore»): posizione nel draft iniziale da 1 a N, o None per
         il sorteggio; inventati vero per giocatori e tecnici inventati (DEC37); nomi, i nomi degli altri club
         nell'ordine dei loro numeri ("" o mancante = un nome a caso, DEC39); playoff, le squadre ai playoff (4, 8 o
         16; 0 = secondo il numero di squadre) e play_in, se gli ultimi due posti si giocano nel play-in (DEC51);
         lotteria, il formato della lotteria del draft (moderna, 1994, 1985 o nessuna; vero e falso valgono moderna e
-        nessuna, DEC56); motore falso solo per le prove (risultati estratti dalla forza)."""
+        nessuna, DEC56); gironi, quante volte si incontrano due club in regular season (2, 3 con il terzo in campo
+        neutro o 4, DEC60); motore falso solo per le prove (risultati estratti dalla forza)."""
         if dati is None:
             raise ValueError("Dati del gioco non caricati")
         nome = (nome or "").strip()
@@ -201,9 +203,13 @@ class Carriera:
             playoff = int(playoff or 0)
         except (TypeError, ValueError):
             raise ValueError("Numero di squadre ai playoff non valido") from None
+        try:
+            gironi = int(gironi or 2)
+        except (TypeError, ValueError):
+            raise ValueError("Numero di incontri non valido") from None
         regole = lg.Regole(squadre=squadre, lotteria=lotteria, livello=livello, motore=bool(motore),
                            tetto=tetto, esonero=bool(esonero), inventati=bool(inventati), playoff=playoff,
-                           play_in=bool(play_in))
+                           play_in=bool(play_in), gironi=gironi)
         nomi = nomi_scelti(nome, nomi, squadre)
         seme = random.SystemRandom().randrange(2 ** 31) if seme is None else int(seme)
         if posizione in (None, "", "sorteggio"):
@@ -596,7 +602,8 @@ class Carriera:
         sg.esegui(L, "andata")
         coppa = self.formato.coppa
         dentro = self.numero in L.stagione.classifica_meta[:self.formato.squadre_coppa]
-        self.notizia(f"Finito il girone d'andata: {'sei' if dentro else 'non sei'} nella {coppa}.", "utente")
+        meta = "Finito il girone d'andata" if sg.gironi(L) == 2 else "Siamo a metà regular season"
+        self.notizia(f"{meta}: {'sei' if dentro else 'non sei'} nella {coppa}.", "utente")
         self.fase = "final_eight"
 
     def gioca_final_eight(self, avanzamento=None):
@@ -965,16 +972,19 @@ class Carriera:
             self.notizia(f"Hai {len(f.ricevute)} propost{'a' if len(f.ricevute) == 1 else 'e'} di scambio.", "utente")
 
     def elenco_elementi(self, ids):
-        """Giocatori, scelte (S<origine>-<giro>) e crediti (CR<importo>) di uno scambio, in parole."""
+        """Giocatori, scelte e diritti di scambio (DEC57, DEC58) e crediti (CR<importo>) di uno scambio, in
+        parole."""
         parole = []
         for i in ids:
+            x = cb.leggi_scelta(i) if isinstance(i, str) else None
             if i in self.lega.giocatori:
                 parole.append(self.lega.giocatori[i].nome)
             elif i.startswith("CR"):
                 parole.append(f"{i[2:].replace('.', ',')} crediti")
-            elif i.startswith("S") and "-" in i:
-                origine, giro = i[1:].split("-")
-                parole.append(f"la scelta del {giro}° giro di {self.nome(int(origine))}")
+            elif x is not None:
+                nome = vs.nome_scelta(self, x)
+                articolo = "il " if isinstance(x, cb.Diritto) else "" if x.quale else "la "
+                parole.append(articolo + nome[0].lower() + nome[1:])
             else:
                 parole.append(i)
         if not parole:
@@ -1137,6 +1147,7 @@ class Carriera:
         modo = L.regole.tetto
         esito = {
             "fase": self.fase, "nome_fase": self.nome_fase(), "stagione": self.stagione, "coppa": self.formato.coppa,
+            "gironi": sg.gironi(L), "giri": L.regole.giri_annuali,
             "club": self.club(u), "club_lega": [self.club(s) for s in L.squadre],
             "fiducia": round(u.direttore.fiducia), "obiettivo": list(u.direttore.obiettivo),
             "tetto": round(L.contesto.tetto, 2) if L.contesto.tetto != float("inf") else None,
@@ -1441,6 +1452,38 @@ class Carriera:
         # salvataggi di prima delle durate scelte dall'utente (DEC41)
         for s in self.lega.squadre:
             s.__dict__.setdefault("durate", {})
+        migra_scelte(self.lega)
+
+
+def migra_scelte(lega):
+    """Salvataggi di prima delle scelte future (DEC57) e dei 3 o 4 incontri (DEC60): le scelte senza anno sono del
+    prossimo draft (quello di questa stagione, o della prossima se il draft è già fatto), e ogni club riceve le sue
+    dei 6 draft dopo; le proposte aperte si aggiornano; il quadro della finestra si rifà."""
+    st = lega.stagione
+    if st is not None:
+        for nome, vuoto in (("neutre", set()), ("ordine_base", []), ("esiti_scelte", []), ("anno_draft", 0)):
+            st.__dict__.setdefault(nome, vuoto)
+    vecchie = [x for s in lega.squadre for x in s.scelte if not x.anno]
+    if not vecchie and all(s.scelte for s in lega.squadre):
+        return
+    fatto = st is not None and st.numero == lega.contesto.stagione and st.draft is not None and st.draft.finito
+    prossimo = lega.contesto.stagione + (1 if fatto else 0)
+    if st is not None and st.draft is not None and not st.anno_draft:
+        st.anno_draft = st.numero
+
+    def nuova(x):
+        return cb.Scelta(x.origine, x.giro, prossimo) if isinstance(x, cb.Scelta) and not x.anno else x
+    for s in lega.squadre:
+        s.scelte = [nuova(x) for x in s.scelte] + [cb.Scelta(s.numero, giro, a)
+                                                   for a in range(prossimo + 1, prossimo + cb.ANNI_SCELTE)
+                                                   for giro in range(1, lega.regole.giri_annuali + 1)]
+    if st is not None and st.finestra is not None:
+        f = st.finestra
+        for p in f.ricevute:
+            p["cede_u"], p["cede_s"] = [nuova(x) for x in p["cede_u"]], [nuova(x) for x in p["cede_s"]]
+        f.contro = {k: ([nuova(x) for x in a], [nuova(x) for x in b]) for k, (a, b) in f.contro.items()}
+    if st is not None and st.quadro is not None:
+        st.quadro = sg.quadro_scambi(lega, st.finestra.meta) if st.finestra is not None else None
 
 
 def persona_ruolo(lega, pid):
@@ -1460,7 +1503,7 @@ def opzioni():
     delle fasi, posizioni e ruoli, i nomi dei codici del catalogo (aree, capacità, tendenze, compiti…)."""
     firma = inspect.signature(Carriera.nuova).parameters
     predefiniti = {k: firma[k].default for k in ("nome", "squadre", "livello", "posizione", "esonero", "tetto",
-                                                 "lotteria", "inventati", "playoff", "play_in")}
+                                                 "lotteria", "inventati", "playoff", "play_in", "gironi")}
     dati = SESSIONE.dati
     squadre = range(c.SQUADRE_MINIME, c.SQUADRE_MASSIME + 1)
     # DEC51: per ogni numero di squadre, quante possono andare ai playoff con e senza play-in, e quante se non si sceglie
@@ -1468,7 +1511,7 @@ def opzioni():
                    "senza": cal.playoff_possibili(n, False)} for n in squadre}
     return {"squadre": list(squadre), "playoff": playoff,
             "livelli": dict(dr.LIVELLI), "tetti": list(ct.TETTI), "nome_massimo": NOME_MASSIMO,
-            "lotterie": dict(draft.NOMI_LOTTERIE),
+            "lotterie": dict(draft.NOMI_LOTTERIE), "gironi": list(cal.GIRONI),
             "predefiniti": predefiniti, "fasi": dict(FASI), "posizioni": list(c.POSIZIONI),
             "ruoli": {p: c.RUOLO[p] for p in c.POSIZIONI}, "nomi": dati.nomi if dati is not None else {},
             "rosa": {"minimi": dict(c.MINIMI), "massimi": dict(c.MASSIMI), "minima": c.ROSA_MINIMA,

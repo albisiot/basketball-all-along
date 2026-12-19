@@ -1,5 +1,6 @@
 """Club della lega: rosa, tecnico, direttore, scelte del draft, rotazione e forza; come il club valuta un giocatore
 (SPECIFICA, sezione 4, «Lega, rose e calendario» e «Scelta del computer»)."""
+import re
 from dataclasses import dataclass, field
 
 import conoscenza as cn
@@ -11,15 +12,111 @@ BONUS_RUOLO = 6.0
 BONUS_POSIZIONE = 5.0
 
 
+# LEG024, DEC57: ogni club ha le scelte dei prossimi 7 draft annuali (il prossimo e i 6 dopo)
+ANNI_SCELTE = 7
+# LEG162, DEC58: se la scelta protetta cade tra le protette resta al club d'origine, e poi…
+LIBERA, STESSA, SECONDO, ESTINTA = "L", "S", "G", "E"
+POI = {LIBERA: "l'anno dopo, senza protezione", STESSA: "l'anno dopo, con la stessa protezione",
+       SECONDO: "la sua scelta del 2° giro dello stesso draft", ESTINTA: "niente: il debito si estingue"}
+SLITTAMENTI = 3            # con la stessa protezione passa all'anno dopo al massimo 3 volte, poi diventa il 2° giro
+# LEG163, DEC58: la migliore o la peggiore tra due scelte dello stesso draft e dello stesso giro
+MIGLIORE, PEGGIORE = "M", "W"
+
+
 @dataclass(frozen=True)
 class Scelta:
-    """Scelta del prossimo draft annuale: del club «origine», nel giro dato (LEG024)."""
+    """Scelta del draft annuale che chiude la stagione «anno» (LEG024, DEC57): del club «origine», nel giro dato.
+    Protetta (LEG162): se al primo giro cade tra le prime «protezione» resta al club d'origine, e il debito va come
+    dice «poi» (LIBERA, STESSA, SECONDO o ESTINTA); «slittamenti»: volte che è già passata all'anno dopo. Con «quale»
+    (LEG163) è la migliore (MIGLIORE) o la peggiore (PEGGIORE) tra la scelta del club «origine» e quella del club
+    «altra» (origine < altra), dello stesso draft e dello stesso giro: chi ha l'una ha anche l'altra, o la ha un altro
+    club. Una scelta semplice ha solo origine, giro e anno."""
     origine: int
     giro: int
+    anno: int = 0
+    protezione: int = 0
+    poi: str = ""
+    slittamenti: int = 0
+    altra: int = 0
+    quale: str = ""
 
     @property
     def id(self):
-        return f"S{self.origine}-{self.giro}"
+        if self.quale:
+            return f"S{self.origine}.{self.altra}-{self.giro}-{self.anno}-{self.quale}"
+        base = f"S{self.origine}-{self.giro}-{self.anno}"
+        return f"{base}-P{self.protezione}{self.poi}{self.slittamenti}" if self.protezione else base
+
+    @property
+    def semplice(self):
+        return not self.protezione and not self.quale
+
+    @property
+    def chiave(self):
+        """(origine, giro, anno) della scelta di partenza."""
+        return self.origine, self.giro, self.anno
+
+    def basi(self):
+        """Le chiavi delle scelte semplici da cui viene: una, o due per la migliore e la peggiore."""
+        if self.quale:
+            return (self.origine, self.giro, self.anno), (self.altra, self.giro, self.anno)
+        return ((self.origine, self.giro, self.anno),)
+
+    def impegni(self):
+        """LEG162: le scelte semplici del club d'origine su cui la protezione può ricadere, che restano impegnate
+        (non si scambiano) finché la protezione non si risolve."""
+        o, a = self.origine, self.anno
+        if not self.protezione:
+            return set()
+        if self.poi == LIBERA:
+            return {(o, 1, a + 1)}
+        if self.poi == STESSA:
+            resto = SLITTAMENTI - self.slittamenti
+            return {(o, 1, a + k) for k in range(1, resto + 1)} | {(o, 2, a + resto)}
+        if self.poi == SECONDO:
+            return {(o, 2, a)}
+        return set()
+
+
+def coppia(a, b, giro, anno, quale):
+    """La migliore o la peggiore tra le scelte dei club a e b (LEG163)."""
+    return Scelta(min(a, b), giro, anno, altra=max(a, b), quale=quale)
+
+
+@dataclass(frozen=True)
+class Diritto:
+    """LEG163, DEC58: diritto di scambio. Il club che lo cede ha la scelta del club «data», l'altro quella del club
+    «ricevuta», dello stesso draft e dello stesso giro: dopo lo scambio chi lo riceve ha la migliore delle due e chi
+    lo cede la peggiore."""
+    data: int
+    ricevuta: int
+    giro: int
+    anno: int
+
+    @property
+    def id(self):
+        return f"D{self.data}-{self.ricevuta}-{self.giro}-{self.anno}"
+
+
+def leggi_scelta(testo):
+    """Una scelta o un diritto di scambio dal suo id, o None se l'id è di altro."""
+    m = re.fullmatch(r"S(\d+)-(\d+)-(\d+)", testo)
+    if m:
+        return Scelta(*map(int, m.groups()))
+    m = re.fullmatch(r"S(\d+)-(\d+)-(\d+)-P(\d+)([LSGE])(\d)", testo)
+    if m:
+        o, g, a, n, poi, sl = m.groups()
+        return Scelta(int(o), int(g), int(a), protezione=int(n), poi=poi, slittamenti=int(sl))
+    m = re.fullmatch(r"S(\d+)\.(\d+)-(\d+)-(\d+)-([MW])", testo)
+    if m:
+        a, b, g, anno, quale = m.groups()
+        if int(a) == int(b):
+            return None
+        return coppia(int(a), int(b), int(g), int(anno), quale)
+    m = re.fullmatch(r"D(\d+)-(\d+)-(\d+)-(\d+)", testo)
+    if m:
+        return Diritto(*map(int, m.groups()))
+    return None
 
 
 @dataclass(eq=False)   # un club è uguale solo a sé stesso
@@ -29,7 +126,7 @@ class Squadra:
     rosa: list = field(default_factory=list)
     tecnico: object = None
     direttore: object = None
-    scelte: list = field(default_factory=list)   # Scelta possedute per il prossimo draft
+    scelte: list = field(default_factory=list)   # Scelta possedute per i prossimi draft (DEC57)
     posizione_iniziale: int = 0                  # nell'ordine del draft iniziale
     rotazione: object = None                     # costanti.Rotazione della stagione in corso
     staff: dict = field(default_factory=dict)    # ruolo → staff.Persona (LEG050-LEG051)

@@ -192,6 +192,7 @@ body:not(:has(#schede:not([hidden]))) main { padding-bottom: 28px; }
   width: 100%; height: 44px; padding: 3px; border: 1px solid var(--bordo-forte); border-radius: var(--raggio-piccolo); background: var(--carta);
 }
 .aiuto { margin-top: 2px; }
+#n-playoff-testo { margin: -8px 0 12px; }   /* sta fuori dai campi: lo stacca dal campo che segue */
 .nomi-altri { margin-bottom: 12px; }
 .nomi-altri p { margin: 0 0 8px; }
 .nomi-griglia { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
@@ -363,6 +364,14 @@ button.risultato { cursor: pointer; border-color: var(--bordo-forte); }
 .proposta .nome { display: flex; align-items: center; gap: 6px; font-weight: 700; margin-bottom: 6px; }
 .proposta .due > div > div { margin: 2px 0; font-size: 14px; overflow-wrap: anywhere; }
 .palline { display: flex; flex-direction: column; gap: 8px; margin: 10px 0; }
+.gruppo-scelte { font-size: 12px; font-weight: 700; color: var(--tenue); text-transform: uppercase; letter-spacing: 0.04em; margin: 10px 2px 2px; }
+.altre-forme { margin-top: 14px; border-top: 1px solid var(--bordo); padding-top: 8px; }
+.altre-forme h3 { margin: 4px 0 8px; }
+.forma { border: 1px solid var(--bordo); border-radius: var(--raggio); padding: 10px; margin-top: 8px; }
+.forma h4 { margin: 0 0 4px; }
+.scelte-rosa { margin-top: 12px; }
+.scelte-rosa h4 { margin: 0 0 4px; }
+.scelte-rosa p { margin: 2px 0; }
 .pallina-estratta {
   display: flex; align-items: center; gap: 10px; padding: 10px; border-radius: var(--raggio); background: var(--carta);
   border: 1px solid var(--bordo); animation: entra 0.4s ease-out;
@@ -373,6 +382,8 @@ button.risultato { cursor: pointer; border-color: var(--bordo-forte); }
   background: var(--accento); color: var(--sul-accento); font-weight: 700; flex: none;
 }
 @keyframes entra { from { transform: scale(0.6); opacity: 0; } to { transform: none; opacity: 1; } }
+.sale { color: var(--verde); font-weight: 700; font-size: 13px; }
+.scende { color: var(--rosso); font-weight: 700; font-size: 13px; }
 
 /* fogli di dettaglio */
 .scheda-testa { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }

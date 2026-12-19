@@ -162,10 +162,9 @@ def apri_iniziale(ordine, bacino):
     return Draft(turni=turni, candidati=Candidati(bacino), iniziale=True)
 
 
-def apri_annuale(giri_ordine, squadre, classe):
-    """LEG021: ogni scelta la usa il club che la possiede."""
-    possessori = proprietari(squadre)
-    turni = [(giro, s.numero, possessori[(s.numero, giro)].numero)
+def apri_annuale(giri_ordine, possessori, classe):
+    """LEG021: ogni scelta la usa il club che la possiede ({(origine, giro): numero}, da risolvi_scelte)."""
+    turni = [(giro, s.numero, possessori[(s.numero, giro)])
              for giro, ordine in enumerate(giri_ordine, start=1) for s in ordine if (s.numero, giro) in possessori]
     return Draft(turni=turni, candidati=Candidati(classe))
 
@@ -212,10 +211,93 @@ def draft_iniziale(ordine, bacino, rnd):
     return d.candidati.rimasti(), [x[3] for x in d.fatte if x[0] == 1]
 
 
-def nuove_scelte(squadre, giri):
-    """LEG024: le scelte del prossimo draft nascono subito dopo ogni draft, ognuna al suo club."""
+def nuove_scelte(squadre, giri, anno):
+    """LEG024, DEC57: alla creazione ogni club ha le sue scelte dei 7 draft annuali a partire da quello che chiude la
+    stagione «anno»."""
     for s in squadre:
-        s.scelte = [club.Scelta(s.numero, giro) for giro in range(1, giri + 1)]
+        s.scelte = [club.Scelta(s.numero, giro, a) for a in range(anno, anno + club.ANNI_SCELTE)
+                    for giro in range(1, giri + 1)]
+
+
+def rinnova_scelte(squadre, giri, anno):
+    """LEG024, DEC57: dopo il draft che chiude la stagione «anno» le sue scelte spariscono e ogni club riceve le sue
+    del draft 7 stagioni più in là."""
+    nuovo = anno + club.ANNI_SCELTE
+    for s in squadre:
+        s.scelte = [x for x in s.scelte if x.anno > anno] + [club.Scelta(s.numero, giro, nuovo)
+                                                             for giro in range(1, giri + 1)]
+
+
+def prossimo_draft(squadre):
+    """Il draft delle scelte più vicine: quello che chiude la stagione in corso, o la prossima dopo il suo draft."""
+    return min((x.anno for s in squadre for x in s.scelte), default=0)
+
+
+def impegnate(squadre):
+    """LEG162: le scelte semplici (origine, giro, anno) su cui ricade una protezione ancora da risolvere."""
+    return {k for s in squadre for x in s.scelte for k in x.impegni()}
+
+
+def risolvi_scelte(squadre, anno, primo, secondo=()):
+    """LEG024, LEG162, LEG163 (DEC57, DEC58): chi usa ogni scelta del draft che chiude la stagione «anno», dato
+    l'ordine dei due giri (club d'origine). Le scelte semplici vanno a chi le ha; la migliore e la peggiore tra due
+    a chi le ha, secondo il loro numero dopo la lotteria; una protetta che cade tra le protette resta al club
+    d'origine, e chi la aveva riceve, secondo «poi», la sua scelta del primo giro dell'anno dopo (libera o con la
+    stessa protezione, fino a 3 volte), la sua del secondo giro dello stesso draft, o niente. Sposta le scelte
+    dell'anno dopo che passano di mano. Restituisce ({(origine, giro): numero di chi sceglie}, esiti) con gli esiti
+    delle protette e delle coppie: {giro, origine, numero, chi, testo}."""
+    per_numero = {s.numero: s for s in squadre}
+    n = len(squadre)
+    numero = {(s.numero, 1): i for i, s in enumerate(primo, start=1)}
+    numero.update({(s.numero, 2): n + i for i, s in enumerate(secondo, start=1)})
+    possessori, esiti, protette, coppie = {}, [], [], []
+    for s in squadre:
+        for x in s.scelte:
+            if x.anno != anno or (x.origine, x.giro) not in numero:
+                continue
+            if x.quale:
+                coppie.append((s, x))
+            elif x.protezione:
+                protette.append((s, x))
+            else:
+                possessori[(x.origine, x.giro)] = s.numero
+    for s, x in coppie:
+        k1, k2 = numero[(x.origine, x.giro)], numero[(x.altra, x.giro)]
+        migliore, peggiore = (x.origine, x.altra) if k1 < k2 else (x.altra, x.origine)
+        presa = migliore if x.quale == club.MIGLIORE else peggiore
+        possessori[(presa, x.giro)] = s.numero
+        esiti.append({"giro": x.giro, "origine": presa, "numero": numero[(presa, x.giro)], "chi": s.numero,
+                      "testo": "la migliore delle due" if x.quale == club.MIGLIORE else "la peggiore delle due"})
+    for s, x in protette:
+        o = per_numero[x.origine]
+        k = numero[(x.origine, 1)]
+        if k > x.protezione:
+            possessori[(x.origine, 1)] = s.numero
+            esiti.append({"giro": 1, "origine": x.origine, "numero": k, "chi": s.numero,
+                          "testo": f"protetta 1–{x.protezione}: passa"})
+            continue
+        possessori[(x.origine, 1)] = x.origine
+        testo = f"protetta 1–{x.protezione}: resta al club d'origine"
+        dopo = club.Scelta(x.origine, 1, anno + 1)
+        if x.poi in (club.LIBERA, club.STESSA) and not (x.poi == club.STESSA
+                                                         and x.slittamenti >= club.SLITTAMENTI):
+            if dopo in o.scelte:
+                o.scelte.remove(dopo)
+                s.scelte.append(dopo if x.poi == club.LIBERA else
+                                club.Scelta(x.origine, 1, anno + 1, protezione=x.protezione, poi=club.STESSA,
+                                            slittamenti=x.slittamenti + 1))
+                testo += (", in cambio la sua del 1° giro del draft dopo"
+                          + (" con la stessa protezione" if x.poi == club.STESSA else ""))
+            else:
+                testo += ", ma la scelta dell'anno dopo non c'è più"
+        elif x.poi in (club.SECONDO, club.STESSA) and (x.origine, 2) in numero:
+            possessori[(x.origine, 2)] = s.numero
+            testo += ", in cambio la sua del 2° giro"
+        else:
+            testo += ": il debito si estingue"
+        esiti.append({"giro": 1, "origine": x.origine, "numero": k, "chi": x.origine, "testo": testo,
+                      "creditore": s.numero})
+    return possessori, esiti
 
 
 def modo_lotteria(valore):
@@ -270,20 +352,6 @@ def estrai_classe(riserva, squadre, giri, rnd):
     for g in classe:
         g.imposta_eta(round(rnd.triangular(*ETA_CLASSE)), rnd)
     return classe
-
-
-def proprietari(squadre):
-    """Chi possiede ogni scelta: {(origine, giro): club}."""
-    return {(x.origine, x.giro): s for s in squadre for x in s.scelte}
-
-
-def draft_annuale(giri_ordine, squadre, classe, rnd):
-    """LEG021: il draft annuale intero. Restituisce (scelte fatte, non scelti)."""
-    d = apri_annuale(giri_ordine, squadre, classe)
-    per_numero = {s.numero: s for s in squadre}
-    while not d.finito:
-        avanza(d, per_numero, rnd)
-    return [x for x in d.fatte if x[3] is not None], d.candidati.rimasti()
 
 
 def taglia_esuberi(s, rnd, liberi):

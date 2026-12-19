@@ -562,6 +562,9 @@ function moduloNuova() {
         <option value="no" ${p.play_in ? "" : "selected"}>No</option></select></div>
     </div>
     <div id="n-playoff-testo" class="tenue piccolo aiuto">${testoFormatoPlayoff(p.squadre, playoffScelti(p.squadre, p.play_in, p.playoff), p.play_in)}</div>
+    <div class="campo"><label for="n-gironi">Incontri in regular season</label><select id="n-gironi">${(o.gironi || [2])
+      .map((k) => `<option value="${k}" ${k === (p.gironi || 2) ? "selected" : ""}>${esc(NOMI_GIRONI[k] || `${k} volte`)}</option>`).join("")}</select>
+      <div id="n-gironi-testo" class="tenue piccolo aiuto">${testoGironi(p.squadre, p.gironi || 2)}</div></div>
     <details class="nomi-altri"><summary>Nomi degli altri club</summary>
       <p class="tenue piccolo">Scrivi solo quelli che vuoi: gli altri prendono un nome a caso tra i 30 del gioco. I colori di ogni club restano i suoi.</p>
       <div id="n-nomi" class="campo nomi-griglia">${campiNomi(p.squadre)}</div></details>
@@ -601,6 +604,13 @@ function testoFormatoPlayoff(squadre, n, conPlayIn) {
   return `${playoff}; ${fuori === 1 ? "resta fuori l'ultima" : `restano fuori le altre ${fuori}`}.${n === 16 ? " Si comincia dagli ottavi." : ""}
     La coppa di metà stagione resta ${squadre >= 16 ? "la Final Eight" : "la Final Four"}.`;
 }
+// DEC60: con 3 o 4 incontri la metà della regular season non è il girone d'andata
+const fineAndata = () => (stato.gironi && stato.gironi !== 2 ? "Siamo a metà regular season" : "Finito il girone d'andata");
+// DEC60: due club si incontrano 2, 3 (la terza in campo neutro) o 4 volte in regular season
+const NOMI_GIRONI = { 2: "2 volte: andata e ritorno", 3: "3 volte: la terza in campo neutro", 4: "4 volte: doppia andata e ritorno" };
+const testoGironi = (squadre, k) => `${k * (squadre - 1)} partite a squadra in regular season`
+  + `${k === 3 ? `, di cui ${squadre - 1} in campo neutro` : ""}; la coppa di metà stagione si gioca dopo ${Math.floor(k * (squadre - (squadre % 2 ? 0 : 1)) / 2)} giornate.`;
+
 function aggiornaPlayoff(scelta) {
   const sel = $("#n-playoff");
   if (scelta) sel.dataset.scelta = sel.value;
@@ -628,6 +638,7 @@ async function nuovaCarriera() {
     lotteria: $("#n-lotteria").value, esonero: $("#n-esonero").checked,
     inventati: $("#n-inventati").value === "inventati",
     playoff: Number($("#n-playoff").value), play_in: $("#n-playin").value === "si",
+    gironi: Number($("#n-gironi").value),
     nomi: [...document.querySelectorAll(".n-altro")].map((x) => x.value.trim()),
   };
   scheda = "ufficio";
@@ -821,6 +832,7 @@ document.addEventListener("change", (ev) => {
     $("#n-nomi").innerHTML = campiNomi(Number(ev.target.value), [...document.querySelectorAll(".n-altro")].map((x) => x.value));
   }
   if (id === "n-squadre" || id === "n-playin" || id === "n-playoff") aggiornaPlayoff(id === "n-playoff");
+  if (id === "n-squadre" || id === "n-gironi") $("#n-gironi-testo").textContent = testoGironi(Number($("#n-squadre").value), Number($("#n-gironi").value));
   if (id === "n-tetto") $("#n-tetto-testo").textContent = TESTI_TETTO[ev.target.value] || "";
   if (id === "n-lotteria") $("#n-lotteria-testo").textContent = TESTI_LOTTERIA[ev.target.value] || "";
   if (id === "ordine") { filtro.ordine = ev.target.value; caricaElenco(); }
@@ -979,10 +991,23 @@ const pallineLotteria = (l, p) => (l.modo === "1994" ? `${p.peso} combinazioni s
   : l.modo === "1985" ? "una busta come le altre"
   : `${cr(p.peso)} palline`);
 
+// LEG162-LEG163: accanto a ogni club, chi ha la sua scelta se non è più sua (protetta o in coppia)
+const chiHa = (p) => (p.ha_scelta && p.ha_scelta.club !== p.club.numero ? ` · scelta di ${esc(p.ha_scelta.testo)}` : "");
+
 function tabellaLotteria(l) {
-  return `<div class="lista">${l.partecipanti.map((p) => `<div class="voce ${p.club.numero === stato.club.numero ? "mia" : ""}">${mini(p.club)}
-      <div class="corpo"><div class="nome">${esc(p.club.nome)}</div><div class="dett">${pallineLotteria(l, p)}</div></div>
+  return `<div class="lista">${l.partecipanti.map((p) => `<div class="voce ${p.club.numero === stato.club.numero
+    || (p.ha_scelta && p.ha_scelta.club === stato.club.numero) ? "mia" : ""}">${mini(p.club)}
+      <div class="corpo"><div class="nome">${esc(p.club.nome)}</div><div class="dett">${pallineLotteria(l, p)}${chiHa(p)}</div></div>
       <div class="valore">${num(p.probabilita)}%<small>prima scelta</small></div></div>`).join("")}</div>`;
+}
+
+// DEC59: una posizione della lotteria svelata: numero, club, quanti posti ha guadagnato o perso, chi usa la scelta
+function rigaRivelata(p) {
+  const mia = p.club.numero === stato.club.numero || (p.usa && p.usa.numero === stato.club.numero);
+  const salto = p.salto > 0 ? `<span class="sale">▲ ${p.salto}</span>` : p.salto < 0 ? `<span class="scende">▼ ${-p.salto}</span>` : "";
+  const usa = p.usa && p.usa.numero !== p.club.numero ? ` · la usa <b>${esc(p.usa.nome)}</b>` : "";
+  return `<div class="pallina-estratta ${mia ? "mia" : ""}"><span class="palla-numero">${p.numero}</span>${mini(p.club)}
+    <div><b>${esc(p.club.nome)}</b> ${salto}<div class="tenue piccolo">prima della lotteria era ${p.prima}ª${usa}${p.esito ? ` · ${esc(p.esito)}` : ""}</div></div></div>`;
 }
 
 async function ufficioLotteria() {
@@ -997,22 +1022,34 @@ async function ufficioLotteria() {
     <div class="carta"><h3>Chi partecipa</h3>${tabellaLotteria(l)}</div>${cartaAnticipati()}`;
 }
 
-// Dopo l'estrazione, le palline compaiono una alla volta
+// DEC59: dopo l'estrazione le posizioni della lotteria si svelano una alla volta, dalla peggiore alla prima
+let rivelazioneAperta = null;
+
 async function estraiLotteria() {
   const s = await azione("estrai_lotteria", {}, "Estraggo le palline…");
   if (!s) return;
   try {
     const l = await chiama("lotteria");
-    apriFoglio(`<h2>Lotteria del draft</h2><div id="palline" class="palline"></div>
+    const posti = l.rivelazione || [];
+    apriFoglio(`<h2>Lotteria del draft</h2>
+      <p class="tenue piccolo">Si svelano le posizioni della lotteria dalla ${posti.length}ª alla prima.</p>
+      <div id="palline" class="palline"></div>
+      <div class="bottoni"><button class="bottone secondario" data-azione="mostra_lotteria" id="mostra-lotteria">Mostra tutto</button></div>
       <p class="tenue piccolo">Le altre scelte del primo giro seguono la classifica al contrario.</p>`);
     const box = $("#palline");
-    l.estratte.forEach((c, i) => setTimeout(() => {
-      if (!box.isConnected) return;
-      const p = l.partecipanti.find((x) => x.club.numero === c.numero);
-      box.insertAdjacentHTML("beforeend", `<div class="pallina-estratta ${c.numero === stato.club.numero ? "mia" : ""}">
-        <span class="palla-numero">${i + 1}</span>${mini(c)}<div><b>${esc(c.nome)}</b>
-        <div class="tenue piccolo">${p ? `aveva il ${num(p.probabilita)}% per la prima scelta` : ""}</div></div></div>`);
-    }, 800 * (i + 1)));
+    let fatte = 0;
+    const svela = () => {
+      if (!box.isConnected || fatte >= posti.length) return false;
+      box.insertAdjacentHTML("beforeend", rigaRivelata(posti[fatte]));
+      fatte += 1;
+      if (fatte >= posti.length) { const b = $("#mostra-lotteria"); if (b) b.remove(); }
+      return true;
+    };
+    const timer = setInterval(() => {
+      if (!svela()) { clearInterval(timer); return; }
+      box.lastElementChild.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }, 1100);
+    rivelazioneAperta = () => { clearInterval(timer); while (svela()); };
   } catch (e) { avviso(e.message); }
 }
 
@@ -1215,7 +1252,7 @@ async function ufficioMeta() {
   const [rap, tec, fe] = await Promise.all([chiama("rapporto"), s.tecnico ? chiama("tecnico", { id: s.tecnico.id }) : null,
     chiama("final_eight")]);
   return `<div class="carta in-evidenza"><h2>Metà stagione</h2>
-      <p>Finito il girone d'andata${s.posizione ? `: sei ${s.posizione}°` : ""}. Prima del ritorno puoi cambiare tecnico, una volta sola; gli scambi si chiudono quando riprendi la stagione.</p>
+      <p>${fineAndata()}${s.posizione ? `: sei ${s.posizione}°` : ""}. Prima del ritorno puoi cambiare tecnico, una volta sola; gli scambi si chiudono quando riprendi la stagione.</p>
       ${fe.vincente ? `<p class="tenue piccolo">La ${esc(COPPA())} l'ha vinta ${esc(fe.vincente.nome)}${fe.mvp ? `; miglior giocatore ${esc(fe.mvp.nome)}` : ""}.</p>` : ""}
       <div class="bottoni"><button class="bottone" data-azione="continua-meta">Riprendi la stagione</button>
         ${s.cambio_tecnico ? `<button class="bottone secondario" data-azione="cambia-tecnico">Cambia tecnico</button>` : ""}</div></div>
@@ -2069,7 +2106,9 @@ async function vistaRosa(v, mio) {
   const k = r.club, tuo = r.utente;
   const record = r.record ? ` · ${r.record[0]}-${r.record[1]}${r.posizione ? `, ${r.posizione}°` : ""}` : "";
   const club = stato.club_lega.map((c) => [c.numero, c.numero === stato.club.numero ? `${c.nome} (il tuo)` : c.nome]);
-  const scelte = r.scelte.length ? `<p class="tenue piccolo">Scelte del prossimo draft: ${r.scelte.map((x) => esc(x.nome.replace(/^Scelta del /, ""))).join(", ")}.</p>` : "";
+  const anni = [...new Set(r.scelte.map((x) => x.anno))].sort((a, b) => a - b);
+  const scelte = r.scelte.length ? `<div class="scelte-rosa"><h4>Scelte del draft</h4>${anni.map((a) => `<p class="piccolo"><b>Stagione ${a}</b>: ${r.scelte
+    .filter((x) => x.anno === a).map((x) => esc(x.corto || x.nome) + (x.impegnata ? " <span class=\"tenue\">(impegnata)</span>" : "")).join(", ")}</p>`).join("")}</div>` : "";
   const nota = (g) => [g.stipendio != null ? `${cr(g.stipendio)} × ${g.anni}` : "", g.partite ? `${g.partite} partite, ${num(g.punti)} punti` : ""]
     .filter(Boolean).map((t) => ` · ${t}`).join("");
   v.innerHTML = `<div class="carta ${tuo ? "in-evidenza" : ""}"><div class="voce">${stemma(k.colori, k.sigla)}
@@ -2152,10 +2191,105 @@ function voceScambio(g, lato) {
     <div class="valore">${g.min}–${g.max}<small>stima</small></div></button>`;
 }
 
+// DEC57-DEC58: le scelte dei 7 draft, divise per draft, con il numero di scelta atteso; quelle impegnate da una
+// protezione non si scambiano. Nel filtro «Scelte», sotto, le altre forme: la scelta protetta, la migliore o la
+// peggiore di due, il diritto di scambio (LEG162, LEG163).
+const POI_SCELTA = [
+  ["L", "passa l'anno dopo, senza protezione"],
+  ["S", "passa l'anno dopo con la stessa protezione (fino a 3 volte, poi diventa la sua del 2° giro)"],
+  ["G", "diventa la sua scelta del 2° giro dello stesso draft"],
+  ["E", "niente: il debito si estingue"],
+];
+
+function dettSceltaScambio(x) {
+  const parti = [];
+  if (x.attesa != null) parti.push(`scelta n° ${num(x.attesa)} attesa`);
+  if (x.protezione) parti.push(`se esce tra le prime ${x.protezione} resta al club: ${(POI_SCELTA.find(([k]) => k === x.poi) || [, ""])[1]}`);
+  if (x.quale) parti.push(`decide il numero di scelta delle due`);
+  if (x.impegnata) parti.push(`non si scambia: ${x.impegnata}`);
+  return parti.join(" · ");
+}
+
 function voceSceltaScambio(x, lato) {
   const scelto = scambio[lato].includes(x.id);
-  return `<button class="voce ${scelto ? "scelta" : ""}" data-azione="scambio-tocca" data-lato="${lato}" data-id="${esc(x.id)}"><span class="pos">${x.giro}°</span>
-    <div class="corpo"><div class="nome">${scelto ? "✓ " : ""}${esc(x.nome)}</div><div class="dett">prossimo draft</div></div></button>`;
+  return `<button class="voce ${scelto ? "scelta" : ""}" data-azione="scambio-tocca" data-lato="${lato}" data-id="${esc(x.id)}" ${x.impegnata ? "disabled" : ""}><span class="pos">${x.giro}°</span>
+    <div class="corpo"><div class="nome">${scelto ? "✓ " : ""}${esc(maiuscola(x.corto || x.nome))}</div><div class="dett">${esc(dettSceltaScambio(x))}</div></div></button>`;
+}
+
+function scelteScambio(rosa, lato) {
+  const anni = [...new Set(rosa.scelte.map((x) => x.anno))].sort((a, b) => a - b);
+  return anni.map((a) => `<div class="gruppo-scelte">Draft della stagione ${a}</div>`
+    + rosa.scelte.filter((x) => x.anno === a).map((x) => voceSceltaScambio(x, lato)).join(""));
+}
+
+// Le altre forme, per chi cede nella scheda aperta: le sue scelte semplici non impegnate
+function altreFormeScelte(lato) {
+  const { noi, loro } = scambioRose;
+  const mia = lato === "dai";
+  const chi = mia ? noi : loro, altro = mia ? loro : noi;
+  const libere = (r) => r.scelte.filter((x) => x.tipo === "scelta" && x.semplice && !x.impegnata);
+  const n = stato.club_lega.length;
+  const loroNome = esc(loro.club.nome);
+  const forme = [];
+  const proprie = libere(chi).filter((x) => x.giro === 1 && x.origine === chi.club.numero);
+  if (proprie.length) {
+    const poi = POI_SCELTA.filter(([k]) => stato.giri > 1 || k === "L" || k === "E");
+    forme.push(`<div class="forma"><h4>Scelta protetta</h4>
+      <p class="tenue piccolo">${mia ? "Una tua scelta del 1° giro" : `Una scelta del 1° giro di ${loroNome}`}: se esce tra le prime N resta a ${mia ? "te" : loroNome}, altrimenti passa.</p>
+      <div class="campo"><label for="pr-scelta">Scelta</label><select id="pr-scelta">${opzioniSelect(proprie.map((x) => [x.id, `1° giro, draft della stagione ${x.anno}`]))}</select></div>
+      <div class="campo"><label for="pr-n">Protetta dalla 1ª alla</label><select id="pr-n">${opzioniSelect(Array.from({ length: n - 1 }, (_, i) => [i + 1, `${i + 1}ª`]), Math.min(10, n - 1))}</select></div>
+      <div class="campo"><label for="pr-poi">Se resta a ${mia ? "te" : loroNome}</label><select id="pr-poi">${opzioniSelect(poi)}</select></div>
+      <div class="bottoni"><button class="bottone secondario piccolo" data-azione="scambio-proteggi" data-lato="${lato}">Aggiungi la scelta protetta</button></div></div>`);
+  }
+  const lib = libere(chi), coppie = [];
+  lib.forEach((x, i) => lib.slice(i + 1).forEach((y) => { if (x.anno === y.anno && x.giro === y.giro) coppie.push([x, y]); }));
+  if (coppie.length) {
+    const valore = ([x, y]) => `${Math.min(x.origine, y.origine)}.${Math.max(x.origine, y.origine)}-${x.giro}-${x.anno}`;
+    forme.push(`<div class="forma"><h4>La migliore o la peggiore di due</h4>
+      <p class="tenue piccolo">Di due scelte dello stesso draft e giro passa quella che esce prima (la migliore) o dopo (la peggiore); l'altra resta a ${mia ? "te" : loroNome}.</p>
+      <div class="campo"><label for="cp-scelte">Le due scelte</label><select id="cp-scelte">${opzioniSelect(coppie.map((c) => [valore(c),
+        `${c[0].giro}° giro, draft ${c[0].anno}: ${nomeClub(c[0].origine)} e ${nomeClub(c[1].origine)}`]))}</select></div>
+      <div class="campo"><label for="cp-quale">Passa</label><select id="cp-quale">${opzioniSelect([["M", "la migliore delle due"], ["W", "la peggiore delle due"]])}</select></div>
+      <div class="bottoni"><button class="bottone secondario piccolo" data-azione="scambio-coppia" data-lato="${lato}">Aggiungi</button></div></div>`);
+  }
+  const diritti = [];
+  for (const x of lib) for (const y of libere(altro)) if (x.anno === y.anno && x.giro === y.giro && x.origine !== y.origine) diritti.push([x, y]);
+  if (diritti.length) {
+    forme.push(`<div class="forma"><h4>Diritto di scambio</h4>
+      <p class="tenue piccolo">${mia ? `Dai a ${loroNome} il diritto di prendersi la migliore tra una tua scelta e una sua: a te resta la peggiore.`
+        : `Chiedi a ${loroNome} il diritto di prenderti la migliore tra una sua scelta e una tua: a ${loroNome} resta la peggiore.`}</p>
+      <div class="campo"><label for="dr-scelte">Le due scelte</label><select id="dr-scelte">${opzioniSelect(diritti.map(([x, y]) => [`D${x.origine}-${y.origine}-${x.giro}-${x.anno}`,
+        `${x.giro}° giro, draft ${x.anno}: ${nomeClub(x.origine)} ↔ ${nomeClub(y.origine)}`]))}</select></div>
+      <div class="bottoni"><button class="bottone secondario piccolo" data-azione="scambio-diritto" data-lato="${lato}">Aggiungi il diritto</button></div></div>`);
+  }
+  return forme.length ? `<div class="altre-forme"><h3>Altre forme</h3>${forme.join("")}</div>` : "";
+}
+
+// Aggiunge una scelta ricavata (protetta, coppia, diritto) e toglie le scelte semplici che usa
+function aggiungiForma(el, id, usa) {
+  const lato = el.dataset.lato, altro = lato === "dai" ? "ricevi" : "dai";
+  scambio[lato] = scambio[lato].filter((x) => !usa.includes(x));
+  scambio[altro] = scambio[altro].filter((x) => !usa.includes(x));
+  if (!scambio[lato].includes(id)) scambio[lato].push(id);
+  caricaScambio();
+}
+
+function proteggiScelta(el) {
+  const base = $("#pr-scelta").value;
+  aggiungiForma(el, `${base}-P${$("#pr-n").value}${$("#pr-poi").value}0`, [base]);
+}
+
+function coppiaScelte(el) {
+  const v = $("#cp-scelte").value;
+  const [o, resto] = v.split(".");
+  const [a, g, anno] = resto.split("-");
+  aggiungiForma(el, `S${v}-${$("#cp-quale").value}`, [`S${o}-${g}-${anno}`, `S${a}-${g}-${anno}`]);
+}
+
+function dirittoScelte(el) {
+  const v = $("#dr-scelte").value;
+  const [d, r, g, anno] = v.slice(1).split("-");
+  aggiungiForma(el, v, [`S${d}-${g}-${anno}`, `S${r}-${g}-${anno}`]);
 }
 
 // DEC52: cosa cambia con lo scambio, prima → dopo, con la differenza della forza in verde o in rosso
@@ -2174,12 +2308,14 @@ function effettiScambio(a) {
 // I nomi corti degli elementi scelti, per la barra
 function nomeElemento(id) {
   if (id.startsWith("CR")) return `${cr(Number(id.slice(2)))} crediti`;
+  const a = anteprimaScambio;
+  if (a) for (const x of [...a.dai, ...a.ricevi]) if (x.id === id) return x.breve || x.nome;
   const { noi, loro } = scambioRose;
   for (const r of [noi, loro]) {
     const g = r.giocatori.find((x) => x.id === id);
     if (g) return g.nome;
     const x = r.scelte.find((y) => y.id === id);
-    if (x) return x.nome.replace(/^Scelta del /, "");
+    if (x) return x.breve || x.nome;
   }
   return id;
 }
@@ -2236,8 +2372,9 @@ function htmlScambio(a) {
   const vuota = !el.dai.length && !el.ricevi.length;
   const problemi = a.problemi.length && !vuota ? `<p class="t-rossa piccolo">${a.problemi.map((t) => esc(maiuscola(t))).join(". ")}.</p>` : "";
   const rosa = latoScambio === "dai" ? noi : loro;
-  const scelte = ruoloScambio === "" || ruoloScambio === "scelte" ? rosa.scelte.map((x) => voceSceltaScambio(x, latoScambio)) : [];
+  const scelte = ruoloScambio === "" || ruoloScambio === "scelte" ? scelteScambio(rosa, latoScambio) : [];
   const giocatori = ruoloScambio === "scelte" ? [] : rosa.giocatori.filter((g) => !ruoloScambio || g.ruolo === ruoloScambio).map((g) => voceScambio(g, latoScambio));
+  const forme = ruoloScambio === "scelte" ? altreFormeScelte(latoScambio) : "";
   const conta = (xs) => (xs.length ? ` (${xs.length})` : "");
   const filtri = [["", "Tutti"], ...Object.keys(NOMI_RUOLI).map((r) => [r, maiuscola(NOMI_RUOLI[r][1])]), ["scelte", "Scelte"]];
   const campoCrediti = latoScambio === "dai"
@@ -2256,7 +2393,7 @@ function htmlScambio(a) {
     <div class="carta">
       <div class="chips filtri-scambio">${filtri.map(([k, n]) => `<button class="chip ${ruoloScambio === k ? "attiva" : ""}" data-azione="scambio-ruolo" data-ruolo="${k}">${n}</button>`).join("")}</div>
       ${campoCrediti}
-      <div class="lista">${[...scelte, ...giocatori].join("") || '<p class="tenue piccolo">Nessuno.</p>'}</div></div>
+      <div class="lista">${[...giocatori, ...scelte].join("") || '<p class="tenue piccolo">Nessuno.</p>'}</div>${forme}</div>
     ${barraScambio(a)}`;
 }
 
@@ -2310,7 +2447,8 @@ function rivediScambio() {
   if (!a || !a.ammesso) return;
   const nome = esc(a.club.nome);
   const elemento = (x) => `<div class="elemento"><b>${esc(x.nome)}</b>${x.tipo === "giocatore"
-    ? `<span class="tenue piccolo">${esc(x.pos)}, ${x.eta} anni, stima ${x.stima}${x.stipendio != null ? ` · ${cr(x.stipendio)} × ${stagioni(x.anni)}` : ""}</span>` : ""}</div>`;
+    ? `<span class="tenue piccolo">${esc(x.pos)}, ${x.eta} anni, stima ${x.stima}${x.stipendio != null ? ` · ${cr(x.stipendio)} × ${stagioni(x.anni)}` : ""}</span>`
+    : x.tipo === "scelta" && dettSceltaScambio(x) ? `<span class="tenue piccolo">${esc(dettSceltaScambio(x))}</span>` : ""}</div>`;
   const colonna = (xs) => xs.map(elemento).join("") || '<div class="tenue">niente</div>';
   apriFoglio(`<h2 id="riepilogo-scambio">Proponi a ${nome}</h2>
     <div class="carta"><div class="riepilogo-scambio"><div><h3>Dai</h3>${colonna(a.dai)}</div><div><h3>Ricevi</h3>${colonna(a.ricevi)}</div></div></div>
@@ -2469,7 +2607,8 @@ function casellaGiorno(cal, iso, giorno, cosa, prossima) {
   } else if (gara) {
     classi.push("partita");
     const esito = gara.giocata ? `<b class="gg-esito">${gara.vinta ? "V" : "P"}</b>` : "";
-    dentro += `<span class="gg-avv">${gara.in_casa || gara.neutro ? "" : '<i aria-hidden="true">@</i>'}${mini(gara.avversario)}${esito}</span>`;
+    const segno = gara.neutro ? (gara.competizione ? "" : '<i aria-hidden="true">N</i>') : gara.in_casa ? "" : '<i aria-hidden="true">@</i>';
+    dentro += `<span class="gg-avv">${segno}${mini(gara.avversario)}${esito}</span>`;
     if (gara.giocata) {
       classi.push(gara.vinta ? "vinta" : "persa");
       dentro += `<span class="gg-ris">${gara.punti[0]}-${gara.punti[1]}</span>`;
@@ -2537,7 +2676,7 @@ function cartaMese() {
   return `<h3>Calendario · stagione ${stato.stagione}</h3>
     <div class="cal-nav">${freccia(i - 1, "‹", "Mese prima")}<b>${maiuscola(MESI[m - 1])}</b>${freccia(i + 1, "›", "Mese dopo")}</div>
     <div class="cal-griglia">${caselle}</div>${barraCalendario(cal)}
-    <p class="tenue piccolo">@ in trasferta · ${siglaEvento("coppa")} ${esc(COPPA())} · PI play-in · PO playoff. Tocca una partita giocata per il tabellino.</p>`;
+    <p class="tenue piccolo">@ in trasferta · ${stato.gironi === 3 ? "N in campo neutro · " : ""}${siglaEvento("coppa")} ${esc(COPPA())} · PI play-in · PO playoff. Tocca una partita giocata per il tabellino.</p>`;
 }
 
 function ridisegnaMese() {
@@ -2581,7 +2720,7 @@ async function simulaCalendario() {
     if (stato.fase !== prima) nuovaFase();
   }
   disegna();
-  if (s && stato.fase === "final_eight") avviso(`Finito il girone d'andata: tocca alla ${COPPA()}, dall'Ufficio.`, true);
+  if (s && stato.fase === "final_eight") avviso(`${fineAndata()}: tocca alla ${COPPA()}, dall'Ufficio.`, true);
   else if (s && stato.fase === "playoff") avviso("Finita la regular season: play-in e playoff si giocano dall'Ufficio.", true);
 }
 
@@ -2599,7 +2738,7 @@ const SEZIONI_LEGA_F = {
   },
   async final_eight() {
     const fe = await chiama("final_eight");
-    if (!fe.attiva) return vuoto(`La ${fe.nome} si gioca a metà stagione, in campo neutro e in gare secche, tra le migliori del girone d'andata.`);
+    if (!fe.attiva) return vuoto(`La ${fe.nome} si gioca a metà stagione, in campo neutro e in gare secche, tra le migliori ${stato.gironi && stato.gironi !== 2 ? "a metà regular season" : "del girone d'andata"}.`);
     const testa = fe.vincente ? `<div class="carta in-evidenza"><h2>${esc(fe.vincente.nome)} vince la ${esc(fe.nome)}</h2>${fe.mvp ? `<p class="piccolo">Miglior giocatore: ${premiato(fe.mvp)}</p>` : ""}</div>`
       : `<div class="carta"><h3>Qualificate</h3><p class="piccolo">${fe.qualificate.map((c, i) => `${i + 1}. ${esc(c.nome)}`).join(" · ")}</p></div>`;
     return testa + turniTabellone(fe.nomi, fe.turni).join("");
@@ -2637,7 +2776,7 @@ const SEZIONI_LEGA_F = {
       if (g.riposo) return `<tr><td>${g.giornata}</td><td class="sx tenue">${dataCorta(g.data)} · riposo</td><td></td></tr>`;
       const esito = g.giocata ? `<b class="${g.vinta ? "t-verde" : "t-rossa"}">${g.vinta ? "V" : "P"}</b> ${g.punti[0]}-${g.punti[1]}${g.supplementari ? " d.t.s." : ""}` : "";
       return `<tr ${g.dettaglio ? `class="toccabile" data-partita="${esc(g.chiave)}"` : ""}><td>${g.giornata}</td>
-        <td class="sx"><div class="tenue piccolo">${dataCorta(g.data)}</div><span class="club-riga">${g.in_casa ? "in casa con" : "a casa di"} ${mini(g.avversario)}<span>${esc(g.avversario.nome)}</span></span></td><td>${esito}</td></tr>`;
+        <td class="sx"><div class="tenue piccolo">${dataCorta(g.data)}</div><span class="club-riga">${g.neutro ? "in campo neutro con" : g.in_casa ? "in casa con" : "a casa di"} ${mini(g.avversario)}<span>${esc(g.avversario.nome)}</span></span></td><td>${esito}</td></tr>`;
     });
     return `<div class="carta">${chips}</div><div class="carta"><h3>Il tuo calendario</h3>${tabellaAPezzi("", righe, da, da + 13, "calendario")}
       <p class="tenue piccolo">Tocca una partita giocata per il tabellino.</p></div>`;
@@ -3029,6 +3168,7 @@ const AZIONI_PAGINA = {
   osserva,
   tabellone: apriTabellone,
   estrai: estraiLotteria,
+  mostra_lotteria: () => { if (rivelazioneAperta) rivelazioneAperta(); },
   // stagione
   gioca,
   priorita: (el) => azione("priorita", { priorita: el.dataset.priorita }, null),
@@ -3104,6 +3244,9 @@ const AZIONI_PAGINA = {
   "scambio-togli": togliDaScambio,
   "scambio-lato": (el) => { latoScambio = el.dataset.lato; ridisegnaScambio(); },
   "scambio-ruolo": (el) => { ruoloScambio = el.dataset.ruolo; ridisegnaScambio(); },
+  "scambio-proteggi": proteggiScelta,
+  "scambio-coppia": coppiaScelte,
+  "scambio-diritto": dirittoScelte,
   "rivedi-scambio": rivediScambio,
   "proponi-scambio": proponiScambio,
   "inizia-stagione": () => azione("inizia_stagione", {}, "Comincia la stagione nuova…"),
