@@ -1703,8 +1703,9 @@ def rivelazione(car, quante):
 
 
 def lotteria(car):
-    """La lotteria del draft (LEG022) nel formato della carriera (DEC56): chi è in lotteria fuori dai playoff con i
-    pesi, la probabilità della prima scelta (provvisoria finché i playoff non sono decisi) e chi ha la scelta
+    """La lotteria del draft (LEG022) nel formato della carriera (DEC56, DEC61): chi è in lotteria con i pesi (nella
+    3-2-1 le palline, le retrocesse e chi non può avere la prima o le prime 5, LEG165), la probabilità della prima
+    scelta (provvisoria finché i playoff non sono decisi) e chi ha la scelta
     (protetta o in coppia, LEG162-LEG163); poi le estratte, l'ordine del primo giro e la rivelazione dalla peggiore
     posizione della lotteria alla prima (DEC59)."""
     L = car.lega
@@ -1720,16 +1721,35 @@ def lotteria(car):
     definitiva = bool(st.playoff)
     ai_playoff = ({s.alta for s in st.playoff[0]} | {s.bassa for s in st.playoff[0]} if definitiva
                   else set(ordine[:sg.formato(L).qualificate]))
-    fuori = [k for k in reversed(ordine) if k not in ai_playoff]
-    partecipanti, pesi, estratte = draft.lotteria_di(modo, fuori)
-    totale = sum(pesi) or 1
+    # LEG165: la 3-2-1 guarda anche il play-in (finché non si gioca, perde la peggio piazzata tra le prime due)
+    perdente = st.play_in[0].perdente if definitiva and st.play_in else None
+    lot = draft.in_lotteria(modo, ordine, ai_playoff, sg.formato(L), perdente)
+    partecipanti, pesi = lot.partecipanti, lot.pesi
+    riservate = {}
+    if modo == draft.TRE_DUE_UNO:
+        fatti = [r["ordine_draft"] for r in reversed(L.storico[-2:])]
+        if st.ordine_draft and st.draft is not None and L.storico and L.storico[-1]["stagione"] == st.numero:
+            fatti = fatti[1:]                       # il draft di questa stagione è già nello storico
+        riservate = draft.riservate_321(fatti, partecipanti)
+        probabilita = draft.prima_321(lot, riservate)
+    else:
+        totale = sum(pesi) or 1
+        probabilita = [100.0 * w / totale for w in pesi]
     fatta = bool(st.ordine_draft) and st.draft is not None
     anno = st.anno_draft if fatta and getattr(st, "anno_draft", 0) else draft.prossimo_draft(L.squadre)
+
+    def partecipante(i, k, w):
+        d = {"club": club(car, k), "peso": w, "probabilita": round(probabilita[i], 1),
+             "ha_scelta": chi_ha_scelta(car, k, 1, anno)}
+        if modo == draft.TRE_DUE_UNO:
+            d["retrocessa"] = i < lot.retrocesse
+            if k in riservate:
+                d["riservata"] = riservate[k]       # 2: non può avere la prima; 6: nessuna delle prime 5
+        return d
+
     return {"attiva": True, "modo": modo, "nome": draft.NOMI_LOTTERIE[modo], "provvisoria": not definitiva,
-            "scelte": estratte, "anno": anno,
-            "partecipanti": [{"club": club(car, k), "peso": w, "probabilita": round(100.0 * w / totale, 1),
-                              "ha_scelta": chi_ha_scelta(car, k, 1, anno)}
-                             for k, w in zip(partecipanti, pesi)],
+            "scelte": lot.estratte, "anno": anno, "limite": lot.limite if lot.retrocesse else None,
+            "partecipanti": [partecipante(i, k, w) for i, (k, w) in enumerate(zip(partecipanti, pesi))],
             "estratte": [club(car, k) for k in st.estratte],
             "ordine": [club(car, k) for k in st.ordine_draft],
             "rivelazione": rivelazione(car, len(partecipanti)) if fatta else []}

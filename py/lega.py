@@ -30,7 +30,7 @@ import tecnici as tc
 class Regole:
     """Impostazioni della carriera, scelte all'inizio e mai cambiate."""
     squadre: int = c.SQUADRE_BASE
-    lotteria: str = draft.MODERNA  # formato della lotteria del draft (LEG022, DEC56); vero/falso valgono moderna/nessuna
+    lotteria: str = draft.MODERNA  # formato della lotteria (LEG022, DEC56, DEC61); vero/falso valgono moderna/nessuna
     giri_annuali: int = 2
     livello: str = "Normale"     # difficoltà: competenza media dei direttori del computer
     motore: bool = False         # partite giocate dal motore; False = risultati estratti dalla forza (LEG018)
@@ -162,7 +162,7 @@ class Stagione:
     classe: list = field(default_factory=list)
     ritirati: list = field(default_factory=list)
     ordine_draft: list = field(default_factory=list)
-    ordine_base: list = field(default_factory=list)   # ordine del draft prima della lotteria (e del 2° giro)
+    ordine_base: list = field(default_factory=list)   # ordine del draft prima della lotteria
     estratte: list = field(default_factory=list)
     anno_draft: int = 0                               # il draft delle scelte di questa stagione (DEC57)
     esiti_scelte: list = field(default_factory=list)  # protette e coppie risolte al draft (LEG162, LEG163)

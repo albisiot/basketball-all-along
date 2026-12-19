@@ -617,7 +617,8 @@ def quadro_scelte(lega, classifica=None, frazione=1.0, **altro):
                      par=lega.regole.cassa, rnd=lega.rnd, squadre=n, posti=sc.posti_attesi(lega.squadre, classifica),
                      sigma=sc.SIGMA_POSTO * n * math.sqrt(max(0.0, frazione)),
                      prossimo=draft.prossimo_draft(lega.squadre), lotteria=lega.regole.lotteria,
-                     qualificate=formato(lega).qualificate, giri=lega.regole.giri_annuali, tutte=lega.squadre,
+                     qualificate=formato(lega).qualificate, play_in=formato(lega).con_play_in,
+                     giri=lega.regole.giri_annuali, tutte=lega.squadre,
                      giornata=st.giornata if st is not None else -1, **altro)
 
 
@@ -1428,11 +1429,15 @@ def apri_draft(lega):
     if st.draft is None:
         ai_playoff = {s.alta for s in st.playoff[0]} | {s.bassa for s in st.playoff[0]}
         classifica = [lega.per_numero[k] for k in st.classifica]
-        primo, secondo, estratte = draft.ordine_annuale(classifica, ai_playoff, lega.regole.lotteria, lega.rnd)
-        giri = [primo, secondo][:lega.regole.giri_annuali]
-        st.ordine_draft = [s.numero for s in primo]
-        st.ordine_base = [s.numero for s in secondo]
-        st.estratte = [s.numero for s in estratte]
+        # LEG165: la 3-2-1 guarda anche chi ha perso la gara tra le prime due del play-in e i due draft prima
+        perdente = st.play_in[0].perdente if st.play_in else None
+        precedenti = [r["ordine_draft"] for r in reversed(lega.storico[-2:])]
+        o = draft.ordine_annuale(classifica, ai_playoff, lega.regole.lotteria, lega.rnd, formato(lega), perdente,
+                                 precedenti)
+        giri = [o.primo, o.secondo][:lega.regole.giri_annuali]
+        st.ordine_draft = [s.numero for s in o.primo]
+        st.ordine_base = [s.numero for s in o.base]
+        st.estratte = [s.numero for s in o.estratte]
         st.anno_draft = draft.prossimo_draft(lega.squadre)
         possessori, st.esiti_scelte = draft.risolvi_scelte(lega.squadre, st.anno_draft, *giri)
         st.draft = draft.apri_annuale(giri, possessori, st.classe)

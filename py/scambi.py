@@ -101,6 +101,7 @@ class Quadro:
     prossimo: int = 0                             # il prossimo draft (DEC57)
     lotteria: str = draft.MODERNA
     qualificate: int = 8                          # squadre ai playoff
+    play_in: bool = True                          # con il play-in (serve alla lotteria 3-2-1, LEG165)
     giri: int = 2                                 # giri del draft annuale
     tutte: list = field(default_factory=list)     # tutti i club, per le scelte impegnate (LEG162)
     inserimento: dict = field(default_factory=dict)   # numero del club → costo per giocatore nuovo della rotazione
@@ -205,6 +206,39 @@ def numeri_lotteria(pesi, estratte):
     return tuple(tuple(r) for r in tabella)
 
 
+@functools.cache
+def numeri_321(pesi, retrocesse, limite):
+    """LEG165: per ogni partecipante alla lotteria 3-2-1 (in ordine dal peggiore) la probabilità di ogni numero di
+    scelta (da 1), con tutto l'ordine estratto e le prime «retrocesse» mai oltre «limite». I partecipanti con le stesse
+    palline (e lo stesso limite) sono uguali: si conta su quanti ne restano di ogni gruppo. Senza le scelte riservate a
+    chi ha già avuto la prima o le prime 5 (che dipendono dai club, non dal posto)."""
+    n = len(pesi)
+    gruppi = []                                    # (palline, retrocesse?, posti in lotteria)
+    for i, w in enumerate(pesi):
+        chiave = (w, i < retrocesse)
+        if gruppi and gruppi[-1][:2] == chiave:
+            gruppi[-1][2].append(i)
+        else:
+            gruppi.append((w, i < retrocesse, [i]))
+    tabella = [[0.0] * n for _ in range(n)]
+    stati = {tuple(len(g[2]) for g in gruppi): 1.0}
+    for k in range(1, n + 1):
+        dopo = {}
+        for conti, p in stati.items():
+            r = sum(q for q, g in zip(conti, gruppi) if g[1])
+            obbligo = r > 0 and r >= limite - k + 1     # le retrocesse rimaste servono tutte da qui al limite
+            scelte = [(j, q * g[0]) for j, (q, g) in enumerate(zip(conti, gruppi)) if q and (g[1] or not obbligo)]
+            totale = sum(w for _, w in scelte)
+            for j, w in scelte:
+                pj = p * w / totale
+                for i in gruppi[j][2]:              # chi resta del gruppo è uno qualsiasi del gruppo
+                    tabella[i][k - 1] += pj / len(gruppi[j][2])
+                nuovi = conti[:j] + (conti[j] - 1,) + conti[j + 1:]
+                dopo[nuovi] = dopo.get(nuovi, 0.0) + pj
+        stati = dopo
+    return tuple(tuple(r) for r in tabella)
+
+
 def attese_lotteria(pesi, estratte):
     """Numero di scelta atteso di ogni partecipante alla lotteria (in ordine dal peggiore)."""
     return tuple(sum(k * p for k, p in enumerate(r, start=1)) for r in numeri_lotteria(tuple(pesi), estratte))
@@ -246,6 +280,9 @@ def distribuzione_scelta(q, origine, giro, anno):
     n, dentro = q.squadre, q.qualificate
     posti = distribuzione_posto(q, origine, anno - q.prossimo)
     esito = {}
+    if draft.modo_lotteria(q.lotteria) == draft.TRE_DUE_UNO:
+        esito = q.cache[chiave] = distribuzione_321(q, posti, giro)
+        return esito
     if giro >= 2:
         for r, p in enumerate(posti, start=1):
             k = (giro - 1) * n + n - r + 1
@@ -265,6 +302,48 @@ def distribuzione_scelta(q, origine, giro, anno):
             else:
                 esito[j + 1] = esito.get(j + 1, 0.0) + p
     q.cache[chiave] = esito
+    return esito
+
+
+def distribuzione_321(q, posti, giro):
+    """LEG094, LEG165: {numero di scelta: probabilità} con la lotteria 3-2-1, dai posti in classifica finale. Le
+    dirette fuori dalla lotteria scelgono in ordine inverso dopo di essa; la settima e l'ottava vincono la loro gara
+    del play-in una volta su due (chi vince sceglie per primo dopo la lotteria, chi perde va in lotteria con una
+    pallina); nona e decima vanno in lotteria con due palline, chi è fuori dal play-in con tre (le retrocesse due). Al
+    secondo giro chi era in lotteria sceglie in ordine inverso di quello uscito, gli altri come al primo."""
+    n, dentro = q.squadre, q.qualificate
+    dirette = dentro - 2 if q.play_in else dentro
+    pesi, retrocesse, limite = draft.misura_321(n, dentro, q.play_in)
+    quanti = len(pesi)
+    tabella = numeri_321(pesi, retrocesse, limite)
+    primo = {}
+
+    def aggiungi(p, posto):
+        if isinstance(posto, int):
+            primo[posto] = primo.get(posto, 0.0) + p
+        else:
+            for k, pk in enumerate(tabella[posto[0]], start=1):
+                if pk:
+                    primo[k] = primo.get(k, 0.0) + p * pk
+
+    for r, p in enumerate(posti, start=1):
+        if p <= 0:
+            continue
+        if r <= dirette:
+            aggiungi(p, n - r + 1)
+        elif q.play_in and r <= dirette + 2:
+            aggiungi(p / 2, n - dirette)
+            aggiungi(p / 2, (quanti - 1,))
+        elif q.play_in and r <= dirette + 4:
+            aggiungi(p, (quanti - 2 if r == dirette + 3 else quanti - 3,))
+        else:
+            aggiungi(p, (n - r,))
+    if giro < 2:
+        return primo
+    esito = {}
+    for k, p in primo.items():
+        k2 = (giro - 1) * n + (quanti + 1 - k if k <= quanti else k)
+        esito[k2] = esito.get(k2, 0.0) + p
     return esito
 
 
@@ -613,6 +692,10 @@ def problemi_scelta(q, s, altro, x, nome=None):
         return ["si proteggono solo le proprie scelte del primo giro"]
     if not 1 <= x.protezione < q.squadre:
         return [f"la protezione va da 1 a {q.squadre - 1}"]
+    vietate = draft.protezioni_vietate(q.lotteria, q.squadre, q.qualificate, q.play_in)
+    if vietate and vietate[0] <= x.protezione <= vietate[1]:
+        da, a = vietate
+        return [f"con la lotteria 3-2-1 non si danno protezioni {f'da 1–{da} a 1–{a}' if a > da else f'1–{da}'}"]
     if x.poi not in club.POI:
         return ["protezione sconosciuta"]
     if x.poi in (club.SECONDO, club.STESSA) and q.giri < 2:

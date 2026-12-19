@@ -185,8 +185,8 @@ class Carriera:
         il sorteggio; inventati vero per giocatori e tecnici inventati (DEC37); nomi, i nomi degli altri club
         nell'ordine dei loro numeri ("" o mancante = un nome a caso, DEC39); playoff, le squadre ai playoff (4, 8 o
         16; 0 = secondo il numero di squadre) e play_in, se gli ultimi due posti si giocano nel play-in (DEC51);
-        lotteria, il formato della lotteria del draft (moderna, 1994, 1985 o nessuna; vero e falso valgono moderna e
-        nessuna, DEC56); gironi, quante volte si incontrano due club in regular season (2, 3 con il terzo in campo
+        lotteria, il formato della lotteria del draft (moderna, 2027 per la 3-2-1, 1994, 1985 o nessuna; vero e falso
+        valgono moderna e nessuna, DEC56, DEC61); gironi, quante volte si incontrano due club in regular season (2, 3 con il terzo in campo
         neutro o 4, DEC60); motore falso solo per le prove (risultati estratti dalla forza)."""
         if dati is None:
             raise ValueError("Dati del gioco non caricati")
@@ -1148,6 +1148,8 @@ class Carriera:
         esito = {
             "fase": self.fase, "nome_fase": self.nome_fase(), "stagione": self.stagione, "coppa": self.formato.coppa,
             "gironi": sg.gironi(L), "giri": L.regole.giri_annuali,
+            "protezioni_vietate": draft.protezioni_vietate(L.regole.lotteria, len(L.squadre),
+                                                           self.formato.qualificate, self.formato.con_play_in),
             "club": self.club(u), "club_lega": [self.club(s) for s in L.squadre],
             "fiducia": round(u.direttore.fiducia), "obiettivo": list(u.direttore.obiettivo),
             "tetto": round(L.contesto.tetto, 2) if L.contesto.tetto != float("inf") else None,

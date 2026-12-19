@@ -11,6 +11,10 @@ const giocatori = (n) => `${n} giocator${n === 1 ? "e" : "i"}`;
 // Articolo davanti a un ordinale: «il 5°», ma «l'8°» e «l'11°» (ottavo, undicesimo); «dal»/«dall'» allo stesso modo
 const ilN = (n) => ([8, 11].includes(n) ? `l'${n}°` : `il ${n}°`);
 const dalN = (n) => ([8, 11].includes(n) ? `dall'${n}°` : `dal ${n}°`);
+// lo stesso al femminile, per le scelte: «la 7ª», ma «l'8ª»; «dalla»/«dall'», «alla»/«all'»
+const laN = (n) => ([8, 11].includes(n) ? `l'${n}ª` : `la ${n}ª`);
+const dallaN = (n) => `da${laN(n).replace(/^la /, "lla ").replace(/^l'/, "ll'")}`;
+const allaN = (n) => `a${laN(n).replace(/^la /, "lla ").replace(/^l'/, "ll'")}`;
 const maiuscola = (s) => (s ? s[0].toUpperCase() + s.slice(1) : "");
 const dataOra = (t) => new Date(t).toLocaleString("it-IT", { day: "numeric", month: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit" });
 const dataBreve = (t) => new Date(t).toLocaleDateString("it-IT");
@@ -493,15 +497,16 @@ const TESTI_TETTO = {
   Largo: "Tetto rigido, ben sopra il monte medio della lega.",
   Nessuno: "Senza limite agli stipendi: conta di più la forza del club.",
 };
-// DEC56: i formati della lotteria del draft
+// DEC56, DEC61: i formati della lotteria del draft
 const TESTI_LOTTERIA = {
   moderna: "Come la NBA dal 2019: le 14 peggiori fuori dai playoff, le tre ultime con il 14% di prima scelta; si estraggono le prime 4 scelte.",
+  2027: "Come la NBA dal 2027: in lotteria anche il play-in, tranne chi vince la gara tra le prime due. 3 palline a chi è fuori, 2 alle tre peggiori e alle ultime due del play-in, 1 a chi perde quella gara; si estrae tutto l'ordine della lotteria.",
   1994: "Come la NBA dal 1994 al 2018: alla peggiore il 25% di prima scelta, poi sempre meno; si estraggono le prime 3 scelte.",
   1985: "Come la prima lotteria NBA: tutte le squadre fuori dai playoff hanno la stessa probabilità e si estrae tutto il loro ordine.",
   nessuna: "Senza lotteria: il primo giro va nell'ordine inverso della classifica.",
 };
 // In un oggetto JavaScript le chiavi come «1994» vanno prima delle altre: l'ordine del menu è questo
-const ORDINE_LOTTERIE = ["moderna", "1994", "1985", "nessuna"];
+const ORDINE_LOTTERIE = ["moderna", "2027", "1994", "1985", "nessuna"];
 
 // DEC42: le carriere salvate, dalla più recente, ognuna con Continua, Esporta ed Elimina
 function cartaCarriere() {
@@ -987,9 +992,21 @@ async function apriTabellone() {
 }
 
 // ---------------- lotteria
+// LEG165: nella 3-2-1 anche le retrocesse e chi non può riavere la prima scelta o una delle prime 5
+const RISERVATA = { 2: "non può avere la 1ª: l'ha avuta l'anno scorso", 6: "non può avere le prime 5: le ha avute nei due draft prima" };
 const pallineLotteria = (l, p) => (l.modo === "1994" ? `${p.peso} combinazioni su ${l.partecipanti.reduce((s, x) => s + x.peso, 0)}`
   : l.modo === "1985" ? "una busta come le altre"
+  : l.modo === "2027" ? `${p.peso} pallin${p.peso === 1 ? "a" : "e"}${p.retrocessa ? ` · retrocessa, al massimo\u00a0${l.limite}ª` : ""}${p.riservata ? ` · ${RISERVATA[p.riservata]}` : ""}`
   : `${cr(p.peso)} palline`);
+// quello che si estrae, in una frase, secondo il formato
+const testoLotteria = (l) => (l.modo === "1985"
+  ? "Tutte le squadre fuori dai playoff hanno la stessa probabilità: si estrae tutto il loro ordine."
+  : l.modo === "2027"
+    ? `Si estrae tutto l'ordine della lotteria, una scelta alla volta dalla prima: più palline ha un club, più è probabile che esca presto.
+        Le tre peggiori («retrocesse») hanno una pallina in meno ma non scendono oltre ${laN(l.limite)}. Le altre scelte del primo giro seguono la classifica al contrario;
+        al secondo giro prima chi era in lotteria, al contrario di come è uscito.`
+    : `Le peggiori fuori dai playoff si giocano le prime ${l.scelte} scelte: più ${l.modo === "1994" ? "combinazioni" : "palline"} ha un club, più è probabile che esca.
+        Le altre scelte del primo giro seguono la classifica al contrario.`);
 
 // LEG162-LEG163: accanto a ogni club, chi ha la sua scelta se non è più sua (protetta o in coppia)
 const chiHa = (p) => (p.ha_scelta && p.ha_scelta.club !== p.club.numero ? ` · scelta di ${esc(p.ha_scelta.testo)}` : "");
@@ -1012,12 +1029,8 @@ function rigaRivelata(p) {
 
 async function ufficioLotteria() {
   const l = await chiama("lotteria");
-  const testo = l.modo === "1985"
-    ? "Tutte le squadre fuori dai playoff hanno la stessa probabilità: si estrae tutto il loro ordine."
-    : `Le peggiori fuori dai playoff si giocano le prime ${l.scelte} scelte: più ${l.modo === "1994" ? "combinazioni" : "palline"} ha un club, più è probabile che esca.
-        Le altre scelte del primo giro seguono la classifica al contrario.`;
   return `<div class="carta in-evidenza"><h2>Lotteria del draft</h2><p class="tenue piccolo">Formato: ${esc(l.nome)}.</p>
-      <p class="tenue piccolo">${testo}</p>
+      <p class="tenue piccolo">${testoLotteria(l)}</p>
       <div class="bottoni"><button class="bottone" data-azione="estrai">Estrai le palline</button></div></div>
     <div class="carta"><h3>Chi partecipa</h3>${tabellaLotteria(l)}</div>${cartaAnticipati()}`;
 }
@@ -1032,10 +1045,10 @@ async function estraiLotteria() {
     const l = await chiama("lotteria");
     const posti = l.rivelazione || [];
     apriFoglio(`<h2>Lotteria del draft</h2>
-      <p class="tenue piccolo">Si svelano le posizioni della lotteria dalla ${posti.length}ª alla prima.</p>
+      <p class="tenue piccolo">Si svelano le posizioni della lotteria ${dallaN(posti.length)} alla prima.</p>
       <div id="palline" class="palline"></div>
       <div class="bottoni"><button class="bottone secondario" data-azione="mostra_lotteria" id="mostra-lotteria">Mostra tutto</button></div>
-      <p class="tenue piccolo">Le altre scelte del primo giro seguono la classifica al contrario.</p>`);
+      <p class="tenue piccolo">Le altre scelte del primo giro seguono la classifica al contrario${l.modo === "2027" ? ", tra chi non era in lotteria" : ""}.</p>`);
     const box = $("#palline");
     let fatte = 0;
     const svela = () => {
@@ -2234,10 +2247,14 @@ function altreFormeScelte(lato) {
   const proprie = libere(chi).filter((x) => x.giro === 1 && x.origine === chi.club.numero);
   if (proprie.length) {
     const poi = POI_SCELTA.filter(([k]) => stato.giri > 1 || k === "L" || k === "E");
+    // LEG165: con la lotteria 3-2-1 alcune protezioni non si danno (come 1–12 … 1–15 nella NBA)
+    const vietate = stato.protezioni_vietate;
+    const protezioni = Array.from({ length: n - 1 }, (_, i) => i + 1).filter((k) => !vietate || k < vietate[0] || k > vietate[1]);
     forme.push(`<div class="forma"><h4>Scelta protetta</h4>
       <p class="tenue piccolo">${mia ? "Una tua scelta del 1° giro" : `Una scelta del 1° giro di ${loroNome}`}: se esce tra le prime N resta a ${mia ? "te" : loroNome}, altrimenti passa.</p>
       <div class="campo"><label for="pr-scelta">Scelta</label><select id="pr-scelta">${opzioniSelect(proprie.map((x) => [x.id, `1° giro, draft della stagione ${x.anno}`]))}</select></div>
-      <div class="campo"><label for="pr-n">Protetta dalla 1ª alla</label><select id="pr-n">${opzioniSelect(Array.from({ length: n - 1 }, (_, i) => [i + 1, `${i + 1}ª`]), Math.min(10, n - 1))}</select></div>
+      <div class="campo"><label for="pr-n">Protetta dalla 1ª alla</label><select id="pr-n">${opzioniSelect(protezioni.map((k) => [k, `${k}ª`]), protezioni.filter((k) => k <= 10).pop() || protezioni[0])}</select></div>
+      ${vietate ? `<p class="tenue piccolo">Con la lotteria 3-2-1 non si danno protezioni ${vietate[1] > vietate[0] ? `${dallaN(vietate[0])} ${allaN(vietate[1])}` : `fino ${allaN(vietate[0])}`}.</p>` : ""}
       <div class="campo"><label for="pr-poi">Se resta a ${mia ? "te" : loroNome}</label><select id="pr-poi">${opzioniSelect(poi)}</select></div>
       <div class="bottoni"><button class="bottone secondario piccolo" data-azione="scambio-proteggi" data-lato="${lato}">Aggiungi la scelta protetta</button></div></div>`);
   }
@@ -2784,7 +2801,7 @@ const SEZIONI_LEGA_F = {
   async draft() {
     const [pc, lo, tb] = await Promise.all([chiama("prossima_classe"), chiama("lotteria"), chiama("tabellone_draft")]);
     const lotteria = lo.attiva && !(lo.provvisoria && !stato.giornata) ? `<div class="carta"><h3>Lotteria${lo.provvisoria ? " (con la classifica di oggi)" : ""}</h3>
-        <p class="tenue piccolo">${esc(lo.nome)}: ${lo.modo === "1985" ? "si estrae tutto l'ordine delle squadre fuori dai playoff" : `le prime ${lo.scelte} scelte si estraggono tra le squadre fuori dai playoff`}.${lo.estratte.length ? ` Estratte: ${lo.estratte.map((c, i) => `${i + 1}ª ${esc(c.nome)}`).join(", ")}.` : ""}</p>
+        <p class="tenue piccolo">${esc(lo.nome)}: ${lo.modo === "1985" ? "si estrae tutto l'ordine delle squadre fuori dai playoff" : lo.modo === "2027" ? `si estrae tutto l'ordine delle ${lo.scelte} squadre in lotteria` : `le prime ${lo.scelte} scelte si estraggono tra le squadre fuori dai playoff`}.${lo.estratte.length ? ` Estratte: ${lo.estratte.map((c, i) => `${i + 1}ª ${esc(c.nome)}`).join(", ")}.` : ""}</p>
         ${tabellaLotteria(lo)}</div>` : "";
     const tabellone = tb.avviato || tb.ordine || tb.archivio ? `<div class="bottoni"><button class="bottone secondario" data-azione="tabellone">${tb.avviato ? "Tabellone del draft" : "Ultimo tabellone"}</button></div>` : "";
     return `${lotteria}<div class="carta"><h3>Prossimo draft${pc.stagione ? ` · stagione ${pc.stagione}` : ""}</h3>${tabellone}

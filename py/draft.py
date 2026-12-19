@@ -6,6 +6,7 @@ Un draft in corso è un oggetto Draft che si avanza una scelta alla volta (DEC31
 dell'utente, la simulazione fa tutte le scelte con le stesse funzioni."""
 import math
 from dataclasses import dataclass, field
+from typing import NamedTuple
 
 import club
 import conoscenza as cn
@@ -25,13 +26,41 @@ CANDIDATI_PER_POSIZIONE = 6
 LOTTERIA_PESI = (14, 14, 14, 12.5, 10.5, 9, 7.5, 6, 4.5, 3, 2, 1.5, 1, 0.5)
 LOTTERIA_SCELTE = 4
 MODERNA, NOVANTAQUATTRO, OTTANTACINQUE, NESSUNA = "moderna", "1994", "1985", "nessuna"
+TRE_DUE_UNO = "2027"
 LOTTERIE = {
     MODERNA: (LOTTERIA_PESI, LOTTERIA_SCELTE),
     NOVANTAQUATTRO: ((250, 199, 156, 119, 88, 63, 43, 28, 17, 11, 8, 7, 6, 5), 3),
     OTTANTACINQUE: (None, None),
 }
-NOMI_LOTTERIE = {MODERNA: "Moderna (NBA dal 2019)", NOVANTAQUATTRO: "1994–2018", OTTANTACINQUE: "1985",
-                 NESSUNA: "Nessuna"}
+NOMI_LOTTERIE = {MODERNA: "Moderna (NBA dal 2019)", TRE_DUE_UNO: "3-2-1 (NBA dal 2027)", NOVANTAQUATTRO: "1994–2018",
+                 OTTANTACINQUE: "1985", NESSUNA: "Nessuna"}
+# LEG165, DEC61: lotteria 3-2-1 (NBA dal 2027). In lotteria chi è fuori da playoff e play-in (3 palline; le tre
+# peggiori, «retrocesse», una in meno), le ultime due del play-in (2 palline) e chi perde la gara tra le prime due del
+# play-in (1 pallina); senza play-in chi è fuori dai playoff. Si estrae tutto l'ordine della lotteria. Le retrocesse
+# non scendono nell'ultimo quarto della lotteria (NBA: non oltre la 12ª su 16; DEC61, scelta dell'utente); la scelta
+# di un club non esce prima in due draft di fila né tra le prime 5 in tre draft di fila.
+PALLINE, PALLINE_RETROCESSE, PALLINE_PLAY_IN, PALLINE_PERDENTE = 3, 2, 2, 1
+RETROCESSE = 3
+PARTE_LIBERA = 0.75                 # le retrocesse non scendono oltre i 3/4 della lotteria (12 su 16)
+PRIME_RISERVATE = 5                 # non tra le prime 5 in tre draft di fila
+
+
+class Lotteria(NamedTuple):
+    """Chi va in lotteria, dal peggiore, con i pesi, quante scelte si estraggono, quante retrocesse e la loro scelta
+    più bassa (LEG022, LEG165)."""
+    partecipanti: list
+    pesi: tuple
+    estratte: int
+    retrocesse: int
+    limite: int
+
+
+class Ordine(NamedTuple):
+    """L'ordine del draft annuale: primo e secondo giro, le estratte e l'ordine prima della lotteria (LEG022)."""
+    primo: list
+    secondo: list
+    estratte: list
+    base: list
 
 
 def estrai_bacino(giocatori, rnd):
@@ -313,8 +342,11 @@ def modo_lotteria(valore):
 
 def lotteria_di(modo, fuori):
     """LEG022, DEC56: chi va in lotteria (fuori: chi è fuori dai playoff, dal peggiore), con quali pesi e quante
-    scelte si estraggono: (partecipanti, pesi, estratte). Senza lotteria nessun partecipante."""
+    scelte si estraggono: (partecipanti, pesi, estratte). Senza lotteria nessun partecipante. Non per la 3-2-1, che
+    guarda anche il play-in (in_lotteria)."""
     modo = modo_lotteria(modo)
+    if modo == TRE_DUE_UNO:
+        raise ValueError("la lotteria 3-2-1 si prepara con in_lotteria")
     if modo == NESSUNA:
         return [], (), 0
     pesi, estratte = LOTTERIE[modo]
@@ -324,10 +356,151 @@ def lotteria_di(modo, fuori):
     return partecipanti, tuple(pesi[:len(partecipanti)]), min(estratte, len(partecipanti))
 
 
-def ordine_annuale(classifica, ai_playoff, lotteria, rnd):
+def pesi_321(fuori, play_in):
+    """LEG165: palline dal peggiore della lotteria 3-2-1 con «fuori» club fuori da playoff e play-in: le retrocesse,
+    gli altri fuori, poi (con il play-in) decima, nona e chi perde la gara tra le prime due. Restituisce (pesi,
+    quante retrocesse)."""
+    retrocesse = min(RETROCESSE, fuori)
+    pesi = ((PALLINE_RETROCESSE,) * retrocesse + (PALLINE,) * (fuori - retrocesse)
+            + ((PALLINE_PLAY_IN, PALLINE_PLAY_IN, PALLINE_PERDENTE) if play_in else ()))
+    return pesi, retrocesse
+
+
+def limite_retrocesse(quanti, retrocesse):
+    """DEC61: la scelta più bassa che una retrocessa può avere con «quanti» club in lotteria: mai nell'ultimo quarto
+    (12 su 16, 7 su 9, 13 su 17), e almeno tante quante le retrocesse."""
+    return max(retrocesse, int(PARTE_LIBERA * quanti + 0.5))
+
+
+def misura_321(squadre, qualificate, play_in):
+    """LEG165: (pesi, retrocesse, limite) della lotteria 3-2-1 di una lega, senza sapere chi ci sarà."""
+    pesi, retrocesse = pesi_321(squadre - qualificate - (2 if play_in else 0), play_in)
+    return pesi, retrocesse, limite_retrocesse(len(pesi), retrocesse)
+
+
+def protezioni_vietate(modo, squadre, qualificate, play_in):
+    """LEG165: con la lotteria 3-2-1 non si danno protezioni dal limite delle retrocesse alla penultima della
+    lotteria (NBA: da 1–12 a 1–15). Restituisce (da, a), o None."""
+    if modo_lotteria(modo) != TRE_DUE_UNO:
+        return None
+    pesi, _, limite = misura_321(squadre, qualificate, play_in)
+    return (limite, len(pesi) - 1) if limite <= len(pesi) - 1 else None
+
+
+def numero_di(s):
+    return getattr(s, "numero", s)
+
+
+def in_lotteria(modo, classifica, ai_playoff, f=None, perdente=None):
+    """LEG022, LEG165: chi va in lotteria nel formato della carriera (DEC56, DEC61), dal peggiore, con i pesi, quante
+    scelte si estraggono, quante retrocesse e la loro scelta più bassa: Lotteria(partecipanti, pesi, estratte,
+    retrocesse, limite). classifica: dal primo all'ultimo (club o numeri); ai_playoff: i numeri di chi è ai playoff;
+    f: il formato dei playoff (serve alla 3-2-1); perdente: chi ha perso la gara tra le prime due del play-in, None
+    finché non si gioca (si fa conto che perda la peggio piazzata)."""
+    modo = modo_lotteria(modo)
+    if modo != TRE_DUE_UNO:
+        fuori = [s for s in classifica[::-1] if numero_di(s) not in ai_playoff]
+        partecipanti, pesi, estratte = lotteria_di(modo, fuori)
+        return Lotteria(partecipanti, pesi, estratte, 0, len(partecipanti))
+    if f is None:
+        raise ValueError("la lotteria 3-2-1 vuole il formato dei playoff")
+    classifica = list(classifica)
+    if f.con_play_in:
+        d = f.dirette
+        settima, ottava, nona, decima = classifica[d:d + 4]
+        if perdente is not None:
+            ottava = next(s for s in (settima, ottava) if numero_di(s) == numero_di(perdente))
+        fuori = classifica[d + 4:][::-1]
+        partecipanti = fuori + [decima, nona, ottava]
+    else:
+        fuori = classifica[f.squadre_playoff:][::-1]
+        partecipanti = fuori
+    pesi, retrocesse = pesi_321(len(fuori), f.con_play_in)
+    return Lotteria(partecipanti, pesi, len(partecipanti), retrocesse,
+                    limite_retrocesse(len(partecipanti), retrocesse))
+
+
+def riservate_321(precedenti, partecipanti):
+    """LEG165: {numero del club: prima scelta che può avere}: chi ha avuto la prima scelta nel draft prima non la
+    può riavere, chi ha avuto una delle prime 5 nei due draft prima non può riaverne una (vale per la scelta del club,
+    chiunque la abbia). precedenti: gli ordini del primo giro dei draft prima, dal più recente."""
+    esito = {}
+    for s in partecipanti:
+        k = numero_di(s)
+        if len(precedenti) >= 2 and all(k in o[:PRIME_RISERVATE] for o in precedenti[:2]):
+            esito[k] = PRIME_RISERVATE + 1
+        elif precedenti and precedenti[0][:1] == [k]:
+            esito[k] = 2
+    return esito
+
+
+def fattibile(rimasti, k, minimo, massimo):
+    """Si possono dare ai «rimasti» le scelte da k in poi, ognuno tra il suo minimo e il suo massimo? Ogni scelta va,
+    tra chi la può avere, a chi ha il massimo più basso."""
+    liberi = list(rimasti)
+    for numero in range(k, k + len(liberi)):
+        possibili = [i for i in liberi if minimo[i] <= numero]
+        if not possibili:
+            return False
+        i = min(possibili, key=lambda j: (massimo[j], j))
+        if massimo[i] < numero:
+            return False
+        liberi.remove(i)
+    return True
+
+
+def vincoli_321(lot, riservate):
+    """LEG165: (minimo, massimo) della scelta di ogni partecipante: le riservate e il limite delle retrocesse. Se
+    insieme non si possono rispettare (solo in lotterie piccole) cede prima il limite, poi le riservate."""
+    n = len(lot.partecipanti)
+    minimi = [riservate.get(numero_di(s), 1) for s in lot.partecipanti]
+    massimi = [lot.limite if i < lot.retrocesse else n for i in range(n)]
+    for minimo, massimo in ((minimi, massimi), (minimi, [n] * n), ([1] * n, massimi), ([1] * n, [n] * n)):
+        if fattibile(range(n), 1, minimo, massimo):
+            return minimo, massimo
+    return [1] * n, [n] * n
+
+
+def candidati_321(lot, rimasti, k, minimo, massimo):
+    """Chi può avere la scelta k, tra i rimasti, perché gli altri trovino ancora posto."""
+    return [i for i in rimasti if minimo[i] <= k <= massimo[i]
+            and fattibile([j for j in rimasti if j != i], k + 1, minimo, massimo)]
+
+
+def prima_321(lot, riservate):
+    """LEG165: probabilità della prima scelta di ogni partecipante (in percentuale)."""
+    minimo, massimo = vincoli_321(lot, riservate)
+    candidati = candidati_321(lot, range(len(lot.partecipanti)), 1, minimo, massimo)
+    totale = sum(lot.pesi[i] for i in candidati) or 1
+    return [100.0 * lot.pesi[i] / totale if i in candidati else 0.0 for i in range(len(lot.partecipanti))]
+
+
+def estrai_321(lot, rnd, riservate):
+    """LEG165: tutto l'ordine della lotteria 3-2-1, una scelta alla volta dalla prima, ognuna a una pallina estratta
+    tra chi la può avere."""
+    minimo, massimo = vincoli_321(lot, riservate)
+    rimasti = list(range(len(lot.partecipanti)))
+    estratte = []
+    for k in range(1, len(rimasti) + 1):
+        candidati = candidati_321(lot, rimasti, k, minimo, massimo)
+        i = rnd.choices(candidati, weights=[lot.pesi[j] for j in candidati])[0]
+        rimasti.remove(i)
+        estratte.append(lot.partecipanti[i])
+    return estratte
+
+
+def ordine_annuale(classifica, ai_playoff, lotteria, rnd, f=None, perdente=None, precedenti=()):
     """LEG022: prima chi è fuori dai playoff in ordine inverso di classifica, poi chi c'è in ordine inverso di regular
     season; le prime scelte del primo giro a lotteria tra chi è fuori dai playoff, secondo il formato (DEC56). Il
-    secondo giro va in ordine inverso, senza lotteria. Restituisce (primo giro, secondo giro, estratte)."""
+    secondo giro va in ordine inverso, senza lotteria. Con la 3-2-1 (LEG165) la lotteria decide tutto il suo ordine,
+    poi chi non c'è in ordine inverso di regular season; al secondo giro prima chi era in lotteria in ordine inverso
+    di quello uscito, poi gli altri come al primo. Restituisce Ordine(primo giro, secondo giro, estratte, ordine
+    prima della lotteria)."""
+    if modo_lotteria(lotteria) == TRE_DUE_UNO:
+        lot = in_lotteria(lotteria, classifica, ai_playoff, f, perdente)
+        resto = [s for s in classifica[::-1] if s not in lot.partecipanti]
+        estratte = estrai_321(lot, rnd, riservate_321(precedenti, lot.partecipanti))
+        return Ordine(estratte + resto, estratte[::-1] + resto, estratte, list(lot.partecipanti) + resto)
     fuori = [s for s in classifica[::-1] if s.numero not in ai_playoff]
     dentro = [s for s in classifica[::-1] if s.numero in ai_playoff]
     base = fuori + dentro
@@ -340,7 +513,7 @@ def ordine_annuale(classifica, ai_playoff, lotteria, rnd):
             estratte.append(partecipanti.pop(i))
             pesi.pop(i)
     primo = estratte + [s for s in base if s not in estratte]
-    return primo, base, estratte
+    return Ordine(primo, base, estratte, base)
 
 
 def estrai_classe(riserva, squadre, giri, rnd):
