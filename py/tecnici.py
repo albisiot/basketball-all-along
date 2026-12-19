@@ -213,7 +213,8 @@ def filosofia_da_tendenze(tendenze, dimensioni, medie, rnd):
 
 def iniziali(catalogo, rnd, quota=QUOTA_INIZIALE):
     """LEG031: istanze della carriera; il 60% di ogni fascia entra subito, gli altri restano in riserva. Nelle
-    carriere della stagione 2026-27 (LEG166) entrano subito tutti (quota 1)."""
+    carriere della stagione 2026-27 entrano subito tutti i tecnici veri (quota 1, LEG166) e restano in riserva tutti
+    quelli inventati (quota 0, LEG167)."""
     tecnici = [da_catalogo(t) for t in catalogo]
     for fascia in "SABC":
         gruppo = [t for t in tecnici if t.fascia == fascia]

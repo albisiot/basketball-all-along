@@ -217,8 +217,9 @@ def crea(regole, dati, seme, utente=None):
     iniziale del club dell'utente (da 1 a N), o None; il suo direttore è quello dell'utente (LEG040). Con
     regole.inventati giocatori e tecnici sono quelli inventati dal seme della carriera (LEG027, LEG035): dati resta il
     catalogo vero, la carriera usa quello inventato. Con regole.oggi il bacino sono i giocatori veri della stagione
-    2026-27 con l'età e il valore di oggi, la riserva da cui nascono le classi del draft è inventata e i tecnici sono
-    quelli della lega moderna, tutti sul mercato da subito (LEG166, DEC62)."""
+    2026-27 con l'età e il valore di oggi, la riserva da cui nascono le classi del draft è inventata, i tecnici della
+    lega moderna sono tutti sul mercato da subito (LEG166, DEC62) e quelli inventati stanno nella riserva, da cui ne
+    entrano 3 a stagione (LEG167, DEC63)."""
     veri = dati
     if regole.oggi:
         if not veri.oggi.get("giocatori"):
@@ -240,7 +241,9 @@ def crea(regole, dati, seme, utente=None):
                for k in range(1, regole.squadre + 1)]
     if regole.oggi:
         bacino, riserva = draft.bacino_oggi(giocatori, veri.oggi["giocatori"], rnd)
-        tecnici = tc.iniziali(dati.tecnici, rnd, quota=1.0)
+        scelti = set(inventati["oggi"]["tecnici"])
+        tecnici = (tc.iniziali([t for t in dati.tecnici if t["id"] in scelti], rnd, quota=1.0)
+                   + tc.iniziali([t for t in dati.tecnici if t["id"] not in scelti], rnd, quota=0.0))
     else:
         bacino, riserva = draft.estrai_bacino(list(giocatori.values()), rnd)
         tecnici = tc.iniziali(dati.tecnici, rnd)

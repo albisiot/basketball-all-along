@@ -88,9 +88,10 @@ def genera(dati, seme, con_tecnici=True):
 
 def genera_oggi(dati, seme):
     """LEG166, DEC62: il catalogo di una carriera della stagione 2026-27: i giocatori inventati (la riserva da cui
-    nascono le classi del draft) e, alla voce «oggi», gli id dei giocatori veri della stagione e dei tecnici della
-    lega moderna, presi da dati.oggi al momento della creazione e salvati con la carriera."""
-    inventati = genera(dati, seme, con_tecnici=False)
+    nascono le classi del draft), i tecnici inventati (la riserva dei tecnici, LEG167, DEC63) e, alla voce «oggi», gli
+    id dei giocatori veri della stagione e dei tecnici della lega moderna, presi da dati.oggi al momento della
+    creazione e salvati con la carriera. I giocatori inventati sono gli stessi che senza i tecnici."""
+    inventati = genera(dati, seme)
     tecnici = {t["id"] for t in dati.tecnici}
     inventati["oggi"] = {"stagione": dati.oggi.get("stagione", ""),
                          "giocatori": sorted(i for i in dati.oggi["giocatori"] if i in dati.giocatori),
@@ -102,14 +103,16 @@ def dati_carriera(dati, inventati):
     """I dati che la carriera usa: il catalogo vero, o con il catalogo inventato al posto di giocatori, tecnici,
     nazioni e informazioni (niente compagni di squadra veri); il catalogo vero resta in «veri» per «Simile a»
     (LEG099). Nelle carriere della stagione 2026-27 (LEG166) i giocatori veri della stagione più gli inventati, i
-    tecnici della lega moderna, i compagni di squadra veri."""
+    tecnici della lega moderna più gli inventati della riserva (LEG167; nessuno nelle carriere create prima), i
+    compagni di squadra veri."""
     if not inventati:
         return dati
     if "oggi" in inventati:
         veri = [i for i in inventati["oggi"]["giocatori"] if i in dati.giocatori]
         scelti = set(inventati["oggi"]["tecnici"])
         return replace(dati, giocatori={**{i: dati.giocatori[i] for i in veri}, **inventati["giocatori"]},
-                       tecnici=[t for t in dati.tecnici if t["id"] in scelti],
+                       tecnici=[t for t in dati.tecnici if t["id"] in scelti] + list(inventati.get("tecnici", ())),
+                       info_tecnici={**dati.info_tecnici, **inventati.get("info_tecnici", {})},
                        info={**{i: dati.info[i] for i in veri if i in dati.info}, **inventati["info"]},
                        nazioni={**{i: dati.nazioni[i] for i in veri if i in dati.nazioni}, **inventati["nazioni"]},
                        veri=dati)
