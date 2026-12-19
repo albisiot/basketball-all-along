@@ -26,6 +26,7 @@ import draft
 import formazione as fm
 import giocatori as gm
 import intesa as it
+import inventati as inv
 import mercato as mc
 import partita as pt
 import scambi as sc
@@ -550,8 +551,8 @@ def scheda(car, id):
         p = potenziale(car, g, errore)
         if p is not None:
             d["potenziale"] = p
-        if L.inventati is not None or nel_draft(car, g):
-            d["simile"] = simile(car, g, valore)
+        if g.id.startswith(inv.PREFISSO_GIOCATORI) or nel_draft(car, g):   # LEG099: gli inventati, anche nelle
+            d["simile"] = simile(car, g, valore)                            #  carriere 2026-27 (LEG166)
     if cn.vede_capacita(con, g, mio):
         d["capacita"] = sorted(([k, round(max(1.0, min(99.0, v + errore)))]
                                 for k, v in g.capacita_attuali(L.dati.formule).items()), key=lambda x: (-x[1], x[0]))

@@ -11,6 +11,7 @@ from typing import NamedTuple
 import club
 import conoscenza as cn
 import costanti as c
+import giocatori as gm
 import staff as sf
 
 # LEG020: bacino iniziale per fascia (stratificato per fascia e ruolo); il resto va in riserva
@@ -77,6 +78,21 @@ def estrai_bacino(giocatori, rnd):
         riserva += elenco[n:]
     for g in bacino:
         g.imposta_eta(round(rnd.triangular(*ETA_BACINO)), rnd)
+    return bacino, riserva
+
+
+def bacino_oggi(giocatori, oggi, rnd):
+    """LEG166, DEC62: nelle carriere della stagione 2026-27 il bacino sono i giocatori veri di quella stagione, tutti,
+    con l'età vera e il valore di oggi: il picco è il valore di oggi più la crescita che manca e il declino già
+    avvenuto, così il valore d'ingresso è proprio quello di oggi; sotto i 25 anni il potenziale si apre attorno a quel
+    picco (LEG028). Gli altri giocatori della carriera (gli inventati) sono la riserva. oggi: id → {eta, valore}."""
+    bacino = [giocatori[i] for i in sorted(oggi) if i in giocatori]
+    riserva = [g for i, g in sorted(giocatori.items()) if i not in oggi]
+    for g in bacino:
+        g.imposta_eta(oggi[g.id]["eta"])
+        g.picco = oggi[g.id]["valore"] + g.deficit + g.declino
+        if g.eta < gm.ETA_POTENZIALE:
+            gm.apri_potenziale(g, rnd)
     return bacino, riserva
 
 

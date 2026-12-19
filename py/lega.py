@@ -40,9 +40,12 @@ class Regole:
     playoff: int = 0             # squadre ai playoff, 4, 8 o 16; 0 = secondo il numero di squadre (DEC35, DEC51)
     play_in: bool = True         # gli ultimi due posti dei playoff si giocano nel play-in (LEG008, DEC51)
     gironi: int = 2              # incontri tra due club in regular season: 2, 3 (il terzo in campo neutro) o 4 (DEC60)
+    oggi: bool = False           # giocatori veri della stagione 2026-27, giovani del draft inventati (LEG166, DEC62)
 
     def __post_init__(self):
         object.__setattr__(self, "lotteria", draft.modo_lotteria(self.lotteria))
+        if self.oggi and self.inventati:
+            raise ValueError("giocatori: veri di tutte le epoche, inventati o della stagione 2026-27, uno solo")
         if not c.SQUADRE_MINIME <= self.squadre <= c.SQUADRE_MASSIME:
             raise ValueError(f"squadre: da {c.SQUADRE_MINIME} a {c.SQUADRE_MASSIME}")
         if self.livello not in dr.LIVELLI:
@@ -88,6 +91,7 @@ class Dati:
     info_tecnici: dict = field(default_factory=dict)   # id → nazione, nascita, periodo, stile, note (app)
     nomi: dict = field(default_factory=dict)       # aree, capacita, tendenze, compiti, dimensioni… → {codice: nome}
     veri: object = None    # nelle carriere inventate, i Dati veri: «Simile a» cerca lì (LEG099)
+    oggi: dict = field(default_factory=dict)       # stagione 2026-27: giocatori {id: eta, valore…}, tecnici (LEG166)
 
     @classmethod
     def da_pacchetto(cls, p):
@@ -96,7 +100,8 @@ class Dati:
         d = p["dati"]
         return cls(giocatori=p["catalogo"], tecnici=p["tecnici"], pesi_aree=d["pesi_aree"], dimensioni=d["dimensioni"],
                    formule=d["formule"], compiti=d["compiti"], nazioni=d["nazioni"], compagni=frozenset(d["compagni"]),
-                   info=p.get("info", {}), info_tecnici=p.get("info_tecnici", {}), nomi=p.get("nomi", {}))
+                   info=p.get("info", {}), info_tecnici=p.get("info_tecnici", {}), nomi=p.get("nomi", {}),
+                   oggi=p.get("oggi") or {})
 
 
 @dataclass
@@ -211,9 +216,16 @@ def crea(regole, dati, seme, utente=None):
     ordine sorteggiato del draft iniziale, prima entrata della cassa e mercato dello staff. utente: posizione nel draft
     iniziale del club dell'utente (da 1 a N), o None; il suo direttore è quello dell'utente (LEG040). Con
     regole.inventati giocatori e tecnici sono quelli inventati dal seme della carriera (LEG027, LEG035): dati resta il
-    catalogo vero, la carriera usa quello inventato."""
+    catalogo vero, la carriera usa quello inventato. Con regole.oggi il bacino sono i giocatori veri della stagione
+    2026-27 con l'età e il valore di oggi, la riserva da cui nascono le classi del draft è inventata e i tecnici sono
+    quelli della lega moderna, tutti sul mercato da subito (LEG166, DEC62)."""
     veri = dati
-    inventati = inv.genera(veri, seme) if regole.inventati else None
+    if regole.oggi:
+        if not veri.oggi.get("giocatori"):
+            raise ValueError("Mancano i giocatori della stagione 2026-27 (strumenti/stagione_2026.py)")
+        inventati = inv.genera_oggi(veri, seme)
+    else:
+        inventati = inv.genera(veri, seme) if regole.inventati else None
     dati = inv.dati_carriera(veri, inventati)
     rnd = random.Random(seme)
     media_tecnici = statistics.fmean(t["indice"] for t in dati.tecnici)
@@ -226,8 +238,12 @@ def crea(regole, dati, seme, utente=None):
     rnd.shuffle(nomi)
     squadre = [club.Squadra(numero=k, nome=nomi[k - 1], direttore=dr.nuovo(rnd, regole.livello))
                for k in range(1, regole.squadre + 1)]
-    bacino, riserva = draft.estrai_bacino(list(giocatori.values()), rnd)
-    tecnici = tc.iniziali(dati.tecnici, rnd)
+    if regole.oggi:
+        bacino, riserva = draft.bacino_oggi(giocatori, veri.oggi["giocatori"], rnd)
+        tecnici = tc.iniziali(dati.tecnici, rnd, quota=1.0)
+    else:
+        bacino, riserva = draft.estrai_bacino(list(giocatori.values()), rnd)
+        tecnici = tc.iniziali(dati.tecnici, rnd)
     ordine = list(squadre)
     rnd.shuffle(ordine)
     for posizione, s in enumerate(ordine, start=1):

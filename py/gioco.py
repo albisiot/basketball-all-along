@@ -180,9 +180,10 @@ class Carriera:
     @classmethod
     def nuova(cls, dati, nome="", colori=None, squadre=c.SQUADRE_BASE, livello="Normale", posizione=None,
               esonero=True, tetto=ct.NBA, lotteria=draft.MODERNA, inventati=False, seme=None, motore=True,
-              nomi=None, playoff=0, play_in=True, gironi=2):
+              nomi=None, playoff=0, play_in=True, gironi=2, oggi=False):
         """Carriera nuova (sezione 6, «Il percorso del giocatore»): posizione nel draft iniziale da 1 a N, o None per
-        il sorteggio; inventati vero per giocatori e tecnici inventati (DEC37); nomi, i nomi degli altri club
+        il sorteggio; inventati vero per giocatori e tecnici inventati (DEC37); oggi vero per i giocatori veri della
+        stagione 2026-27, con i giovani del draft inventati e i tecnici della lega moderna (DEC62); nomi, i nomi degli altri club
         nell'ordine dei loro numeri ("" o mancante = un nome a caso, DEC39); playoff, le squadre ai playoff (4, 8 o
         16; 0 = secondo il numero di squadre) e play_in, se gli ultimi due posti si giocano nel play-in (DEC51);
         lotteria, il formato della lotteria del draft (moderna, 2027 per la 3-2-1, 1994, 1985 o nessuna; vero e falso
@@ -209,7 +210,7 @@ class Carriera:
             raise ValueError("Numero di incontri non valido") from None
         regole = lg.Regole(squadre=squadre, lotteria=lotteria, livello=livello, motore=bool(motore),
                            tetto=tetto, esonero=bool(esonero), inventati=bool(inventati), playoff=playoff,
-                           play_in=bool(play_in), gironi=gironi)
+                           play_in=bool(play_in), gironi=gironi, oggi=bool(oggi))
         nomi = nomi_scelti(nome, nomi, squadre)
         seme = random.SystemRandom().randrange(2 ** 31) if seme is None else int(seme)
         if posizione in (None, "", "sorteggio"):
@@ -227,7 +228,8 @@ class Carriera:
             tavolozza[u.numero] = list(colori)
         carriera = cls(lega, u.numero, tavolozza)
         carriera.notizia(f"Nasce la lega: {squadre} squadre, {regole.tetto}, difficoltà {livello}"
-                         f"{', giocatori e tecnici inventati' if regole.inventati else ''}. Scegli per "
+                         f"{', giocatori e tecnici inventati' if regole.inventati else ''}"
+                         f"{', giocatori della stagione 2026-27' if regole.oggi else ''}. Scegli per "
                          f"{posizione}° nel draft iniziale.", "utente")
         lg.tecnici_iniziali(lega, fino_all_utente=True)
         return carriera
@@ -1429,6 +1431,7 @@ class Carriera:
         # salvataggi di prima dei giocatori inventati (DEC37): Regole è congelata, il campo si aggiunge nel __dict__
         self.lega.__dict__.setdefault("inventati", None)
         self.lega.regole.__dict__.setdefault("inventati", False)
+        self.lega.regole.__dict__.setdefault("oggi", False)     # salvataggi di prima di DEC62
         # salvataggi di prima dei formati della lotteria (DEC56): vero vale moderna, falso nessuna
         self.lega.regole.__dict__["lotteria"] = draft.modo_lotteria(self.lega.regole.lotteria)
         self.lega.dati = inv.dati_carriera(SESSIONE.dati, self.lega.inventati)
@@ -1505,7 +1508,8 @@ def opzioni():
     delle fasi, posizioni e ruoli, i nomi dei codici del catalogo (aree, capacità, tendenze, compiti…)."""
     firma = inspect.signature(Carriera.nuova).parameters
     predefiniti = {k: firma[k].default for k in ("nome", "squadre", "livello", "posizione", "esonero", "tetto",
-                                                 "lotteria", "inventati", "playoff", "play_in", "gironi")}
+                                                 "lotteria", "inventati", "playoff", "play_in", "gironi",
+                                                 "oggi")}
     dati = SESSIONE.dati
     squadre = range(c.SQUADRE_MINIME, c.SQUADRE_MASSIME + 1)
     # DEC51: per ogni numero di squadre, quante possono andare ai playoff con e senza play-in, e quante se non si sceglie
@@ -1515,6 +1519,7 @@ def opzioni():
             "livelli": dict(dr.LIVELLI), "tetti": list(ct.TETTI), "nome_massimo": NOME_MASSIMO,
             "lotterie": dict(draft.NOMI_LOTTERIE), "gironi": list(cal.GIRONI),
             "predefiniti": predefiniti, "fasi": dict(FASI), "posizioni": list(c.POSIZIONI),
+            "oggi": bool(dati is not None and dati.oggi.get("giocatori")),
             "ruoli": {p: c.RUOLO[p] for p in c.POSIZIONI}, "nomi": dati.nomi if dati is not None else {},
             "rosa": {"minimi": dict(c.MINIMI), "massimi": dict(c.MASSIMI), "minima": c.ROSA_MINIMA,
                      "massima": c.ROSA_MASSIMA},

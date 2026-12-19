@@ -211,13 +211,14 @@ def filosofia_da_tendenze(tendenze, dimensioni, medie, rnd):
     return {v: max(0, min(100, round(filosofia[v]))) for v in medie}
 
 
-def iniziali(catalogo, rnd):
-    """LEG031: istanze della carriera; il 60% di ogni fascia entra subito, gli altri restano in riserva."""
+def iniziali(catalogo, rnd, quota=QUOTA_INIZIALE):
+    """LEG031: istanze della carriera; il 60% di ogni fascia entra subito, gli altri restano in riserva. Nelle
+    carriere della stagione 2026-27 (LEG166) entrano subito tutti (quota 1)."""
     tecnici = [da_catalogo(t) for t in catalogo]
     for fascia in "SABC":
         gruppo = [t for t in tecnici if t.fascia == fascia]
         rnd.shuffle(gruppo)
-        for t in gruppo[:round(QUOTA_INIZIALE * len(gruppo))]:
+        for t in gruppo[:round(quota * len(gruppo))]:
             t.stato, t.eta = LIBERO, rnd.randint(*ETA_INIZIALE)
     return tecnici
 

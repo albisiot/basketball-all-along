@@ -65,14 +65,15 @@ def moderne(nazioni):
     return tuple(dict.fromkeys(oggi or [STORICHE[n] for n in nazioni]))
 
 
-def genera(dati, seme):
+def genera(dati, seme, con_tecnici=True):
     """Il catalogo inventato di una carriera (tipi di base, come il pacchetto): giocatori, informazioni, nazioni,
-    tecnici e informazioni dei tecnici. dati: il catalogo vero (lega.Dati)."""
+    tecnici e informazioni dei tecnici. dati: il catalogo vero (lega.Dati). Con con_tecnici falso solo i giocatori
+    (gli stessi, a parità di seme)."""
     valori = random.Random(f"{seme}|inventati")
     fisico = random.Random(f"{seme}|inventati|fisico")
     per_nomi = random.Random(f"{seme}|inventati|nomi")
     giocatori, info, nazioni = _giocatori(dati, valori, fisico)
-    tecnici, info_tecnici = _tecnici(dati, valori)
+    tecnici, info_tecnici = _tecnici(dati, valori) if con_tecnici else ([], {})
     vietati = ({nomi.normalizza(x["nome"]) for x in dati.giocatori.values()}
                | {nomi.normalizza(t["nome"]) for t in dati.tecnici})
     usati = set()
@@ -85,12 +86,33 @@ def genera(dati, seme):
             "info_tecnici": info_tecnici}
 
 
+def genera_oggi(dati, seme):
+    """LEG166, DEC62: il catalogo di una carriera della stagione 2026-27: i giocatori inventati (la riserva da cui
+    nascono le classi del draft) e, alla voce «oggi», gli id dei giocatori veri della stagione e dei tecnici della
+    lega moderna, presi da dati.oggi al momento della creazione e salvati con la carriera."""
+    inventati = genera(dati, seme, con_tecnici=False)
+    tecnici = {t["id"] for t in dati.tecnici}
+    inventati["oggi"] = {"stagione": dati.oggi.get("stagione", ""),
+                         "giocatori": sorted(i for i in dati.oggi["giocatori"] if i in dati.giocatori),
+                         "tecnici": [t for t in dati.oggi.get("tecnici", []) if t in tecnici]}
+    return inventati
+
+
 def dati_carriera(dati, inventati):
     """I dati che la carriera usa: il catalogo vero, o con il catalogo inventato al posto di giocatori, tecnici,
     nazioni e informazioni (niente compagni di squadra veri); il catalogo vero resta in «veri» per «Simile a»
-    (LEG099)."""
+    (LEG099). Nelle carriere della stagione 2026-27 (LEG166) i giocatori veri della stagione più gli inventati, i
+    tecnici della lega moderna, i compagni di squadra veri."""
     if not inventati:
         return dati
+    if "oggi" in inventati:
+        veri = [i for i in inventati["oggi"]["giocatori"] if i in dati.giocatori]
+        scelti = set(inventati["oggi"]["tecnici"])
+        return replace(dati, giocatori={**{i: dati.giocatori[i] for i in veri}, **inventati["giocatori"]},
+                       tecnici=[t for t in dati.tecnici if t["id"] in scelti],
+                       info={**{i: dati.info[i] for i in veri if i in dati.info}, **inventati["info"]},
+                       nazioni={**{i: dati.nazioni[i] for i in veri if i in dati.nazioni}, **inventati["nazioni"]},
+                       veri=dati)
     return replace(dati, giocatori=inventati["giocatori"], tecnici=inventati["tecnici"], info=inventati["info"],
                    info_tecnici=inventati["info_tecnici"], nazioni=inventati["nazioni"], compagni=frozenset(),
                    veri=dati)

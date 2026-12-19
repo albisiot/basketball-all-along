@@ -497,6 +497,12 @@ const TESTI_TETTO = {
   Largo: "Tetto rigido, ben sopra il monte medio della lega.",
   Nessuno: "Senza limite agli stipendi: conta di più la forza del club.",
 };
+// DEC37, DEC62: da dove vengono giocatori e tecnici
+const TESTI_GIOCATORI = {
+  veri: "I giocatori di tutte le epoche, dall'NBA all'Europa, con un'età a caso: i draft degli anni dopo pescano tra quelli rimasti fuori.",
+  oggi: "Chi gioca in NBA e in EuroLeague nella stagione 2026-27, con l'età vera e il valore di oggi, e i tecnici di oggi. I giovani dei draft degli anni dopo sono inventati.",
+  inventati: "Gli inventati hanno le stesse fasce e gli stessi ruoli del catalogo vero, ma nessuno è un giocatore o un tecnico esistito.",
+};
 // DEC56, DEC61: i formati della lotteria del draft
 const TESTI_LOTTERIA = {
   moderna: "Come la NBA dal 2019: le 14 peggiori fuori dai playoff, le tre ultime con il 14% di prima scelta; si estraggono le prime 4 scelte.",
@@ -574,9 +580,10 @@ function moduloNuova() {
       <p class="tenue piccolo">Scrivi solo quelli che vuoi: gli altri prendono un nome a caso tra i 30 del gioco. I colori di ogni club restano i suoi.</p>
       <div id="n-nomi" class="campo nomi-griglia">${campiNomi(p.squadre)}</div></details>
     <div class="campo"><label for="n-inventati">Giocatori e tecnici</label><select id="n-inventati">
-        <option value="veri" ${p.inventati ? "" : "selected"}>Veri: i grandi di tutte le epoche</option>
+        <option value="veri" ${p.inventati || p.oggi ? "" : "selected"}>Veri: i grandi di tutte le epoche</option>
+        ${o.oggi ? `<option value="oggi" ${p.oggi ? "selected" : ""}>Veri di oggi: la stagione 2026-27</option>` : ""}
         <option value="inventati" ${p.inventati ? "selected" : ""}>Inventati: nomi e profili tutti nuovi</option></select>
-      <div class="tenue piccolo aiuto">Gli inventati hanno le stesse fasce e gli stessi ruoli del catalogo vero, ma nessuno è un giocatore o un tecnico esistito.</div></div>
+      <div id="n-inventati-testo" class="tenue piccolo aiuto">${esc(TESTI_GIOCATORI[p.oggi ? "oggi" : p.inventati ? "inventati" : "veri"])}</div></div>
     <div class="campo"><label for="n-livello">Difficoltà</label><select id="n-livello">${livelli}</select></div>
     <div class="campo"><label for="n-tetto">Tetto ingaggi</label><select id="n-tetto">${o.tetti.map((t) =>
       `<option ${t === p.tetto ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>
@@ -641,14 +648,15 @@ async function nuovaCarriera() {
     nome: $("#n-nome").value.trim(), colori: [$("#n-c1").value, $("#n-c2").value], squadre: Number($("#n-squadre").value),
     livello: $("#n-livello").value, posizione: posizione ? Number(posizione) : null, tetto: $("#n-tetto").value,
     lotteria: $("#n-lotteria").value, esonero: $("#n-esonero").checked,
-    inventati: $("#n-inventati").value === "inventati",
+    inventati: $("#n-inventati").value === "inventati", oggi: $("#n-inventati").value === "oggi",
     playoff: Number($("#n-playoff").value), play_in: $("#n-playin").value === "si",
     gironi: Number($("#n-gironi").value),
     nomi: [...document.querySelectorAll(".n-altro")].map((x) => x.value.trim()),
   };
   scheda = "ufficio";
   durata = null;
-  const attesa = args.inventati ? "Invento giocatori e tecnici, poi creo la lega…" : "Creo la lega: giocatori, tecnici e club…";
+  const attesa = args.inventati ? "Invento giocatori e tecnici, poi creo la lega…"
+    : args.oggi ? "Preparo la stagione 2026-27 e invento i giovani dei prossimi draft…" : "Creo la lega: giocatori, tecnici e club…";
   const k = nuovaChiave();
   if (await azione("nuova", { ...args, carriera: k }, attesa)) attiva = k;   // DEC42: una carriera in più
 }
@@ -839,6 +847,7 @@ document.addEventListener("change", (ev) => {
   if (id === "n-squadre" || id === "n-playin" || id === "n-playoff") aggiornaPlayoff(id === "n-playoff");
   if (id === "n-squadre" || id === "n-gironi") $("#n-gironi-testo").textContent = testoGironi(Number($("#n-squadre").value), Number($("#n-gironi").value));
   if (id === "n-tetto") $("#n-tetto-testo").textContent = TESTI_TETTO[ev.target.value] || "";
+  if (id === "n-inventati") $("#n-inventati-testo").textContent = TESTI_GIOCATORI[ev.target.value] || "";
   if (id === "n-lotteria") $("#n-lotteria-testo").textContent = TESTI_LOTTERIA[ev.target.value] || "";
   if (id === "ordine") { filtro.ordine = ev.target.value; caricaElenco(); }
   if (id === "piano-tipo" && $("#piano-pos")) $("#piano-pos").hidden = ev.target.value !== SC().piano_posizione;
