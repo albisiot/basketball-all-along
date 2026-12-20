@@ -313,10 +313,12 @@ function segnaPagina() {
 }
 
 const fogliAperti = () => !$("#foglio").hidden;
-const puoTornare = () => !!stato && (fogliAperti() || strada.length > 0);
+const confermaAperta = () => !$("#conferma").hidden;
+const puoTornare = () => confermaAperta() || (!!stato && (fogliAperti() || strada.length > 0));
 
 function indietro() {
-  if (fogliAperti()) {
+  if (confermaAperta()) rispondi(false);   // Indietro su una conferma vuol dire «Annulla»
+  else if (fogliAperti()) {
     if (fogliSotto.length) rimettiFoglio(fogliSotto.pop());
     else chiudiFoglio();
   } else if (strada.length) {
@@ -376,6 +378,49 @@ function chiudiFoglio() {
   aggiornaIndietro();
 }
 $("#foglio").addEventListener("click", (ev) => { if (ev.target.closest("[data-chiudi]")) chiudiFoglio(); });
+
+// ------------------------------------------------------------ conferma nello stile dell'app
+// Al posto della finestra del browser, che su iPhone ha lo stile di iOS e in cima l'indirizzo del sito.
+// Promette true o false; «Annulla», lo sfondo, Esc e Indietro dicono di no. pericolo: il bottone del sì in rosso.
+let rispostaConferma = null;
+function conferma({ titolo, testo = "", si = "Conferma", pericolo = false }) {
+  if (rispostaConferma) rispostaConferma(false);
+  $("#conferma-titolo").textContent = titolo;
+  $("#conferma-testo").textContent = testo;
+  $("#conferma-testo").hidden = !testo;
+  $("#conferma-si").textContent = si;
+  $("#conferma-si").classList.toggle("rosso", pericolo);
+  $("#conferma").hidden = false;
+  document.body.classList.add("conferma-aperta");
+  aggiornaIndietro();
+  $("#conferma-si").focus({ preventScroll: true });
+  return new Promise((ok) => { rispostaConferma = ok; });
+}
+function rispondi(si) {
+  if (!rispostaConferma) return;
+  const ok = rispostaConferma;
+  rispostaConferma = null;
+  $("#conferma").hidden = true;
+  document.body.classList.remove("conferma-aperta");
+  aggiornaIndietro();
+  ok(si);
+}
+$("#conferma").addEventListener("click", (ev) => {
+  const b = ev.target.closest("[data-risposta]");
+  if (b) rispondi(b.dataset.risposta === "si");
+});
+document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && confermaAperta()) rispondi(false); });
+
+// iPhone: con un foglio o una conferma aperti la pagina sotto non deve scorrere. Safari non sempre rispetta
+// overflow: hidden sul body, e un trascinamento che parte dallo sfondo, o da un foglio troppo corto per scorrere,
+// muove la pagina sotto: lì il trascinamento si ferma. Dentro un foglio lungo scorre il foglio; le tabelle larghe
+// (.scorre) scorrono di lato.
+document.addEventListener("touchmove", (ev) => {
+  if (!fogliAperti() && !confermaAperta()) return;
+  const corpo = !confermaAperta() && ev.target.closest(".foglio-corpo");
+  const scorre = corpo && (corpo.scrollHeight > corpo.clientHeight + 1 || ev.target.closest(".scorre"));
+  if (!scorre && ev.cancelable) ev.preventDefault();
+}, { passive: false });
 
 // ------------------------------------------------------------ salvataggio sul dispositivo
 let conservazioneChiesta = false;
@@ -465,7 +510,8 @@ async function continua(el) {
 
 async function elimina(el) {
   const v = carriere.find((c) => c.carriera === el.dataset.id);
-  if (!v || !confirm(`Eliminare la carriera di ${v.club} (stagione ${v.stagione})?\n\nNon si potrà più recuperare: se vuoi tenerla, annulla e tocca prima «Esporta».`)) return;
+  if (!v || !(await conferma({ titolo: `Eliminare la carriera di ${v.club}?`, si: "Elimina", pericolo: true,
+    testo: `È alla stagione ${v.stagione}. Non si potrà più recuperare: se vuoi tenerla, annulla e tocca prima «Esporta».` }))) return;
   try {
     carriere = await chiama("cancella", { carriera: v.carriera }, "Elimino la carriera…");
     ricordaCopia(v.carriera, null);
@@ -1682,13 +1728,17 @@ const NOMI_COMPETIZIONI = { regular: "Regular season", final_eight: "Final Eight
 const nomeCompetizione = (k) => (k === "final_eight" ? COPPA() : NOMI_COMPETIZIONI[k] || k);
 const pct = (x) => (x == null ? "–" : num(x, 0));
 
-// Righe di statistiche a partita (della stagione o della carriera): [etichetta, riga]
+// Righe di statistiche a partita (della stagione o della carriera): [etichetta, riga]. Due tabelle da sei voci una
+// sotto l'altra, perché a 375 px stiano nella carta senza scorrere di lato
+const VOCI_STATISTICHE = [
+  [["PG", (r) => r.partite], ["MIN", (r) => num(r.minuti)], ["PT", (r) => `<b>${num(r.punti)}</b>`], ["RIM", (r) => num(r.rimbalzi)],
+    ["AST", (r) => num(r.assist)], ["REC", (r) => num(r.recuperi)]],
+  [["STO", (r) => num(r.stoppate)], ["PP", (r) => num(r.palle_perse)], ["VAL", (r) => num(r.valutazione)], ["2P%", (r) => pct(r["2p"])],
+    ["3P%", (r) => pct(r["3p"])], ["TL%", (r) => pct(r.tl)]],
+];
 function tabellaStatistiche(righe) {
-  return `<div class="scorre"><table class="tabella statistiche"><thead><tr><th class="sx fisso"></th><th>PG</th><th>MIN</th><th>PT</th><th>RIM</th><th>AST</th>
-    <th>REC</th><th>STO</th><th>PP</th><th>VAL</th><th>2P%</th><th>3P%</th><th>TL%</th></tr></thead><tbody>
-    ${righe.map(([nome, r]) => `<tr><td class="sx fisso">${nome}</td><td>${r.partite}</td><td>${num(r.minuti)}</td><td><b>${num(r.punti)}</b></td><td>${num(r.rimbalzi)}</td>
-      <td>${num(r.assist)}</td><td>${num(r.recuperi)}</td><td>${num(r.stoppate)}</td><td>${num(r.palle_perse)}</td><td>${num(r.valutazione)}</td>
-      <td>${pct(r["2p"])}</td><td>${pct(r["3p"])}</td><td>${pct(r.tl)}</td></tr>`).join("")}</tbody></table></div>`;
+  return VOCI_STATISTICHE.map((voci) => `<table class="tabella statistiche"><thead><tr><th class="sx"></th>${voci.map(([n]) => `<th>${n}</th>`).join("")}</tr></thead>
+    <tbody>${righe.map(([nome, r]) => `<tr><td class="sx">${nome}</td>${voci.map(([, f]) => `<td>${f(r)}</td>`).join("")}</tr>`).join("")}</tbody></table>`).join("");
 }
 
 function cartaStatistiche(g) {
@@ -2525,7 +2575,7 @@ async function rifiutaContro(el) {
 
 // Accetta una proposta o una controproposta: lo scambio in preparazione non vale più
 async function accettaScambio(cmd, args, domanda) {
-  if (!confirm(domanda)) return;
+  if (!(await conferma({ titolo: domanda, testo: "Lo scambio si fa subito.", si: "Accetta" }))) return;
   const s = await fatto(cmd, args, "Scambio fatto");
   if (s) azzeraScambio();
 }
@@ -2858,15 +2908,16 @@ const PARTI_ALBO = {
     if (!voci.includes(sceltaAlbo.voce)) sceltaAlbo.voce = voci[0];
     const righe = (sceltaAlbo.tipo === "palmares" ? a.palmares : a[sceltaAlbo.tipo])[sceltaAlbo.voce] || [];
     const tipo = sceltaAlbo.tipo;
-    const testa = tipo === "squadra" ? "<th class=\"sx\">Club</th><th class=\"sx\">Contro</th><th>Stagione</th>"
-      : tipo === "gara" ? "<th class=\"sx\">Giocatore</th><th class=\"sx\">Contro</th><th>Stagione</th>"
+    // gara e squadra: avversario, stagione e competizione in una seconda riga, perché a 375 px la tabella stia nella carta
+    const testa = tipo === "squadra" ? "<th class=\"sx\">Club</th>"
+      : tipo === "gara" ? "<th class=\"sx\">Giocatore</th>"
       : tipo === "stagione" ? "<th class=\"sx\">Giocatore</th><th>Stagione</th><th>PG</th>" : "<th class=\"sx\">Giocatore</th>";
     const corpo = righe.map((r, i) => {
       const valore = `<td><b>${tipo === "stagione" ? num(r.valore) : r.valore}</b></td>`;
-      if (tipo === "squadra") return `<tr><td>${i + 1}</td><td class="sx"><span class="club-riga">${mini(r.club)}<span>${esc(r.club.nome)}</span></span></td>
-        <td class="sx"><span class="club-riga">${mini(r.avversario)}<span>${r.punti[0]}-${r.punti[1]}</span></span></td><td>${r.stagione} <span class="tenue">${esc(nomeCompetizione(r.competizione))}</span></td>${valore}</tr>`;
-      if (tipo === "gara") return `<tr><td>${i + 1}</td><td class="sx">${giocatoreAlbo(r)}</td><td class="sx"><span class="club-riga">${mini(r.avversario)}<span>${esc(r.avversario.nome)}</span></span></td>
-        <td>${r.stagione} <span class="tenue">${esc(nomeCompetizione(r.competizione))}</span></td>${valore}</tr>`;
+      const quando = `S${r.stagione} ${esc(nomeCompetizione(r.competizione))}`;
+      if (tipo === "squadra") return `<tr><td>${i + 1}</td><td class="sx"><span class="club-riga">${mini(r.club)}<span>${esc(r.club.nome)}</span></span>
+        <div class="riga2">${r.punti[0]}-${r.punti[1]} contro ${esc(r.avversario.nome)} · ${quando}</div></td>${valore}</tr>`;
+      if (tipo === "gara") return `<tr><td>${i + 1}</td><td class="sx">${giocatoreAlbo(r)}<div class="riga2">contro ${esc(r.avversario.nome)} · ${quando}</div></td>${valore}</tr>`;
       if (tipo === "stagione") return `<tr><td>${i + 1}</td><td class="sx">${giocatoreAlbo(r)}</td><td>${r.stagione}</td><td>${r.partite}</td>${valore}</tr>`;
       return `<tr><td>${i + 1}</td><td class="sx">${giocatoreAlbo(r)}${r.ritirato ? ' <span class="tenue">ritirato</span>' : ""}</td>${valore}</tr>`;
     }).join("");
@@ -3188,7 +3239,8 @@ const AZIONI_PAGINA = {
   "avanza-draft": (el) => azione("avanza_draft", { modo: el.dataset.modo }, el.dataset.modo === "una" ? null : "Il draft va avanti…"),
   calma: avanzaConCalma,
   pausa: () => { calma = false; },
-  "completa-draft": () => confirm("Completare il draft? Le tue scelte rimaste le fa il tuo staff.") && azione("completa_draft", {}, "Completo il draft…"),
+  "completa-draft": async () => (await conferma({ titolo: "Completare il draft?", testo: "Le tue scelte rimaste le fa il tuo staff.", si: "Completa il draft" }))
+    && azione("completa_draft", {}, "Completo il draft…"),
   "scelta-auto": () => azione("scelta_automatica", {}, null),
   "scegli-giocatore": (el) => azione("scegli_giocatore", { id: el.dataset.id }, null),
   osserva,
@@ -3209,8 +3261,10 @@ const AZIONI_PAGINA = {
   "gioca-playoff": giocaPlayoff,
   // fine stagione ed esonero
   "continua-estate": () => azione("continua"),
-  "nuovo-club": (el) => confirm(`Ripartire da ${el.dataset.nome}?`) && azione("nuovo_club", { club: Number(el.dataset.club) }),
-  "fine-carriera": () => confirm("Chiudere la carriera? Non si potrà più giocare.") && azione("nuovo_club", { club: null }),
+  "nuovo-club": async (el) => (await conferma({ titolo: `Ripartire da ${el.dataset.nome}?`, si: "Riparti" }))
+    && azione("nuovo_club", { club: Number(el.dataset.club) }),
+  "fine-carriera": async () => (await conferma({ titolo: "Chiudere la carriera?", testo: "Non si potrà più giocare.", si: "Chiudi la carriera", pericolo: true }))
+    && azione("nuovo_club", { club: null }),
   // estate
   rinnova: (el) => azione("rinnova", { id: el.dataset.id, tipo: el.dataset.tipo }, null),
   "conferma-rinnovi": () => azione("conferma_rinnovi"),
@@ -3221,10 +3275,12 @@ const AZIONI_PAGINA = {
   "chiudi-scambi": () => azione("chiudi_scambi"),
   offri: (el) => offriSvincolato(el.dataset.id, $("#offerta").value.trim(), Number($("#offerta-anni").value)),
   "ritira-offerta": (el) => fatto("ritira_offerta", { id: el.dataset.id }, "Offerta ritirata"),
-  "chiudi-mercato": () => confirm("Chiudere il mercato? Gli svincolati scelgono tra le offerte.") && azione("chiudi_mercato", {}, "Gli svincolati scelgono…"),
+  "chiudi-mercato": async () => (await conferma({ titolo: "Chiudere il mercato?", testo: "Gli svincolati scelgono tra le offerte.", si: "Chiudi il mercato" }))
+    && azione("chiudi_mercato", {}, "Gli svincolati scelgono…"),
   "firma-minimo": (el) => fatto("firma_minimo", { id: el.dataset.id }, "Firmato al minimo per una stagione"),
   "completa-minimi": () => azione("completa_minimi"),
-  taglia: (el) => confirm(`Tagliare ${el.dataset.nome}? Metà del suo stipendio resta nel monte della stagione.`) && fatto("taglia", { id: el.dataset.id }, `${el.dataset.nome} tagliato`),
+  taglia: async (el) => (await conferma({ titolo: `Tagliare ${el.dataset.nome}?`, testo: "Metà del suo stipendio resta nel monte della stagione.", si: "Taglia", pericolo: true }))
+    && fatto("taglia", { id: el.dataset.id }, `${el.dataset.nome} tagliato`),
   "rinnova-anticipato": (el) => fatto("rinnova_anticipato", { id: el.dataset.id, anni: Number(el.dataset.anni) }, "Contratto rinnovato"),
   "apri-rinnovo": apriRinnovo,
   "anni-rinnovo": (el) => { rinnovo.anni = Number(el.dataset.anni); $("#rinnovo").innerHTML = htmlRinnovo(); },
@@ -3260,7 +3316,7 @@ const AZIONI_PAGINA = {
   "confronta-con": confrontaCon,
   "albo-tipo": (el) => { sceltaAlbo.tipo = el.dataset.tipo; disegna(); },
   "albo-voce": (el) => { sceltaAlbo.voce = el.dataset.voce; disegna(); },
-  "ritira-maglia": (el) => confirm(`Ritirare la maglia di ${el.dataset.nome}? Resta ritirata per sempre.`)
+  "ritira-maglia": async (el) => (await conferma({ titolo: `Ritirare la maglia di ${el.dataset.nome}?`, testo: "Resta ritirata per sempre.", si: "Ritira la maglia" }))
     && fatto("ritira_maglia", { id: el.dataset.id }, "Maglia ritirata"),
   piano: apriPiano,
   scambio: (el) => apriScambio(el.dataset.club ? Number(el.dataset.club) : undefined),

@@ -54,6 +54,16 @@
     </div>
   </div>
 
+  <!-- conferma nello stile dell'app, al posto della finestra del browser: sopra ai fogli, sotto all'attesa -->
+  <div id="conferma" class="conferma" role="alertdialog" aria-modal="true" aria-labelledby="conferma-titolo" aria-describedby="conferma-testo" hidden>
+    <div class="conferma-sfondo" data-risposta="no"></div>
+    <div class="carta in-evidenza conferma-box">
+      <h3 id="conferma-titolo"></h3>
+      <p id="conferma-testo"></p>
+      <div class="bottoni"><button id="conferma-no" class="bottone secondario" data-risposta="no">Annulla</button><button id="conferma-si" class="bottone" data-risposta="si"></button></div>
+    </div>
+  </div>
+
   <div id="attesa" class="attesa" hidden>
     <div class="attesa-box">
       <div class="palla"></div>
