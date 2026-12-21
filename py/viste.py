@@ -1475,7 +1475,16 @@ def anteprima_scambio(car, club, dai=(), ricevi=()):
     cede_u = sg.elementi(L, u, cede, dati)
     cede_s = sg.elementi(L, s, riceve, chiesti)
     problemi = sc.ostacoli(L.stagione.quadro, u, s, cede_u, cede_s)
-    q, impegni = sg.quadro_lettura(L), impegni_scelte(car)
+    return {"ammesso": not problemi, "problemi": problemi, **effetti_scambio(car, s, cede_u, cede_s),
+            "rifiuti": f.rifiuti.get(s.numero, 0), "rialzo": sc.RIALZO}
+
+
+def effetti_scambio(car, s, cede_u, cede_s, q=None, impegni=None):
+    """Cosa cambia per l'utente con uno scambio con il club s (DEC52): gli elementi delle due parti, stipendi, monte e
+    tetto, rosa e ruoli, forza della rotazione secondo le sue stime."""
+    L, u = car.lega, car.u
+    if q is None:
+        q, impegni = sg.quadro_lettura(L), impegni_scelte(car)
     via = {x.id for x in sc.giocatori(cede_u)}
     arrivano = sc.giocatori(cede_s)
     dopo = [g for g in u.rosa if g.id not in via] + arrivano
@@ -1484,14 +1493,14 @@ def anteprima_scambio(car, club, dai=(), ricevi=()):
         valori = {g.id: stima(car, g)[0] for g in rosa}
         return round(c.rotazione(rosa, lambda g: valori[g.id]).forza, 1)
     monte = u.monte()
-    return {"ammesso": not problemi, "problemi": problemi, "club": car.club(s),
+    return {"club": car.club(s),
             "dai": [elemento(car, x, q, impegni) for x in cede_u],
             "ricevi": [elemento(car, x, q, impegni) for x in cede_s],
             "stipendi": [round(sc.stipendi(cede_u), 2), round(sc.stipendi(cede_s), 2)],
             "monte": [round(monte, 2), round(monte - sc.stipendi(cede_u) + sc.stipendi(cede_s), 2)],
             "tetto": tetto(L), "soglia_tassa": soglia(L), "rosa": [len(u.rosa), len(dopo)],
             "ruoli": {r: sum(1 for g in dopo if g.ruolo == r) for r in c.RUOLI},
-            "forza": [forza(u.rosa), forza(dopo)], "rifiuti": f.rifiuti.get(s.numero, 0), "rialzo": sc.RIALZO}
+            "forza": [forza(u.rosa), forza(dopo)]}
 
 
 def movimenti(car, club=None, stagione=None, tipo=None):

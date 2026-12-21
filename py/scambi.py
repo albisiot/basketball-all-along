@@ -14,6 +14,9 @@ lotteria nel valore delle scelte.
   fisse per club e giocatore: la stessa proposta riceve la stessa risposta.
 - Tutto quello che serve alle valutazioni (modo e valore del tetto, RIF, cassa, scelte previste, inserimento,
   assenze, caso) sta in un Quadro, preparato da stagione.py per ogni finestra.
+- Ricerca di scambi (LEG168, DEC65): l'utente mette sul mercato giocatori e scelte e ogni club del computer
+  interessato risponde con l'offerta migliore per sé che accetterebbe e che, secondo la stima pubblica, conviene
+  anche all'utente.
 """
 import functools
 import math
@@ -71,6 +74,12 @@ CEDIBILI_IA = 4            # riserve del proponente tra cui sceglie che cosa off
 SCELTE_IA = 4              # scelte del proponente tra cui sceglie che cosa offrire: quelle che valgono di più per lui
 AGGIUNTE = 2               # offerte quasi buone che il proponente prova a migliorare
 SOGLIA_UTENTE = 0.0        # proposte all'utente: quanto l'utente ci guadagna secondo la stima pubblica
+# LEG168, DEC65: ricerca di scambi
+RICERCA_CANDIDATI = 8      # elementi con cui il club allarga un'offerta: quelli che valgono di più all'utente per quanto
+                           # costano al club
+RICERCA_FASCIO = 4         # offerte quasi buone che il club allarga a ogni giro
+RICERCA_GIRI = 4           # elementi al massimo nell'offerta del club, crediti a parte
+RICERCA_OFFERTE = 10       # offerte che l'utente vede, dalla migliore per lui
 REPARTI = {c.GUARDIA: "tra le guardie", c.ALA: "tra le ali", c.CENTRO: "sotto canestro"}
 PRUDENZA = 0.25            # DEC30: a chi arriva da un altro club si toglie un quarto dell'incertezza su di lui
 CALO_REPARTO = 0.1         # «Ci indebolisce …» se la rotazione perde forza e un ruolo perde almeno tanto
@@ -596,17 +605,8 @@ def ostacoli(q, a, b, cede_a, cede_b, nome=None):
         if importo < 0 or importo > cs.disponibile(s) + EPS:
             problemi.append(f"{nome(s)} non ha {importo:g} crediti disponibili".replace(".", ","))
         for x in cede:
-            if isinstance(x, Crediti):
-                continue
-            if isinstance(x, (club.Scelta, club.Diritto)):
-                problemi += problemi_scelta(q, s, b if s is a else a, x, nome)
-                continue
-            if x.squadra != s.numero or x not in s.rosa:
-                problemi.append(f"{x.nome} non è nella rosa di {nome(s)}")
-            elif x.contratto is None or x.contratto.anni <= 0:
-                problemi.append(f"{x.nome} non è sotto contratto")
-            elif x.bloccato:
-                problemi.append(f"{x.nome} ha firmato quest'estate o è appena arrivato: non si può scambiare")
+            if not isinstance(x, Crediti):
+                problemi += problemi_elemento(q, s, b if s is a else a, x, nome)
     if len({x.id for x in cede_a} | {x.id for x in cede_b}) != len(cede_a) + len(cede_b):
         problemi.append("elementi ripetuti")
     usate = [u for s, o, cede in ((a, b, cede_a), (b, a, cede_b)) for x in scelte_in(cede) for u in usate_da(q, s, o, x)]
@@ -629,6 +629,20 @@ def ostacoli(q, a, b, cede_a, cede_b, nome=None):
             if nuova < min(c.MINIMI[r], conta) or nuova > max(c.MASSIMI[r], conta):
                 problemi.append(f"{nome(s)} esce dai limiti di ruolo ({r.lower()})")
     return problemi
+
+
+def problemi_elemento(q, s, altro, x, nome=None):
+    """Perché il club s non può cedere ad altro il giocatore, la scelta o il diritto x (lista vuota se può)."""
+    nome = nome or (lambda o: o.nome)
+    if isinstance(x, (club.Scelta, club.Diritto)):
+        return problemi_scelta(q, s, altro, x, nome)
+    if x.squadra != s.numero or x not in s.rosa:
+        return [f"{x.nome} non è nella rosa di {nome(s)}"]
+    if x.contratto is None or x.contratto.anni <= 0:
+        return [f"{x.nome} non è sotto contratto"]
+    if x.bloccato:
+        return [f"{x.nome} ha firmato quest'estate o è appena arrivato: non si può scambiare"]
+    return []
 
 
 def bloccate(q):
@@ -1017,3 +1031,125 @@ def accetta_ricevuta(q, u, squadre_per_numero, finestra, indice):
                            "riceve": [x.id for x in p["cede_s"]], "accettato": True,
                            "motivo": "Proposta del club accettata."})
     return p
+
+
+# ---------------------------------------------------------------- ricerca di scambi (LEG168, DEC65)
+
+def problemi_pacchetto(q, u, pacchetto, nome=None):
+    """Perché l'utente u non può mettere sul mercato questo pacchetto (lista vuota se può): le regole di LEG092 per
+    la sua parte. Il diritto di scambio no, perché è tra una sua scelta e una di un club preciso."""
+    problemi = []
+    if (not pacchetto or len(giocatori(pacchetto)) > MASSIMO_PER_PARTE or len(scelte_in(pacchetto)) > MASSIMO_SCELTE
+            or sum(isinstance(x, Crediti) for x in pacchetto) > 1):
+        problemi.append(f"da 1 a {MASSIMO_PER_PARTE} giocatori e fino a {MASSIMO_SCELTE} scelte")
+    importo = crediti(pacchetto)
+    if importo < 0 or importo > cs.disponibile(u) + EPS:
+        problemi.append(f"non hai {importo:g} crediti disponibili".replace(".", ","))
+    for x in pacchetto:
+        if isinstance(x, club.Diritto):
+            problemi.append("il diritto di scambio si dà a un club preciso")
+        elif not isinstance(x, Crediti):
+            problemi += problemi_elemento(q, u, u, x, nome)
+    if len({x.id for x in pacchetto}) != len(pacchetto):
+        problemi.append("elementi ripetuti")
+    return problemi
+
+
+def offerta_per(q, u, s, pacchetto, rosa_pub, rifiuti=0):
+    """LEG168: l'offerta del club del computer s per il pacchetto che l'utente u mette sul mercato, cioè quello che s
+    gli darebbe in cambio. È uno scambio che s accetterebbe se glielo proponesse l'utente (valuta, con i rifiuti già
+    dati nella finestra) e che secondo la stima pubblica (rosa_pub) rende all'utente almeno SOGLIA_UTENTE, come le
+    proposte del computer; tra questi s sceglie quello che rende di più a lui: un'offerta da trattativa (DEC65).
+    Prova ogni giocatore cedibile e ogni scelta che vale qualcosa, da soli e con i soli crediti che servono; poi, per
+    al massimo RICERCA_GIRI elementi, allarga le RICERCA_FASCIO offerte quasi buone (a s conviene, all'utente non
+    ancora, o mancano giocatori per le regole della rosa) con uno degli RICERCA_CANDIDATI elementi che valgono di più
+    all'utente per quanto costano a s, o con i crediti che mancano. Restituisce (cede_s, guadagno di s, guadagno
+    dell'utente secondo la stima pubblica) o None se s non è interessato."""
+    soglia = SOGLIA + RIALZO * rifiuti
+    elementi_u = valutata(u)
+    valori = valori_di(q, s, valutata(s) + elementi_u)
+    rosa_s = Rosa(q, s, prudenti(q, s, valori, elementi_u))
+    rosa_u = Rosa(q, u, valori)          # come s immagina il guadagno dell'utente (valuta)
+    vc_u = cs.valore_credito(u, q.par) or cs.VALORE_CREDITO
+    cassa = 0.0 if crediti(pacchetto) else cs.disponibile(s)
+    migliore = None
+    visti = set()
+
+    def esamina(cede, mio, pub):
+        """Tiene la migliore offerta buona; restituisce l'offerta se è quasi buona (da allargare)."""
+        nonlocal migliore
+        if mio < soglia or (migliore is not None and mio <= migliore[1]):
+            return None
+        if (pub >= SOGLIA_UTENTE - EPS and not ostacoli(q, u, s, pacchetto, cede) and regge(q, s, cede, pacchetto)
+                and guadagno(rosa_u, pacchetto, cede)[0] <= mio):
+            migliore = (cede, mio, pub)
+            return None
+        return cede, mio, pub
+
+    def prova(cede):
+        if cede is None or frozenset(x.id for x in cede) in visti:
+            return None
+        visti.add(frozenset(x.id for x in cede))
+        mio = guadagno(rosa_s, cede, pacchetto)[0]
+        if mio < soglia:
+            return None
+        return esamina(cede, mio, guadagno(rosa_pub, pacchetto, cede)[0])
+
+    def con_soldi(cede, pub):
+        importo = arrotonda_su((SOGLIA_UTENTE - pub) / vc_u)
+        return con_crediti(cede, importo) if 0 < importo <= cassa + EPS else None
+
+    mio0 = guadagno(rosa_s, [], pacchetto)[0]
+    pub0 = guadagno(rosa_pub, pacchetto, [])[0]
+    elementi = ([g for g in s.rosa if not g.bloccato and g.contratto is not None and g.contratto.anni > 0]
+                + [x for x in offribili(q, s) if valore_scelta(q, u, x) > 0])
+    quasi, resa = [], {}
+    for x in elementi:
+        visti.add(frozenset([x.id]))
+        mio = guadagno(rosa_s, [x], pacchetto)[0]
+        pub = guadagno(rosa_pub, pacchetto, [x])[0]
+        resa[x.id] = (pub - pub0) - (mio0 - mio)
+        z = esamina([x], mio, pub)
+        if z is not None:
+            quasi.append(z)
+    soldi = con_soldi([], pub0)
+    if soldi is not None:
+        prova(soldi)
+    candidati = sorted(elementi, key=lambda x: (-resa[x.id], x.id))[:RICERCA_CANDIDATI]
+    for giro in range(RICERCA_GIRI):
+        fascio = sorted(quasi, key=lambda z: (-z[2], -z[1], sorted(x.id for x in z[0])))[:RICERCA_FASCIO]
+        quasi = []
+        for cede, _, pub in fascio:
+            if pub < SOGLIA_UTENTE:
+                prova(con_soldi(cede, pub))
+            if giro == RICERCA_GIRI - 1:
+                continue
+            for x in candidati:
+                nuovo = cede + [x]
+                if (x in cede or len(giocatori(nuovo)) > MASSIMO_PER_PARTE
+                        or len(scelte_in(nuovo)) > MASSIMO_SCELTE):
+                    continue
+                z = prova(nuovo)
+                if z is not None:
+                    quasi.append(z)
+    return migliore
+
+
+def offerte(q, u, pacchetto, squadre, finestra, nome=None):
+    """LEG168 (DEC65): ricerca di scambi. L'utente mette sul mercato un pacchetto (giocatori, scelte); ogni club del
+    computer interessato risponde con la sua offerta (offerta_per). Non conta come proposta né come rifiuto.
+    Restituisce [(club, cede_club, guadagno del club, guadagno dell'utente secondo la stima pubblica)], dalla
+    migliore per l'utente."""
+    problemi = problemi_pacchetto(q, u, pacchetto, nome)
+    if problemi:
+        raise ValueError("; ".join(problemi))
+    altri = [s for s in squadre if s is not u and not s.utente]
+    pubblici = {g.id: stima_pubblica(q, u, g) for s in [u] + altri for g in valutata(s)}
+    rosa_pub = Rosa(q, u, pubblici)      # una sola per tutti i club: le rotazioni già fatte si riusano
+    esito = []
+    for s in altri:
+        o = offerta_per(q, u, s, pacchetto, rosa_pub, finestra.rifiuti.get(s.numero, 0))
+        if o is not None:
+            esito.append((s, *o))
+    esito.sort(key=lambda z: (-z[3], -z[2], z[0].numero))
+    return esito

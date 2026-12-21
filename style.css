@@ -232,6 +232,8 @@ body:not(:has(#schede:not([hidden]))) main { padding-bottom: 28px; }
   border: 1px solid var(--bordo-forte); background: var(--carta); color: var(--testo); cursor: pointer;
   display: flex; align-items: center; justify-content: center;
 }
+/* il titolo arriva almeno al fondo della freccia e della croce (34px), così il testo sotto non ci gira intorno */
+#foglio-contenuto > h2:first-child { min-height: 24px; }
 
 /* la conferma: una carta in evidenza al centro, sopra ai fogli (sotto all'attesa e agli avvisi) */
 .conferma {
@@ -510,6 +512,10 @@ button.voce[disabled] { opacity: 0.5; cursor: default; }
 .risposta-scambio h3 { margin-top: 0; }
 .differenze { margin: 6px 0 8px; padding-left: 20px; }
 .differenze li { margin: 3px 0; }
+/* DEC65: cerca offerte */
+.offerta h3 { display: flex; align-items: center; gap: 8px; margin-top: 0; }
+.offerta .elemento { display: flex; flex-direction: column; margin: 2px 0 8px; overflow-wrap: anywhere; }
+.offerta .elemento .link { align-self: flex-start; text-align: left; font-weight: 700; }
 /* DEC53: rinnovi, i tuoi in scadenza */
 .con-bottoni > .scadenza { margin: 0 0 6px; }
 

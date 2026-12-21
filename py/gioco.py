@@ -1016,6 +1016,26 @@ class Carriera:
         return {"risposta_scambio": {"accettato": accetta, "motivo": motivo,
                                      "controproposta": {"dai": contro[0], "ricevi": contro[1]} if contro else None}}
 
+    def cerca_offerte(self, dai=()):
+        """LEG168 (DEC65): ricerca di scambi. L'utente mette sul mercato giocatori e scelte («dai»); i club del computer
+        interessati rispondono ognuno con un'offerta, che si accetta con proponi_scambio (il club dice sì) o si
+        cambia nel foglio dello scambio. Non conta come proposta né come rifiuto. Restituisce le prime
+        sc.RICERCA_OFFERTE offerte, dalla migliore per l'utente secondo la stima pubblica, ognuna con quello che
+        cambia per lui (come anteprima_scambio), e quanti club sono interessati."""
+        self.finestra()
+        cede, dati = self.elementi(dai)
+        L, u = self.lega, self.u
+        trovate = sg.cerca_offerte(L, u, cede, dati)
+        q, impegni = sg.quadro_lettura(L), vs.impegni_scelte(self)
+        pacchetto = sg.elementi(L, u, cede, dati)
+        offerte = []
+        for numero, riceve, _, _ in trovate[:sc.RICERCA_OFFERTE]:
+            s = L.per_numero[numero]
+            effetti = vs.effetti_scambio(self, s, pacchetto, sg.elementi(L, s, *self.elementi(riceve)), q, impegni)
+            offerte.append({**effetti, "ids": riceve})
+        return {"offerte_scambio": {"dai": [x.id for x in pacchetto], "offerte": offerte, "interessati": len(trovate),
+                                    "club": len(L.squadre) - 1}}
+
     def accetta_controproposta(self, club):
         self.finestra()
         sg.accetta_controproposta(self.lega, self.u, int(club))
@@ -1200,7 +1220,8 @@ class Carriera:
                                             for p in f.ricevute],
                                "controproposte": [self.proposta(k, *v) for k, v in f.contro.items()],
                                "fatte": dict(f.proposte), "rifiuti": dict(f.rifiuti), "rialzo": sc.RIALZO,
-                               "stagione": f.meta, "fino_giornata": sg.meta(L) if f.meta else None}
+                               "stagione": f.meta, "fino_giornata": sg.meta(L) if f.meta else None,
+                               "massimi": {"giocatori": sc.MASSIMO_PER_PARTE, "scelte": sc.MASSIMO_SCELTE}}
         if self.fase in FASI_STAGIONE and st is not None and st.calendario:   # DEC54: svincolati in stagione
             esito["mercato_stagione"] = {"aperto": sg.svincolati_aperti(L),
                                          "fino_giornata": len(st.calendario) - mc.MANCANO_FIRME}
@@ -1562,9 +1583,9 @@ AZIONI = {
     "avvia_draft", "avanza_draft", "scegli_giocatore", "scelta_automatica", "completa_draft", "osserva",
     "estrai_lotteria", "mandato", "gioca", "gioca_final_eight", "continua_meta", "gioca_playoff", "priorita",
     "discorso", "scegli_intensita", "assegna_piano", "togli_piano", "piani_automatici", "continua", "nuovo_club",
-    "rinnova", "conferma_rinnovi", "taglia", "rinnova_anticipato", "proponi_scambio", "accetta_controproposta",
-    "rifiuta_controproposta", "accetta_proposta", "rifiuta_proposta", "chiudi_scambi", "offri", "ritira_offerta",
-    "chiudi_mercato", "firma_minimo", "completa_minimi", "inizia_stagione", "ritira_maglia",
+    "rinnova", "conferma_rinnovi", "taglia", "rinnova_anticipato", "proponi_scambio", "cerca_offerte",
+    "accetta_controproposta", "rifiuta_controproposta", "accetta_proposta", "rifiuta_proposta", "chiudi_scambi", "offri",
+    "ritira_offerta", "chiudi_mercato", "firma_minimo", "completa_minimi", "inizia_stagione", "ritira_maglia",
 }
 CON_AVANZAMENTO = {"gioca", "gioca_final_eight", "gioca_playoff"}
 

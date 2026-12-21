@@ -15,7 +15,9 @@ rinnovi e offerte: le funzioni dell'utente stanno nelle sezioni di ogni sistema.
 Le funzioni che riassumono la stagione (riassunto) non applicano regole. In una carriera con l'utente ogni gara lascia
 il suo dettaglio per l'app (registra_gara, DEC32); la simulazione senza utente non ne tiene.
 """
+import dataclasses
 import math
+import random
 import statistics
 
 import albo
@@ -839,6 +841,20 @@ def proponi_scambio(lega, u, numero, cede, riceve, crediti_dati=0.0, crediti_chi
     if contro is not None:
         contro = ([x.id for x in contro[0]], [x.id for x in contro[1]])
     return accetta, motivo, contro
+
+
+def cerca_offerte(lega, u, ids, crediti_dati=0.0, nome=None):
+    """LEG168 (DEC65): ricerca di scambi: le offerte dei club del computer per il pacchetto che l'utente u mette sul
+    mercato (id di giocatori e scelte, più crediti). Non conta come proposta né come rifiuto. Gli errori di stima
+    che i club non hanno ancora li estraggono da un caso a parte (dal seme della carriera, dalla stagione e dalla
+    giornata), così cercare non sposta il caso della lega; restano quelli, e la stessa ricerca dà le stesse offerte.
+    Restituisce [(numero del club, id che cede, guadagno del club, guadagno dell'utente secondo la stima
+    pubblica)]."""
+    f = finestra_aperta(lega)
+    st = lega.stagione
+    q = dataclasses.replace(quadro_di(lega), rnd=random.Random(f"{lega.seme}|ricerca|{st.numero}|{st.giornata}"))
+    esito = sc.offerte(q, u, elementi(lega, u, ids, crediti_dati), lega.squadre, f, nome)
+    return [(s.numero, [x.id for x in cede], mio, pub) for s, cede, mio, pub in esito]
 
 
 def accetta_controproposta(lega, u, numero):
