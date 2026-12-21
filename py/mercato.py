@@ -65,19 +65,18 @@ def bird(g, s):
 
 def firma(g, s, contratto):
     """Il giocatore firma con il club. Chi arriva da fuori ricomincia le stagioni di fila, tranne chi torna al club
-    con cui gli è appena scaduto il contratto. Firmato quest'estate: niente scambi fino alla prossima (LEG092)."""
+    con cui gli è appena scaduto il contratto. Si può scambiare da subito (DEC69, LEG092)."""
     if g.squadra != s.numero:
         if g.ex_squadra != s.numero:
             g.stagioni_club = 0
             um.nuovo_club(g)   # DEC45: in un club nuovo l'umore riparte da 60
         g.squadra = s.numero
         s.rosa.append(g)
-    g.contratto, g.ex_squadra, g.bloccato = contratto, None, True
+    g.contratto, g.ex_squadra = contratto, None
 
 
 def contratti_iniziali(squadre, rif, rnd):
-    """LEG083: dopo il draft iniziale stipendio di mercato e durata casuale da 1 a 4 stagioni. Non sono firme
-    estive: i giocatori si possono scambiare già a metà della prima stagione."""
+    """LEG083: dopo il draft iniziale stipendio di mercato e durata casuale da 1 a 4 stagioni."""
     for s in squadre:
         for g in s.rosa:
             anni = rnd.randint(*ct.DURATA_INIZIALE)
@@ -90,13 +89,11 @@ def calcola_tetto(squadre, modo):
 
 
 def inizio_estate(squadre, liberi):
-    """Passo 15, prima del tetto: i tagli della stagione finita non pesano più, i giocatori si possono di nuovo
-    scambiare, i contratti hanno una stagione in meno; chi è svincolato da una stagione intera non ha più un club di
-    prima."""
+    """Passo 15, prima del tetto: i tagli della stagione finita non pesano più, i contratti hanno una stagione in
+    meno; chi è svincolato da una stagione intera non ha più un club di prima."""
     for s in squadre:
         s.morto = 0.0
         for g in s.rosa:
-            g.bloccato = False
             if g.contratto is not None:
                 g.contratto.passa_stagione()
     for g in liberi:
@@ -145,7 +142,7 @@ def scadenze(squadre, liberi, modo, valore_tetto, rif, conteggi):
             conviene = s.utente or (raddoppio <= richiesta(g, rif) + EPS and regge_tassa(
                 s, modo, valore_tetto, s.monte(), s.monte() + raddoppio - k.stipendio))
             if vuole and k.esordiente and k.opzione and conviene:
-                g.contratto, g.bloccato = ct.opzione(k), True
+                g.contratto = ct.opzione(k)
                 conteggi["opzioni"] = conteggi.get("opzioni", 0) + 1
                 continue
             if vuole and k.esordiente and k.prelazione and g.eta <= ct.ETA_PRELAZIONE:
@@ -155,7 +152,6 @@ def scadenze(squadre, liberi, modo, valore_tetto, rif, conteggi):
                     anni = ct.durata(g.eta_effettiva)
                     g.contratto = ct.Contratto(stipendio=nuovo, durata=anni, anni=anni,
                                                bird=monte + nuovo > valore_tetto + EPS)
-                    g.bloccato = True
                     conteggi["prelazioni"] = conteggi.get("prelazioni", 0) + 1
                     continue
             s.rosa.remove(g)
@@ -544,7 +540,7 @@ def completa_contratti(squadre):
                 if g.ex_squadra != s.numero:
                     g.stagioni_club = 0
                 g.contratto = ct.Contratto(stipendio=ct.MINIMO, durata=1, anni=1, minimo=True)
-                g.ex_squadra, g.bloccato = None, True
+                g.ex_squadra = None
 
 
 def firma_minimo(g, s, modo, valore_tetto):

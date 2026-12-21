@@ -140,8 +140,6 @@ def breve(car, g, stat=None, s=None):
     k = g.contratto
     if k is not None:
         d.update(stipendio=round(k.stipendio, 2), anni=k.anni, esordiente=k.esordiente)
-    if g.bloccato:
-        d["bloccato"] = True
     if g.cessione and g.squadra is not None:   # DEC45: le richieste di cessione si sanno
         d["cessione"] = True
     if g.squadra == u.numero:
@@ -1575,7 +1573,7 @@ def contratti(car):
     for g in sorted(u.rosa, key=lambda g: (-(g.contratto.stipendio if g.contratto else 0.0), g.id)):
         if g.contratto is None:
             continue
-        righe.append({"id": g.id, "nome": g.nome, "eta": g.eta, "pos": g.posizione, "bloccato": g.bloccato,
+        righe.append({"id": g.id, "nome": g.nome, "eta": g.eta, "pos": g.posizione,
                       **contratto_giocatore(car, g)})
     stagioni = []
     for j in range(max([g.contratto.anni for g in u.rosa if g.contratto] + [1])):

@@ -66,7 +66,7 @@ SIGMA_POSTO = 0.2          # deviazione del posto in classifica finale, in squad
 PESO_ANNO = 0.5            # per ogni draft più in là il posto di oggi conta la metà (il resto è a caso)
 # LEG095: controproposte e proposte del computer
 MARGINE_CONTRO = 0.5       # la controproposta deve rendere al club anche questo in più
-BERSAGLI = 8               # giocatori degli altri club che il proponente considera
+BERSAGLI = 10              # giocatori degli altri club che il proponente considera (DEC69; prima 8)
 BERSAGLI_RISERVE = 2       # per club: riserve dell'altro tra i bersagli
 BERSAGLI_TITOLARI = 1      # per club: giocatori della rotazione dell'altro tra i bersagli
 MARGINE_BERSAGLIO = 1.0    # un bersaglio vale almeno tanto più del giocatore più debole del suo ruolo in rotazione
@@ -640,8 +640,6 @@ def problemi_elemento(q, s, altro, x, nome=None):
         return [f"{x.nome} non è nella rosa di {nome(s)}"]
     if x.contratto is None or x.contratto.anni <= 0:
         return [f"{x.nome} non è sotto contratto"]
-    if x.bloccato:
-        return [f"{x.nome} ha firmato quest'estate o è appena arrivato: non si può scambiare"]
     return []
 
 
@@ -755,8 +753,7 @@ def scelte_da_offrire(q, s, quante=SCELTE_IA, per=None):
 
 def esegui(a, b, cede_a, cede_b):
     """I contratti passano come sono, con le stagioni di fila (i diritti Bird passano con il giocatore); chi arriva
-    con uno scambio non si scambia fino alla prossima estate; il piano di allenamento resta al club di prima e si
-    libera."""
+    si può scambiare di nuovo da subito (DEC69); il piano di allenamento resta al club di prima e si libera."""
     for da, verso, cede in ((a, b, cede_a), (b, a, cede_b)):
         importo = crediti(cede)
         if importo:
@@ -771,7 +768,7 @@ def esegui(a, b, cede_a, cede_b):
             da.piani.pop(x.id, None)
             da.rosa.remove(x)
             verso.rosa.append(x)
-            x.squadra, x.bloccato = verso.numero, True
+            x.squadra = verso.numero
             um.nuovo_club(x)
 
 
@@ -803,13 +800,13 @@ def proposta_del_computer(q, s, altri, esclusi=(), stima_altro=None, soglia_altr
         rot_o = basi[o.numero].base[2]
         suoi = {g.id for g, _ in rot_o.quintetto} | {g.id for g in rot_o.riserve}
         validi = sorted(((propri[g.id] - peggiore[g.ruolo], g.id, g) for g in o.rosa
-                         if not (g.bloccato or g.contratto is None or g.id in esclusi or g.ruolo not in peggiore)
+                         if not (g.contratto is None or g.id in esclusi or g.ruolo not in peggiore)
                          and propri[g.id] - peggiore[g.ruolo] >= MARGINE_BERSAGLIO), key=lambda x: (-x[0], x[1]))
         riserve_o = [x for x in validi if x[2].id not in suoi][:BERSAGLI_RISERVE]
         titolari_o = [x for x in validi if x[2].id in suoi][:BERSAGLI_TITOLARI]
         bersagli += [(d, gid, g, o) for d, gid, g in riserve_o + titolari_o]
     bersagli.sort(key=lambda x: (-x[0], x[1]))
-    cedibili = [g for g in s.rosa if not g.bloccato and g.contratto is not None]
+    cedibili = [g for g in s.rosa if g.contratto is not None]
     riserve = sorted((g for g in cedibili if g.id not in in_rot), key=lambda g: (-valori[g.id], g.id))[:CEDIBILI_IA]
     cassa_s = cs.disponibile(s)
     scelte_s = scelte_da_offrire(q, s)
@@ -977,7 +974,7 @@ def controproposta(q, s, u, cede_u, cede_s, rifiuti):
     varianti = []
     if len(giocatori(cede_u)) < MASSIMO_PER_PARTE:
         varianti += [(cede_u + [g], cede_s) for g in u.rosa
-                     if g not in cede_u and not g.bloccato and g.contratto is not None]
+                     if g not in cede_u and g.contratto is not None]
     if len(scelte_in(cede_u)) < MASSIMO_SCELTE:
         varianti += [(cede_u + [x], cede_s) for x in scelte_da_offrire(q, u, MASSIMO_SCELTE * 2, per=s)
                      if x not in cede_u]
@@ -1101,7 +1098,7 @@ def offerta_per(q, u, s, pacchetto, rosa_pub, rifiuti=0):
 
     mio0 = guadagno(rosa_s, [], pacchetto)[0]
     pub0 = guadagno(rosa_pub, pacchetto, [])[0]
-    elementi = ([g for g in s.rosa if not g.bloccato and g.contratto is not None and g.contratto.anni > 0]
+    elementi = ([g for g in s.rosa if g.contratto is not None and g.contratto.anni > 0]
                 + [x for x in offribili(q, s) if valore_scelta(q, u, x) > 0])
     quasi, resa = [], {}
     for x in elementi:

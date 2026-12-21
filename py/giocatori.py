@@ -93,7 +93,6 @@ class Giocatore:
     contratto: object = None      # contratti.Contratto; None per svincolati e riserva (LEG083)
     stagioni_club: int = 0        # stagioni di fila nel club, anche dopo uno scambio (diritti Bird, LEG085)
     ex_squadra: int | None = None   # club con cui gli è scaduto il contratto quest'estate (LEG084, LEG088)
-    bloccato: bool = False        # firmato quest'estate o arrivato con uno scambio: non si scambia (LEG092)
     rinnovo_stagione: int = 0     # stagione dell'ultimo rinnovo anticipato dell'utente (LEG087)
     capacita: dict = field(default_factory=dict)   # CAP001-CAP040 al livello del catalogo
     salute: sl.Salute = field(default_factory=sl.Salute)             # condizione, infortuni, ritmo (LEG053-LEG059)

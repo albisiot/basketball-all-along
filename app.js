@@ -725,7 +725,6 @@ function voceGiocatore(g, destra = null, nota = "") {
     g.offerta != null && `<span class="etichetta verde">offerta ${cr(g.offerta)}${g.anni_offerta ? ` per ${stagioni(g.anni_offerta)}` : ""}</span>`,
     g.bird && `<span class="etichetta">diritti Bird</span>`,
     g.ex && `<span class="etichetta gialla">tuo ex</span>`,
-    g.bloccato && `<span class="etichetta">appena arrivato</span>`,
     g.cessione ? `<span class="etichetta rossa">chiede la cessione</span>` : g.umore != null && g.umore < 40 && `<span class="etichetta gialla">scontento</span>`,
     g.potenziale && `<span class="etichetta verde">BOOM ${g.potenziale.boom}%</span><span class="etichetta rossa">BUST ${g.potenziale.bust}%</span>`,
   ].filter(Boolean).join("");
@@ -1607,7 +1606,7 @@ function azioniGiocatore(g) {
       : `<p class="tenue piccolo">Rinnovo anticipato: ${esc(x.motivo)}</p>`);
   }
   // DEC65: con la finestra degli scambi aperta, un tuo giocatore si mette sul mercato dalla sua scheda
-  if (stato.scambi && g.club === stato.club.numero && !g.bloccato && g.contratto) {
+  if (stato.scambi && g.club === stato.club.numero && g.contratto) {
     parti.push(`<button class="bottone secondario" data-azione="cerca-offerte" data-id="${esc(g.id)}">Cerca offerte</button>`);
   }
   if (a.includes("taglia")) parti.push(`<button class="bottone secondario pericolo" data-azione="taglia" data-id="${esc(g.id)}" data-nome="${esc(g.nome)}">Taglia</button>`);
@@ -2307,9 +2306,9 @@ function cambiaClubScambio(club) {
 
 function voceScambio(g, lato, scelti = scambio[lato], azione = "scambio-tocca") {
   const scelto = scelti.includes(g.id);
-  return `<button class="voce ${scelto ? "scelta" : ""}" data-azione="${azione}" data-lato="${lato}" data-id="${esc(g.id)}" ${g.bloccato ? "disabled" : ""}>${posB(g.pos)}
+  return `<button class="voce ${scelto ? "scelta" : ""}" data-azione="${azione}" data-lato="${lato}" data-id="${esc(g.id)}">${posB(g.pos)}
     <div class="corpo"><div class="nome">${scelto ? "✓ " : ""}${esc(g.nome)} ${fasciaB(g.fascia)}</div>
-      <div class="dett">${g.eta} anni · ${cr(g.stipendio)} × ${g.anni}${g.bloccato ? " · appena arrivato: non si scambia" : ""}</div></div>
+      <div class="dett">${g.eta} anni · ${cr(g.stipendio)} × ${g.anni}</div></div>
     <div class="valore">${g.min}–${g.max}<small>stima</small></div></button>`;
 }
 
@@ -3219,7 +3218,7 @@ async function caricaMercato() {
     if (mia !== richiestaMercato || !el) return;
     const righe = r.giocatori.map((g) => {
       const prezzo = g.club ? ` · ${cr(g.stipendio)} × ${g.anni}` : ` · svincolato, chiede ${cr(g.prezzo)}`;
-      const tratta = r.finestra && g.club && !g.bloccato
+      const tratta = r.finestra && g.club
         ? `<div class="bottoni"><button class="bottone piccolo secondario" data-azione="tratta" data-club="${g.club}" data-id="${esc(g.id)}">Tratta</button></div>` : "";
       return `<div class="con-bottoni">${voceGiocatore(g, null, prezzo)}${tratta}</div>`;
     });
