@@ -433,6 +433,54 @@ def svincolati(squadre, liberi, modo, valore_tetto, rif, rnd, conteggi):
     return [g for g in liberi if g.id not in firmati] + tagliati
 
 
+def posto_in_coda(liberi, g, offerte_utente):
+    """LEG088, LEG169: il posto di g nella sessione degli svincolati (da 1): prima i 150 migliori per stima pubblica,
+    poi, nello stesso ordine, quelli più in basso a cui l'utente ha fatto un'offerta; None se la sessione non lo
+    guarda."""
+    chiave = (-club.stima_pubblica(g), g.id)
+    prima = [x for x in liberi if (-club.stima_pubblica(x), x.id) < chiave]
+    if len(prima) < CONSIDERATI:
+        return len(prima) + 1
+    if g.id not in offerte_utente:
+        return None
+    ordine = sorted(prima, key=lambda x: (-club.stima_pubblica(x), x.id))
+    return CONSIDERATI + sum(1 for x in ordine[CONSIDERATI:] if x.id in offerte_utente) + 1
+
+
+def offerte_di_oggi(squadre, g, modo, valore_tetto, rif, rnd):
+    """LEG169 (DEC68): le offerte che lo svincolato g avrebbe se la sessione (LEG088) si chiudesse adesso e
+    toccasse a lui, con le rose e il monte di oggi: per ogni club che gliela fa (quella del computer, o quella che
+    l'utente gli ha fatto se è ancora possibile) stipendio, stagioni, il ruolo che avrebbe secondo le stime del club
+    (titolare, in rotazione o riserva), se il club taglierebbe qualcuno per fargli posto e quanto gli piace, senza la
+    parte di caso; dalla preferita. Non firma e non taglia nessuno; le stime che i club estraggono qui per la prima
+    volta le tiene da parte chi chiama (le letture non cambiano la carriera, DEC32)."""
+    stati = {s.numero: _Club(s, rnd) for s in squadre}
+    media = statistics.fmean(x.forza for x in stati.values())
+    senza_tetto = math.isinf(valore_tetto)
+    rich = richiesta(g, rif)
+    esito = []
+    for s in squadre:
+        stato = stati[s.numero]
+        o = (offerta_utente(stato, g, modo, valore_tetto) if s.utente
+             else offerta_computer(stato, g, rich, modo, valore_tetto, {}))
+        if o is None:
+            continue
+        offerta, titolare, margine, taglio, _ = o
+        fedele = um.fedelta(g.umore) if g.ex_squadra == s.numero else 0.0   # DEC45, LEG153
+        if fedele is None:
+            continue
+        entra = ruolo_promesso(stato, g, club.stima_attuale(s, g, rnd))[0]
+        esito.append({"squadra": s, "stipendio": offerta,
+                      "anni": s.durate.get(g.id, ct.durata(g.eta_effettiva)) if s.utente else ct.durata(g.eta_effettiva),
+                      "ruolo": "titolare" if titolare else "rotazione" if entra else "riserva",
+                      "taglio": taglio, "ex": g.ex_squadra == s.numero,
+                      "utilita": preferenza(offerta, rich, titolare, margine, fedele, stato.forza - media, 0.0,
+                                            senza_tetto)})
+    # a parità di utilità vince il club con il numero più basso, come nella sessione
+    esito.sort(key=lambda x: (-x["utilita"], x["squadra"].numero))
+    return esito
+
+
 def richiesta_stagione(g, rif, rifiuti):
     """DEC54, LEG160: in stagione lo svincolato chiede lo stipendio di mercato, 5% in più per ogni offerta che ha già
     rifiutato in questa stagione."""

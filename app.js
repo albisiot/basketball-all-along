@@ -1757,6 +1757,51 @@ function cartaStatistiche(g) {
     ${righeCarriera.length ? `<p class="tenue piccolo">Carriera nella lega</p>${tabellaStatistiche(righeCarriera)}` : ""}</div>`;
 }
 
+// DEC66: le cifre della stagione in cima alla scheda, grandi: la regular season in corso o, se non ha ancora giocato,
+// l'ultima stagione giocata nella lega
+const VOCI_IN_ALTO = [["punti", (r) => num(r.punti)], ["rimbalzi", (r) => num(r.rimbalzi)], ["assist", (r) => num(r.assist)],
+  ["valutazione", (r) => num(r.valutazione)], ["minuti", (r) => num(r.minuti)], ["partite", (r) => r.partite]];
+function statisticheInAlto(g) {
+  const ora = (g.statistiche || {}).regular;
+  const ultima = (g.carriera || []).filter((x) => x.regular).slice(-1)[0];
+  const [titolo, dett, r] = ora ? [`Stagione ${g.stagione_statistiche}`, "regular season, a partita", ora]
+    : ultima ? [`Stagione ${ultima.stagione}`, `${ultima.club}, regular season, a partita`, ultima.regular] : [];
+  if (!r) return "";
+  return `<div class="carta in-alto"><h3>${esc(titolo)} <span class="tenue piccolo">${esc(dett)}</span></h3>
+    <div class="cifre tre">${VOCI_IN_ALTO.map(([n, f]) => cifra(n, f(r))).join("")}</div></div>`;
+}
+
+// DEC68: d'estate, le offerte che lo svincolato avrebbe se il mercato chiudesse adesso, dalla preferita
+const RUOLI_OFFERTA = { titolare: "titolare", rotazione: "in rotazione", riserva: "riserva" };
+function cartaOfferteOggi(g) {
+  const o = g.offerte_oggi;
+  if (!o) return "";
+  const righe = o.offerte.map((r, i) => {
+    const etichette = [i === 0 && '<span class="etichetta verde">la preferita</span>', r.tua && '<span class="etichetta">la tua</span>',
+      r.ex && '<span class="etichetta">il suo club di prima</span>'].filter(Boolean).join("");
+    return `<div class="voce ${r.tua ? "mia" : ""}">${mini(r.club)}<div class="corpo"><div class="nome">${esc(r.club.nome)}</div>
+      <div class="dett">${RUOLI_OFFERTA[r.ruolo]}${r.taglio ? ` · taglierebbe ${esc(r.taglio)}` : ""}</div>
+      ${etichette ? `<div class="etichette">${etichette}</div>` : ""}</div>
+      <div class="valore">${cr(r.stipendio)}<small>× ${stagioni(r.anni)}</small></div></div>`;
+  });
+  const quante = o.offerte.length === 1 ? "un'offerta" : `${o.offerte.length} offerte`;
+  const sopra = !o.offerte.length ? "<p>Oggi nessun club gli farebbe un'offerta.</p>"
+    : o.considerato ? `<p class="tenue piccolo">Se il mercato chiudesse adesso: ${quante}, dalla preferita.
+      Sceglie i soldi, ma anche dove giocherebbe titolare, la squadra più forte e il club di prima.</p>`
+    : `<p class="tenue piccolo">Oggi i club del computer non lo guardano: guardano i 150 svincolati migliori. Se gli fai un'offerta lo guardano
+      anche loro, e queste sarebbero le loro offerte (${quante}), dalla preferita.</p>`;
+  // il posto nella sessione: più è in basso, più i club avranno già firmato i migliori e finito spazio e posti
+  const coda = o.posto == null || !o.offerte.length ? ""
+    : o.posto === 1 ? "<p class=\"piccolo\">È il primo svincolato della sessione: i club decidono per lui prima che per tutti gli altri.</p>"
+    : o.posto <= 10 ? `<p class="piccolo">È il ${o.posto}° svincolato della sessione: prima di lui ne firmano al massimo ${o.posto - 1}, quindi queste offerte sono vicine a quelle che avrà.</p>`
+    : `<p class="piccolo"><b>È il ${o.posto}° svincolato della sessione</b>: prima di lui possono firmare ${o.posto - 1} giocatori migliori, e i club che li prendono finiscono
+      spazio nel tetto e posti in rosa. Più è in basso, più queste offerte possono sparire.</p>`;
+  const note = [o.tua_non_vale && "La tua offerta oggi non vale: non c'è posto in rosa o non entra nelle regole del tetto.",
+    o.offerte.length && "Alla chiusura i club firmano prima i giocatori migliori e conta anche un po' di caso: le offerte possono cambiare."].filter(Boolean);
+  return `<div class="carta"><h3>Offerte di oggi</h3>${sopra}${coda}${righe.length ? `<div class="lista">${aPezzi(righe, 5)}</div>` : ""}
+    ${note.map((x) => `<p class="tenue piccolo">${x}</p>`).join("")}</div>`;
+}
+
 function htmlGiocatore(g) {
   const info = g.info || {};
   const fisico = [info.altezza && `${info.altezza} cm`, info.peso && `${info.peso} kg`, info.mano && `mano ${info.mano}`].filter(Boolean).join(" · ");
@@ -1782,7 +1827,7 @@ function htmlGiocatore(g) {
       <div class="bottoni"><button class="bottone secondario piccolo" data-azione="confronta" data-id="${esc(g.id)}" data-nome="${esc(g.nome)}">Confronta con…</button></div></div>
     <div class="stima-grande"><b>${g.min}–${g.max}</b><span>la tua stima</span></div>
     <div class="conoscenza"><span>Conoscenza ${g.conoscenza}</span><div class="barra"><div style="width:${g.conoscenza}%"></div></div></div>
-    ${salute}${azioniGiocatore(g)}
+    ${statisticheInAlto(g)}${salute}${azioniGiocatore(g)}${cartaOfferteOggi(g)}
     ${p ? `<div class="carta"><h3>Potenziale</h3><div class="cifre">${cifra("minimo", p.minimo)}${cifra("massimo", p.massimo)}${cifra("BOOM", `${p.boom}%`)}${cifra("BUST", `${p.bust}%`)}</div>
       <p class="tenue piccolo">Il picco che può raggiungere, come lo vedi tu. BOOM: probabilità di avvicinarsi al massimo; BUST: di restare vicino al minimo. Dove arriva davvero dipende anche da quanto e come gioca fino a 25 anni.</p></div>` : ""}
     ${f ? `<div class="carta"><h3>Tra 3 stagioni</h3><div class="cifre">${cifra("prudente", f.prudente)}${cifra("probabile", f.probabile)}${cifra("ottimista", f.ottimista)}</div></div>` : ""}

@@ -11,6 +11,8 @@ carriera (DEC32): non estraggono dal caso della lega e non scrivono niente. Le s
 svincolati (LEG097) partono da queste stime, non dal valore vero.
 """
 import bisect
+import collections
+import contextlib
 import math
 import random
 import unicodedata
@@ -46,6 +48,7 @@ INFORTUNI_TENUTI = 12         # scheda: infortuni della carriera nella lega
 STAGIONI_FUTURO = 3
 INCERTEZZA_FUTURO = 0.3       # crescita e declino ±30%, meno con il rapporto sullo sviluppo dell'osservatore
 SIMILI_VICINI = 40            # LEG099: «Simile a» sceglie tra i 40 giocatori veri della posizione più vicini al livello
+PREFISSO_NBA = "N-"           # DEC67: «Simile a» solo tra chi ha giocato nella NBA (id N-<ID NBA>, SPECIFICA, sezione 1)
 VOCI_LEADER = {"punti": ("punti",), "rimbalzi": ("rimbalzi_offensivi", "rimbalzi_difensivi"), "assist": ("assist",),
                "recuperi": ("recuperi",), "stoppate": ("stoppate",), "valutazione": ("valutazione",)}
 # LEG098: rapporto dell'analista
@@ -230,13 +233,14 @@ def potenziale(car, g, errore):
 
 def indice_simili(car):
     """LEG099: quello che serve a «Simile a», una volta per lettura: il catalogo vero (nelle carriere inventate quello
-    tenuto in Dati.veri), per posizione i suoi giocatori ordinati per livello, i pesi delle aree divisi per la somma e i
-    profili già calcolati."""
+    tenuto in Dati.veri), per posizione i suoi giocatori che hanno giocato nella NBA (DEC67) ordinati per livello, i
+    pesi delle aree divisi per la somma e i profili già calcolati."""
     dati = car.lega.dati
     veri = dati.veri if dati.veri is not None else dati
     per_posizione = {p: [] for p in c.POSIZIONI}
     for i, s in veri.giocatori.items():
-        per_posizione[s["posizione"]].append((s["livello"], i))
+        if i.startswith(PREFISSO_NBA):
+            per_posizione[s["posizione"]].append((s["livello"], i))
     for elenco in per_posizione.values():
         elenco.sort()
     pesi = {p: [(a, w[p] / sum(x[p] for x in dati.pesi_aree.values())) for a, w in dati.pesi_aree.items()]
@@ -251,9 +255,10 @@ def profilo(aree_giocatore, pesi):
 
 
 def simile(car, g, valore, indice=None):
-    """LEG099: il giocatore vero più simile a quello che l'utente sa di g. Tra i 40 della stessa posizione con il
-    livello più vicino alla sua stima al picco (stima + crescita che manca + declino già avvenuto), quello con il
-    profilo delle aree (come le vede l'utente) più simile; mai g stesso. {id, nome}."""
+    """LEG099: il giocatore vero più simile a quello che l'utente sa di g, tra quelli che hanno giocato nella NBA
+    (DEC67). Tra i 40 della stessa posizione con il livello più vicino alla sua stima al picco (stima + crescita che
+    manca + declino già avvenuto), quello con il profilo delle aree (come le vede l'utente) più simile; mai g stesso.
+    {id, nome}."""
     indice = indice or indice_simili(car)
     catalogo, pesi, profili = indice["catalogo"], indice["pesi"][g.posizione], indice["profili"]
     livello = valore + g.deficit + g.declino
@@ -333,6 +338,42 @@ def svincolato(car, g, valore):
     if g.ex_squadra == u.numero and um.fedelta(g.umore) != 1.0:   # DEC45, LEG153
         d["scontento"] = "rifiuta" if um.rifiuta(g.umore) else "freddo"
     return d
+
+
+@contextlib.contextmanager
+def stime_da_parte(squadre):
+    """DEC32: le stime che i club estraggono qui per la prima volta (errori di conoscenza e di giudizio) restano in
+    uno strato a parte, buttato alla fine: la lettura non cambia la carriera."""
+    salvati = []
+    for s in squadre:
+        for o, nome in ((s.conoscenza, "scarti"), (s.direttore, "giudizi")):
+            if o is not None:
+                salvati.append((o, nome, getattr(o, nome)))
+                setattr(o, nome, collections.ChainMap({}, getattr(o, nome)))
+    try:
+        yield
+    finally:
+        for o, nome, v in salvati:
+            setattr(o, nome, v)
+
+
+def offerte_oggi(car, g):
+    """LEG169 (DEC68): nel mercato d'estate, le offerte che lo svincolato avrebbe se la sessione si chiudesse adesso,
+    dalla preferita (senza la parte di caso), con la tua se gliene hai fatta una, e il suo posto nella sessione (None
+    se i club del computer non lo guardano: guardano i 150 migliori per stima pubblica e chi ha un'offerta tua). Gli
+    errori di stima che un club non ha ancora vengono da un caso a parte (seme della carriera, stagione, giocatore)."""
+    L, u = car.lega, car.u
+    cx = L.contesto
+    rnd = random.Random(f"{L.seme}|offerte|{L.stagione.numero}|{g.id}")
+    with stime_da_parte(L.squadre):
+        offerte = mc.offerte_di_oggi(L.squadre, g, L.regole.tetto, cx.tetto, cx.riferimento, rnd)
+    righe = [{"club": car.club(x["squadra"]), "stipendio": round(x["stipendio"], 2), "anni": x["anni"],
+              "ruolo": x["ruolo"], "tua": x["squadra"].utente, "ex": x["ex"],
+              "taglio": x["taglio"].nome if x["taglio"] is not None else None} for x in offerte]
+    tua = u.offerte.get(g.id)
+    posto = mc.posto_in_coda(L.liberi, g, u.offerte)
+    return {"offerte": righe, "posto": posto, "considerato": posto is not None,
+            "tua_non_vale": tua is not None and not any(r["tua"] for r in righe)}
 
 
 # ---------------------------------------------------------------- DEC53: rinnovi più chiari
@@ -536,6 +577,7 @@ def scheda(car, id):
               "tre_allenato": round(sum(g.allenate.values()), 1), "aree": aree(g, errore),
               "contratto": contratto_giocatore(car, g) if g.contratto is not None else None,
               "intesa": intesa(car, g), "statistiche": statistiche_giocatore(car, g),
+              "stagione_statistiche": L.stagione.numero if L.stagione is not None else None,   # DEC66
               "carriera": carriera_giocatore(car, g), "infortuni": infortuni_giocatore(car, g),
               "andamento": andamento_giocatore(car, g)})
     if mio:
@@ -560,6 +602,8 @@ def scheda(car, id):
         d["tendenze"] = {k: round(v) for k, v in g.tendenze_attuali().items()}
     if g.squadra is None and not g.ritirato and mercato_aperto(car):
         d["svincolato"] = svincolato(car, g, valore)
+        if car.fase == "svincolati":   # DEC68: d'estate, le offerte che avrebbe oggi
+            d["offerte_oggi"] = offerte_oggi(car, g)
     if car.fase in FASI_DRAFT:
         dr = draft_in_corso(car)
         if dr is not None and not dr.finito and car.tocca_utente(dr):
