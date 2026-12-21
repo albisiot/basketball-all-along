@@ -6,6 +6,7 @@ ingaggi, tetto) e restituiscono numeri o contratti. Il controllo del tetto è un
 `scambio_ammesso` per gli scambi) e conosce diritti Bird, contratti al minimo, scelte del draft e completamento delle
 rose (DEC04: nel calcio le funzioni del tetto erano due e non sapevano delle eccezioni).
 """
+import itertools
 import math
 from dataclasses import dataclass
 
@@ -32,6 +33,7 @@ TETTI = {NBA: 1.00, STRETTO: 1.00, NORMALE: 1.03, LARGO: 1.15, NESSUNO: math.inf
 BIRD_STAGIONI = 2             # diritti Bird: in rosa da almeno 2 stagioni di fila (passano con lo scambio)
 SCAMBIO_QUOTA = 1.25          # NBA leggero, sopra il tetto dopo uno scambio: si riceve al massimo il 125%...
 SCAMBIO_AGGIUNTA = 0.5        # ...degli stipendi ceduti + 0,5
+SOMMA_GIORNI = 60             # LEG170, DEC70: chi arriva con uno scambio sopra il tetto per tanti giorni non si somma
 BIRD, AL_MINIMO, DRAFT, COMPLETAMENTO = "bird", "minimo", "draft", "completamento"   # eccezioni al tetto
 # LEG086: tassa di lusso (solo NBA leggero)
 SOGLIA_TASSA = 1.15           # soglia = tetto × 1,15
@@ -135,5 +137,21 @@ def scambio_ammesso(modo, valore_tetto, prima, ceduti, ricevuti):
     if modo == NESSUNO or dopo <= valore_tetto + EPS:
         return True
     if modo == NBA:
-        return ricevuti <= SCAMBIO_QUOTA * ceduti + SCAMBIO_AGGIUNTA + EPS
+        return ricevuti <= massimo_ricevuto(ceduti) + EPS
     return dopo <= prima + EPS
+
+
+def massimo_ricevuto(ceduti):
+    """LEG085: con NBA leggero, sopra il tetto, gli stipendi che si possono ricevere per «ceduti»."""
+    return SCAMBIO_QUOTA * ceduti + SCAMBIO_AGGIUNTA
+
+
+def ammesso_senza_somma(sommabili, soli, ricevuti):
+    """LEG170, DEC70: lo scambio di un club sopra il tetto regge senza sommare gli stipendi «soli» (di chi è appena
+    arrivato con uno scambio) agli altri? Gli stipendi ricevuti si dividono tra i ceduti: ognuno va con l'insieme dei
+    «sommabili» o con uno dei «soli», e ogni gruppo rispetta il 125% + 0,5 per conto suo. I giocatori sono al massimo
+    3 per parte: si provano tutte le divisioni."""
+    limiti = [massimo_ricevuto(sum(sommabili))] + [massimo_ricevuto(x) for x in soli]
+    return any(all(sum(x for x, j in zip(ricevuti, gruppi) if j == k) <= limite + EPS
+                   for k, limite in enumerate(limiti))
+               for gruppi in itertools.product(range(len(limiti)), repeat=len(ricevuti)))

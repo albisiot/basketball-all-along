@@ -112,6 +112,7 @@ class Giocatore:
     cessione: bool = False        # ha chiesto la cessione (LEG152)
     giornate_scontento: int = 0   # giornate di fila sotto 32 (LEG152)
     cause: tuple = ()             # le cause dell'ultimo bersaglio: minuti, risultati, contratto, tecnico
+    somma_dal: object = None      # LEG170: giorno (LEG156) da cui negli scambi il suo stipendio si somma agli altri
 
     @property
     def ruolo(self):

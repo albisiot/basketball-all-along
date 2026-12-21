@@ -19,6 +19,7 @@ import dataclasses
 import math
 import random
 import statistics
+from datetime import timedelta
 
 import albo
 import allenamento as al
@@ -609,6 +610,30 @@ def quadro_scambi(lega, meta):
     return quadro_scelte(lega, classifica, frazione, inserimento=inserimento, assenze=assenze, meta=meta)
 
 
+def data_di_oggi(lega):
+    """LEG156, DEC70: il giorno a cui è arrivata la stagione: l'inizio dell'andata prima della prima giornata, poi il
+    giorno dell'ultima giornata giocata; dopo la coppa, a metà stagione, l'ultimo giorno prima del ritorno (quando si
+    chiudono gli scambi). None in estate, che nel calendario non ha date."""
+    st = lega.stagione
+    passo = lega.contesto.passo
+    if st is None or not st.calendario or passo > NOMI_PASSI.index("playoff"):
+        return None
+    if st.giornata <= 0:
+        return cal.INIZIO_ANDATA
+    if passo in (NOMI_PASSI.index("meta_stagione"), NOMI_PASSI.index("ritorno")) and st.giornata <= meta(lega):
+        return cal.INIZIO_RITORNO - timedelta(days=1)
+    return cal.data_giornata(st.giornata, len(st.calendario))
+
+
+def somma_bloccata(lega, g):
+    """LEG170: a finestra aperta, da quando lo stipendio del giocatore si somma di nuovo a quello degli altri negli
+    scambi del suo club («dal 15 gennaio»); None se si somma già."""
+    st = lega.stagione
+    if g.somma_dal is None or st is None or st.finestra is None or not st.finestra.aperta:
+        return None
+    return sc.quando_somma(g) if sc.non_sommabile(quadro_lettura(lega), g) else None
+
+
 def quadro_scelte(lega, classifica=None, frazione=1.0, **altro):
     """LEG094 (DEC57): il quadro con quello che serve al valore delle scelte: posto atteso di ogni club (dalla forza
     delle rose o dalla classifica), deviazione 0,2·n·√frazione per il prossimo draft, lotteria, squadre ai playoff,
@@ -621,7 +646,7 @@ def quadro_scelte(lega, classifica=None, frazione=1.0, **altro):
                      prossimo=draft.prossimo_draft(lega.squadre), lotteria=lega.regole.lotteria,
                      qualificate=formato(lega).qualificate, play_in=formato(lega).con_play_in,
                      giri=lega.regole.giri_annuali, tutte=lega.squadre,
-                     giornata=st.giornata if st is not None else -1, **altro)
+                     giornata=st.giornata if st is not None else -1, oggi=data_di_oggi(lega), **altro)
 
 
 def quadro_lettura(lega):

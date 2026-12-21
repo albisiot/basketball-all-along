@@ -5,6 +5,8 @@ lotteria nel valore delle scelte.
 - Finestre: in estate tra draft e svincolati; in stagione da inizio stagione alla fine di metà stagione, con un
   giro di scambi tra club del computer a ogni giornata e l'ultimo a metà stagione (DEC54). L'utente propone quanto
   vuole (DEC55).
+- Con NBA leggero chi è arrivato con uno scambio in un club sopra il tetto per 60 giorni non si somma agli altri
+  ceduti (LEG170, DEC70); da solo si scambia sempre.
 - Elementi: giocatori sotto contratto, scelte del prossimo draft (club.Scelta), crediti della cassa (Crediti).
 - Il club del computer valuta lo scambio come cambiamento della propria squadra secondo il suo orizzonte, con le
   sue stime per i giocatori degli altri (club.stima) e senza errori per i propri (DEC34): forza della rotazione, un
@@ -21,6 +23,7 @@ lotteria nel valore delle scelte.
 import functools
 import math
 from dataclasses import dataclass, field
+from datetime import timedelta
 
 import calendario as cal
 import cassa as cs
@@ -117,6 +120,7 @@ class Quadro:
     assenze: dict = field(default_factory=dict)   # id → parte del resto della stagione che salterà
     meta: bool = False                            # finestra della stagione in corso (DEC54)
     giornata: int = -1                            # giornata in cui è stato preparato
+    oggi: object = None                           # LEG170: il giorno del calendario (LEG156); None in estate
     cache: dict = field(default_factory=dict, repr=False, compare=False)
 
     def __getstate__(self):
@@ -617,6 +621,8 @@ def ostacoli(q, a, b, cede_a, cede_b, nome=None):
     for s, cede, riceve in ((a, cede_a, cede_b), (b, cede_b, cede_a)):
         if not ct.scambio_ammesso(q.modo, q.tetto, s.monte(), stipendi(cede), stipendi(riceve)):
             problemi.append(f"{nome(s)} non rispetta le regole del tetto ingaggi")
+        else:
+            problemi += problemi_somma(q, s, cede, riceve, nome)
         via, arrivano = giocatori(cede), giocatori(riceve)
         dopo_rosa = len(s.rosa) - len(via) + len(arrivano)
         if dopo_rosa > c.ROSA_MASSIMA:
@@ -629,6 +635,39 @@ def ostacoli(q, a, b, cede_a, cede_b, nome=None):
             if nuova < min(c.MINIMI[r], conta) or nuova > max(c.MASSIMI[r], conta):
                 problemi.append(f"{nome(s)} esce dai limiti di ruolo ({r.lower()})")
     return problemi
+
+
+def non_sommabile(q, g):
+    """LEG170, DEC70: con NBA leggero, lo stipendio di chi è arrivato da meno di 60 giorni con uno scambio, in un club
+    sopra il tetto, non si somma a quello degli altri giocatori ceduti. Da solo il giocatore si scambia sempre."""
+    return q.modo == ct.NBA and g.somma_dal is not None and (q.oggi is None or q.oggi < g.somma_dal)
+
+
+def quando_somma(g):
+    """LEG170: da quando si somma lo stipendio di chi è arrivato con uno scambio, a parole."""
+    if g.somma_dal <= cal.INIZIO_ANDATA:
+        return "dall'inizio della stagione"
+    if g.somma_dal >= cal.INIZIO_RITORNO:   # la finestra è già chiusa
+        return "dalla prossima estate"
+    return cal.dal_giorno(g.somma_dal)
+
+
+def problemi_somma(q, s, cede, riceve, nome):
+    """LEG170: se dopo lo scambio il club s resta sopra il tetto, perché non regge senza sommare gli stipendi di chi è
+    appena arrivato (lista vuota se regge)."""
+    via = giocatori(cede)
+    soli = [g for g in via if non_sommabile(q, g)]
+    if not soli or len(via) < 2 or s.monte() - stipendi(cede) + stipendi(riceve) <= q.tetto + EPS:
+        return []
+    if ct.ammesso_senza_somma([g.contratto.stipendio for g in via if g not in soli],
+                              [g.contratto.stipendio for g in soli],
+                              [g.contratto.stipendio for g in giocatori(riceve)]):
+        return []
+    if len(soli) == 1:
+        return [f"{nome(s)} non può sommare lo stipendio di {soli[0].nome} a quello degli altri: è arrivato da poco con "
+                f"uno scambio (si somma {quando_somma(soli[0])})"]
+    return [f"{nome(s)} non può sommare gli stipendi di chi è arrivato da poco con uno scambio ("
+            + ", ".join(f"{g.nome}: {quando_somma(g)}" for g in soli) + ")"]
 
 
 def problemi_elemento(q, s, altro, x, nome=None):
@@ -751,9 +790,11 @@ def scelte_da_offrire(q, s, quante=SCELTE_IA, per=None):
     return [x for v, _, x in valori if v > 0][:quante]
 
 
-def esegui(a, b, cede_a, cede_b):
+def esegui(a, b, cede_a, cede_b, q=None):
     """I contratti passano come sono, con le stagioni di fila (i diritti Bird passano con il giocatore); chi arriva
-    si può scambiare di nuovo da subito (DEC69); il piano di allenamento resta al club di prima e si libera."""
+    si può scambiare di nuovo da subito (DEC69); il piano di allenamento resta al club di prima e si libera. Con il
+    quadro q, chi arriva in un club che resta sopra il tetto per 60 giorni non si somma agli altri (LEG170); chi arriva
+    nello spazio sotto il tetto non ha vincoli, e nemmeno quello che aveva nel club di prima."""
     for da, verso, cede in ((a, b, cede_a), (b, a, cede_b)):
         importo = crediti(cede)
         if importo:
@@ -769,7 +810,13 @@ def esegui(a, b, cede_a, cede_b):
             da.rosa.remove(x)
             verso.rosa.append(x)
             x.squadra = verso.numero
+            x.somma_dal = None
             um.nuovo_club(x)
+    if q is not None and q.modo == ct.NBA:
+        for verso, arrivati in ((a, giocatori(cede_b)), (b, giocatori(cede_a))):
+            if verso.monte() > q.tetto + EPS:
+                for g in arrivati:
+                    g.somma_dal = q.oggi + timedelta(days=ct.SOMMA_GIORNI) if q.oggi else cal.INIZIO_ANDATA
 
 
 # ---------------------------------------------------------------- proposte del computer (LEG095)
@@ -897,7 +944,7 @@ def tra_computer(q, squadre, massimo, conclusi=None, chi=None):
             if accetta:
                 prima = s.forza(), o.forza()
                 vero = guadagno_vero(q, s, o, cede_s, cede_o), guadagno_vero(q, o, s, cede_o, cede_s)
-                esegui(s, o, cede_s, cede_o)
+                esegui(s, o, cede_s, cede_o, q)
                 conclusi.update((s.numero, o.numero))
                 fatti.append({"da": s.numero, "a": o.numero, "cede_da": [x.id for x in cede_s],
                               "cede_a": [x.id for x in cede_o], "crediti": crediti(cede_s) + crediti(cede_o),
@@ -956,7 +1003,7 @@ def proponi(q, u, s, cede_u, cede_s, finestra):
     contro = None
     finestra.contro.pop(s.numero, None)
     if accetta:
-        esegui(u, s, cede_u, cede_s)
+        esegui(u, s, cede_u, cede_s, q)
     else:
         contro = controproposta(q, s, u, cede_u, cede_s, rifiuti + 1)
         finestra.rifiuti[s.numero] = rifiuti + 1
@@ -1007,7 +1054,7 @@ def accetta_controproposta(q, u, s, finestra):
     problemi = ostacoli(q, u, s, cede_u, cede_s)
     if problemi:
         raise ValueError("La controproposta non è più valida: " + "; ".join(problemi))
-    esegui(u, s, cede_u, cede_s)
+    esegui(u, s, cede_u, cede_s, q)
     finestra.esiti.append({"club": s.numero, "cede": [x.id for x in cede_u], "riceve": [x.id for x in cede_s],
                            "accettato": True, "motivo": "Controproposta accettata."})
     return cede_u, cede_s
@@ -1023,7 +1070,7 @@ def accetta_ricevuta(q, u, squadre_per_numero, finestra, indice):
     if problemi:
         raise ValueError("La proposta non è più valida: " + "; ".join(problemi))
     finestra.ricevute.pop(indice)
-    esegui(u, s, p["cede_u"], p["cede_s"])
+    esegui(u, s, p["cede_u"], p["cede_s"], q)
     finestra.esiti.append({"club": s.numero, "cede": [x.id for x in p["cede_u"]],
                            "riceve": [x.id for x in p["cede_s"]], "accettato": True,
                            "motivo": "Proposta del club accettata."})

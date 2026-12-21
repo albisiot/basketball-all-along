@@ -537,7 +537,7 @@ const AVVISO_IOS = `<div class="carta avvertenza"><h3>Aggiungi l'app alla scherm
 
 // Testi delle scelte: le regole stanno nel motore, qui solo la spiegazione per chi sceglie
 const TESTI_TETTO = {
-  "NBA leggero": "Tetto morbido: lo si supera solo per rinnovare un proprio giocatore con i diritti Bird, firmare al minimo, firmare le proprie scelte del draft, completare la rosa e fare scambi entro il 125% degli stipendi ceduti. Sopra la soglia si paga la tassa di lusso.",
+  "NBA leggero": "Tetto morbido: lo si supera solo per rinnovare un proprio giocatore con i diritti Bird, firmare al minimo, firmare le proprie scelte del draft, completare la rosa e fare scambi entro il 125% degli stipendi ceduti (per 60 giorni chi è arrivato con uno scambio non si somma agli altri). Sopra la soglia si paga la tassa di lusso.",
   Stretto: "Tetto rigido pari al monte medio della lega.",
   Normale: "Tetto rigido, un po' sopra il monte medio della lega.",
   Largo: "Tetto rigido, ben sopra il monte medio della lega.",
@@ -1672,7 +1672,8 @@ function cartaContratto(g) {
   const k = g.contratto, v = g.svincolato;
   if (k) {
     const et = etichetteContratto(k);
-    return `<div class="carta"><h3>Contratto</h3><p class="piccolo">${cr(k.stipendio)} crediti a stagione · firmato per ${stagioni(k.durata)}, ancora ${stagioni(k.anni)}</p>
+    return `<div class="carta"><h3>Contratto</h3><p class="piccolo">${cr(k.stipendio)} crediti a stagione · firmato per ${stagioni(k.durata)}, ancora ${stagioni(k.anni)}</p>${g.somma ? `
+      <p class="tenue piccolo">Arrivato da poco con uno scambio: si può scambiare, ma il suo stipendio si somma a quello di altri giocatori solo ${esc(g.somma)}.</p>` : ""}
       ${et ? `<div class="etichette">${et}</div>` : ""}</div>`;
   }
   if (v) {
@@ -2308,7 +2309,8 @@ function voceScambio(g, lato, scelti = scambio[lato], azione = "scambio-tocca") 
   const scelto = scelti.includes(g.id);
   return `<button class="voce ${scelto ? "scelta" : ""}" data-azione="${azione}" data-lato="${lato}" data-id="${esc(g.id)}">${posB(g.pos)}
     <div class="corpo"><div class="nome">${scelto ? "✓ " : ""}${esc(g.nome)} ${fasciaB(g.fascia)}</div>
-      <div class="dett">${g.eta} anni · ${cr(g.stipendio)} × ${g.anni}</div></div>
+      <div class="dett">${g.eta} anni · ${cr(g.stipendio)} × ${g.anni}</div>${g.somma ? `
+      <div class="dett">Stipendio sommabile ${esc(g.somma)}</div>` : ""}</div>
     <div class="valore">${g.min}–${g.max}<small>stima</small></div></button>`;
 }
 

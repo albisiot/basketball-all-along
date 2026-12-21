@@ -70,7 +70,7 @@ def firma(g, s, contratto):
         if g.ex_squadra != s.numero:
             g.stagioni_club = 0
             um.nuovo_club(g)   # DEC45: in un club nuovo l'umore riparte da 60
-        g.squadra = s.numero
+        g.squadra, g.somma_dal = s.numero, None   # LEG170: vale solo per chi arriva con uno scambio
         s.rosa.append(g)
     g.contratto, g.ex_squadra = contratto, None
 
@@ -90,10 +90,12 @@ def calcola_tetto(squadre, modo):
 
 def inizio_estate(squadre, liberi):
     """Passo 15, prima del tetto: i tagli della stagione finita non pesano più, i contratti hanno una stagione in
-    meno; chi è svincolato da una stagione intera non ha più un club di prima."""
+    meno; chi è svincolato da una stagione intera non ha più un club di prima. Chi è arrivato con uno scambio nella
+    stagione finita si somma di nuovo (LEG170)."""
     for s in squadre:
         s.morto = 0.0
         for g in s.rosa:
+            g.somma_dal = None
             if g.contratto is not None:
                 g.contratto.passa_stagione()
     for g in liberi:

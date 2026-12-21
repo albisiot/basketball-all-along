@@ -132,19 +132,27 @@ def formato(squadre, playoff=0, con_play_in=True):
     return Formato(base.coppa, base.squadre_coppa, n, bool(con_play_in))
 
 
-# LEG156: date del calendario (DEC46). Servono solo per mostrare le gare e per «gioca fino a una data»: il motore gioca
-# a giornate. Ogni stagione ha le stesse date, quelle di una stagione di riferimento (2025-26, senza l'anno): andata
-# dal martedì 21 ottobre alla domenica 11 gennaio e ritorno dal giovedì 22 gennaio alla domenica 12 aprile, con le
-# giornate sparse in modo uniforme in ogni girone; la coppa di metà stagione tra i due gironi (quarti giovedì 15
-# gennaio, semifinali sabato 17, finale domenica 18; la Final Four solo le ultime due); il play-in martedì 14 aprile
-# (le prime due gare) e venerdì 17 (l'ultima); i playoff dalla domenica 19 aprile, una gara ogni 2 giorni e un turno
-# ogni 16 (c'è posto per le 7 gare).
+# LEG156: date del calendario (DEC46). Servono solo per mostrare le gare, per «gioca fino a una data» e per i 60 giorni
+# della somma degli stipendi (LEG170): il motore gioca a giornate. Ogni stagione ha le stesse date, quelle di una
+# stagione di riferimento (2025-26, senza l'anno): andata dal martedì 21 ottobre alla domenica 11 gennaio e ritorno dal
+# giovedì 22 gennaio alla domenica 12 aprile, con le giornate sparse in modo uniforme in ogni girone; la coppa di metà
+# stagione tra i due gironi (quarti giovedì 15 gennaio, semifinali sabato 17, finale domenica 18; la Final Four solo le
+# ultime due); il play-in martedì 14 aprile (le prime due gare) e venerdì 17 (l'ultima); i playoff dalla domenica 19
+# aprile, una gara ogni 2 giorni e un turno ogni 16 (c'è posto per le 7 gare).
 INIZIO_ANDATA, FINE_ANDATA = date(2025, 10, 21), date(2026, 1, 11)
 INIZIO_RITORNO, FINE_RITORNO = date(2026, 1, 22), date(2026, 4, 12)
 DATE_COPPA = (date(2026, 1, 15), date(2026, 1, 17), date(2026, 1, 18))   # le ultime tante quanti i turni
 DATE_PLAY_IN = (date(2026, 4, 14), date(2026, 4, 17))
 INIZIO_PLAYOFF = date(2026, 4, 19)
 GIORNI_GARA, GIORNI_TURNO = 2, 16
+MESI = ("gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre", "ottobre",
+        "novembre", "dicembre")
+
+
+def dal_giorno(d):
+    """Una data a parole con la preposizione: «dal 1° marzo», «dall'8 gennaio», «dal 20 gennaio»."""
+    numero = {1: "dal 1°", 8: "dall'8", 11: "dall'11"}.get(d.day, f"dal {d.day}")
+    return f"{numero} {MESI[d.month - 1]}"
 
 
 def data_giornata(k, giornate):

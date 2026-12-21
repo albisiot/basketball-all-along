@@ -142,6 +142,8 @@ def breve(car, g, stat=None, s=None):
         d.update(stipendio=round(k.stipendio, 2), anni=k.anni, esordiente=k.esordiente)
     if g.cessione and g.squadra is not None:   # DEC45: le richieste di cessione si sanno
         d["cessione"] = True
+    if g.squadra is not None and g.somma_dal is not None and (da := sg.somma_bloccata(car.lega, g)):
+        d["somma"] = da   # LEG170: da quando negli scambi il suo stipendio si somma a quello degli altri
     if g.squadra == u.numero:
         d["umore"] = round(g.umore)
     d["condizione"] = round(g.salute.condizione)
@@ -1516,7 +1518,7 @@ def anteprima_scambio(car, club, dai=(), ricevi=()):
     riceve, chiesti = car.elementi(ricevi)
     cede_u = sg.elementi(L, u, cede, dati)
     cede_s = sg.elementi(L, s, riceve, chiesti)
-    problemi = sc.ostacoli(L.stagione.quadro, u, s, cede_u, cede_s)
+    problemi = sc.ostacoli(sg.quadro_lettura(L), u, s, cede_u, cede_s)
     return {"ammesso": not problemi, "problemi": problemi, **effetti_scambio(car, s, cede_u, cede_s),
             "rifiuti": f.rifiuti.get(s.numero, 0), "rialzo": sc.RIALZO}
 
