@@ -51,6 +51,9 @@ SIMILI_VICINI = 40            # LEG099: «Simile a» sceglie tra i 40 giocatori 
 PREFISSO_NBA = "N-"           # DEC67: «Simile a» solo tra chi ha giocato nella NBA (id N-<ID NBA>, SPECIFICA, sezione 1)
 VOCI_LEADER = {"punti": ("punti",), "rimbalzi": ("rimbalzi_offensivi", "rimbalzi_difensivi"), "assist": ("assist",),
                "recuperi": ("recuperi",), "stoppate": ("stoppate",), "valutazione": ("valutazione",)}
+# LEG171: statistiche avanzate. Un tiro libero vale 0,44 possessi, come nelle statistiche NBA
+PESO_LIBERI = 0.44
+VOCI_PER36 = ("punti", "rimbalzi", "assist")
 # LEG098: rapporto dell'analista
 RAPPORTO = 5                  # giocatori segnalati
 RAPPORTO_QUOTA = 0.2          # dopo il 20% della regular season
@@ -627,19 +630,43 @@ def contratto_giocatore(car, g):
     return d
 
 
-def riga_statistiche(x):
-    """Una riga di statistiche (somme di statistiche.VOCI) con le medie a partita e le percentuali."""
+def possessi_usati(x):
+    """LEG171: i possessi che chiude un giocatore (o una squadra): tiri, liberi (0,44 l'uno) e palle perse."""
+    return x["t2t"] + x["t3t"] + PESO_LIBERI * x["tlt"] + x["palle_perse"]
+
+
+def riga_statistiche(x, squadra=None):
+    """Una riga di statistiche (somme di statistiche.VOCI): medie a partita, tiri segnati e tentati, percentuali e
+    statistiche avanzate (LEG171). squadra: minuti e possessi usati da tutta la squadra, per la USG%."""
     if not x or not x["partite"]:
         return None
-    n = x["partite"]
+    n, minuti = x["partite"], x["minuti"]
 
-    def quota(f, t):
-        return round(100.0 * x[f] / x[t], 1) if x[t] else None
-    return {"partite": n, "partenze": x["partenze"], "minuti": round(x["minuti"] / n, 1),
+    def quota(fatti, tentati):
+        return round(100.0 * fatti / tentati, 1) if tentati else None
+    fatti, tentati = x["t2f"] + x["t3f"], x["t2t"] + x["t3t"]
+    minuti_squadra, usati_squadra = squadra or (0, 0)
+    return {"partite": n, "partenze": x["partenze"], "minuti": round(minuti / n, 1),
             **{k: per_partita(x, voci) for k, voci in VOCI_LEADER.items()},
-            "palle_perse": per_partita(x, ("palle_perse",)), "falli": per_partita(x, ("falli",)),
-            "2p": quota("t2f", "t2t"), "3p": quota("t3f", "t3t"), "tl": quota("tlf", "tlt"),
-            "tre_segnati": per_partita(x, ("t3f",))}
+            **{k: per_partita(x, (k,)) for k in ("rimbalzi_offensivi", "rimbalzi_difensivi", "palle_perse", "falli",
+                                                 "falli_subiti", "piu_meno")},
+            "tiri": [per_partita(x, ("t2f", "t3f")), per_partita(x, ("t2t", "t3t"))],
+            "tre": [per_partita(x, ("t3f",)), per_partita(x, ("t3t",))],
+            "liberi": [per_partita(x, ("tlf",)), per_partita(x, ("tlt",))],
+            "tiri_pct": quota(fatti, tentati), "2p": quota(x["t2f"], x["t2t"]), "3p": quota(x["t3f"], x["t3t"]),
+            "tl": quota(x["tlf"], x["tlt"]),
+            "efg": quota(fatti + 0.5 * x["t3f"], tentati),
+            "ts": quota(x["punti"], 2 * (tentati + PESO_LIBERI * x["tlt"])),
+            "usg": quota(possessi_usati(x) * minuti_squadra, minuti * c.IN_CAMPO * usati_squadra),
+            "assist_palle_perse": round(x["assist"] / x["palle_perse"], 1) if x["palle_perse"] else None,
+            "per36": {k: round(36.0 * sum(x[v] for v in VOCI_LEADER[k]) / minuti, 1) if minuti else None
+                      for k in VOCI_PER36}}
+
+
+def uso_squadra(righe):
+    """Minuti e possessi usati in tutto da una squadra, dalle righe dei suoi giocatori (LEG171)."""
+    righe = list(righe)
+    return sum(x["minuti"] for x in righe), sum(possessi_usati(x) for x in righe)
 
 
 def statistiche_giocatore(car, g):
@@ -649,20 +676,33 @@ def statistiche_giocatore(car, g):
     esito = {}
     for nome, k in COMPETIZIONI.items():
         stat = st.statistiche.get(k)
-        riga = riga_statistiche(stat.giocatori.get(g.id)) if stat is not None else None
-        if riga is not None:
-            esito[nome] = riga
+        x = stat.giocatori.get(g.id) if stat is not None else None
+        if x is not None and x["partite"]:
+            esito[nome] = riga_statistiche(x, uso_squadra(y for y in stat.giocatori.values()
+                                                          if y["squadra"] == x["squadra"]))
     return esito
 
 
 def carriera_giocatore(car, g):
-    """Le stagioni giocate nella lega (regular season e playoff), dalle righe che la carriera tiene a fine stagione."""
+    """Le stagioni giocate nella lega (regular season e playoff), dalle righe che la carriera tiene a fine stagione.
+    La USG% (LEG171) si ricava dalle righe di tutti quelli che hanno chiuso la stagione nello stesso club."""
+    righe = car.carriere.get(g.id, [])
+    voci = lambda riga: dict(zip(VOCI_CARRIERA, riga))    # noqa: E731
+    squadre = {(stagione, numero_club): ([], []) for stagione, numero_club, _, _ in righe}
+    if squadre:
+        for elenco in car.carriere.values():
+            for stagione, numero_club, regular, playoff in elenco:
+                compagni = squadre.get((stagione, numero_club))
+                if compagni is not None:
+                    compagni[0].append(voci(regular))
+                    if playoff:
+                        compagni[1].append(voci(playoff))
     esito = []
-    for riga in car.carriere.get(g.id, []):
-        stagione, numero_club, regular, playoff = riga
-        esito.append({"stagione": stagione, "club": car.nome(numero_club),
-                      "regular": riga_statistiche(dict(zip(VOCI_CARRIERA, regular))),
-                      "playoff": riga_statistiche(dict(zip(VOCI_CARRIERA, playoff))) if playoff else None})
+    for stagione, numero_club, regular, playoff in righe:
+        della_regular, dei_playoff = squadre[stagione, numero_club]
+        esito.append({"stagione": stagione, "club": car.nome(numero_club), "sigla": club(car, numero_club)["sigla"],
+                      "regular": riga_statistiche(voci(regular), uso_squadra(della_regular)),
+                      "playoff": riga_statistiche(voci(playoff), uso_squadra(dei_playoff)) if playoff else None})
     return esito
 
 
@@ -962,6 +1002,39 @@ def vista_serie(car, s, chiave, chiavi_gare):
             "vincente": club(car, s.vincente), "utente": car.numero in (s.alta, s.bassa)}
 
 
+def bracket(car, nomi, turni, primi, lettera, dettagli=None):
+    """DEC71: il tabellone da disegnare. Per ogni turno gli incontri dall'alto in basso, anche quelli non ancora
+    cominciati; di ogni incontro i due posti: club (None finché non si sa), testa di serie, vittorie nella serie e se
+    ha passato il turno. turni: le serie aperte finora; primi: gli incontri del primo turno, come due coppie (testa di
+    serie, club o None); dettagli: solo per le gare secche, le chiavi delle partite che si possono aprire (i posti
+    hanno allora i punti)."""
+    teste = {k: testa for incontro in primi for testa, k in incontro if k is not None}
+    passate, esito = [], []
+    for i in range(len(nomi)):
+        incontri, vincenti = [], []
+        for j in range(len(primi) >> i):
+            s = turni[i][j] if i < len(turni) else None
+            coppia = [k for _, k in primi[j]] if i == 0 else passate[2 * j:2 * j + 2]
+            chiave, posti = f"{lettera}{i + 1}-{s.alta}-{s.bassa}" if s is not None else None, []
+            for lato, k in enumerate(coppia):
+                punti = None
+                if s is not None and dettagli is None:
+                    punti = s.vittorie(k)
+                elif s is not None and s.gare:
+                    r = s.gare[0]
+                    punti = r.punti_casa if r.casa == k else r.punti_ospite
+                testa = primi[j][lato][0] if i == 0 else teste.get(k)
+                posti.append({"club": club(car, k), "testa": testa, "punti": punti,
+                              "vince": s is not None and k is not None and s.vincente == k})
+            apre = s is not None and s.gare and (dettagli is None or chiave in dettagli)
+            incontri.append({"chiave": chiave if apre else None, "posti": posti, "utente": car.numero in coppia,
+                             "finito": s is not None and s.vincente is not None})
+            vincenti.append(s.vincente if s is not None else None)
+        esito.append(incontri)
+        passate = vincenti
+    return {"nomi": list(nomi), "turni": esito, "secche": dettagli is not None}
+
+
 def final_eight(car):
     """Tabellone della Final Eight (o Four): qualificate, turni con i risultati, vincitrice e MVP."""
     st = car.lega.stagione
@@ -974,6 +1047,8 @@ def final_eight(car):
     mvp = st.premi.get("mvp_final_eight") if st.premi else None
     return {"attiva": True, "nome": f.coppa, "qualificate": [club(car, k) for k in st.classifica_meta[:f.squadre_coppa]],
             "nomi": list(t.nomi), "turni": turni, "vincente": club(car, t.vincente) if t.finito else None,
+            "bracket": bracket(car, t.nomi, t.turni, [[(k, st.classifica_meta[k - 1]) for k in coppia]
+                                                      for coppia in f.accoppiamenti_coppa], "f", st.dettagli),
             "mvp": giocatore_premio(car, mvp)}
 
 
@@ -997,7 +1072,13 @@ def playoff(car):
                 righe.append(vista_serie(car, s, chiave, [f"{chiave}-{i}" for i in range(1, len(s.gare) + 1)]))
             turni.append(righe)
     f = sg.formato(car.lega)
+    # le teste di serie, con None per i posti che il play-in non ha ancora dato
+    teste = list(st.classifica[:f.dirette])
+    if f.con_play_in:
+        teste += [p.settima, p.ottava] if p is not None else [None, None]
+    primi = [[(k, teste[k - 1]) for k in coppia] for coppia in f.accoppiamenti]
     return {"attivo": True, "teste": [club(car, k) for k in st.classifica[:f.play_in]],
+            "bracket": bracket(car, f.turni, t.turni if t is not None else [], primi, "p"),
             "squadre": f.squadre_playoff, "dirette": f.dirette, "con_play_in": f.con_play_in,
             "play_in": play_in, "nomi": list(f.turni), "turni": turni, "campione": club(car, st.campione),
             "mvp_finali": giocatore_premio(car, st.premi.get("mvp_finali") if st.premi else None)}
@@ -1034,8 +1115,8 @@ def titolo_gara(chiave, f):
 
 def partita(car, chiave):
     """Il dettaglio di una gara: punteggio con i parziali, statistiche di squadra, tabellino per giocatore (MIN, PT,
-    2P, 3P, TL, RIM, AST, REC, STO, PP, FAL, +/−, VAL), andamento del punteggio e cronaca, se tenuti (DEC32), e la
-    fine di ogni periodo in secondi giocati (per il grafico dell'andamento)."""
+    TIRI da due e da tre insieme, 3P, TL, RO, RIM, AST, REC, STO, PP, FAL, +/−, VAL), andamento del punteggio e
+    cronaca, se tenuti (DEC32), e la fine di ogni periodo in secondi giocati (per il grafico dell'andamento)."""
     L = car.lega
     st = L.stagione
     d = st.dettagli.get(chiave) if st is not None else None
@@ -1049,7 +1130,8 @@ def partita(car, chiave):
             g = L.giocatori.get(gid)
             giocatori.append({
                 "id": gid, "nome": g.nome if g is not None else gid, "pos": g.posizione if g is not None else None,
-                "titolare": titolare, "minuti": x["minuti"], "punti": x["punti"], "2p": [x["t2f"], x["t2t"]],
+                "titolare": titolare, "minuti": x["minuti"], "punti": x["punti"],
+                "tiri": [x["t2f"] + x["t3f"], x["t2t"] + x["t3t"]],
                 "3p": [x["t3f"], x["t3t"]], "tl": [x["tlf"], x["tlt"]],
                 "rimbalzi": x["rimbalzi_offensivi"] + x["rimbalzi_difensivi"], "ro": x["rimbalzi_offensivi"],
                 "assist": x["assist"], "recuperi": x["recuperi"], "stoppate": x["stoppate"],

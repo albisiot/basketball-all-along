@@ -370,7 +370,9 @@ button.risultato { cursor: pointer; border-color: var(--bordo-forte); }
 .tabella th { font-size: 11px; color: var(--tenue); font-weight: 700; padding: 4px; text-align: center; }
 .tabella td { padding: 5px 4px; text-align: center; border-top: 1px solid var(--bordo); }
 .tabella .sx { text-align: left; }
-.scorre { overflow-x: auto; -webkit-overflow-scrolling: touch; margin: 0 -14px; padding: 0 14px; }
+/* a destra arriva al bordo della carta, a sinistra si ferma al margine: così accanto alla colonna fissa non si vedono
+   passare i numeri */
+.scorre { overflow-x: auto; -webkit-overflow-scrolling: touch; margin: 0 -14px 0 0; padding: 0 14px 0 0; }
 .tabellino { min-width: 640px; }
 .tabellino td, .tabellino th { white-space: nowrap; }
 .tabella .fisso { position: sticky; left: 0; background: var(--carta); z-index: 1; }
@@ -534,10 +536,52 @@ button.voce[disabled] { opacity: 0.5; cursor: default; }
 .zona.z-playoff { background: var(--verde); }
 .zona.z-playin { background: var(--giallo); }
 .calendario .club-riga span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* statistiche del giocatore: due tabelle da sei voci, l'etichetta va a capo (a 375 px niente scorrimento di lato) */
-.statistiche td, .statistiche th { white-space: nowrap; }
-.statistiche td.sx { white-space: normal; overflow-wrap: anywhere; }
-.statistiche + .statistiche { margin-top: 10px; }
+/* DEC72: le statistiche del giocatore, una riga per stagione che scorre di lato nella carta; ferma l'etichetta */
+.statistiche td, .statistiche th { white-space: nowrap; padding-left: 7px; padding-right: 7px; }
+.statistiche td { padding-top: 7px; padding-bottom: 7px; font-size: 14px; }
+.statistiche .sx { min-width: 78px; padding-left: 0; font-weight: 600; }
+.statistiche .gruppo { border-left: 1px solid var(--bordo); }
+.statistiche .fisso + .gruppo { border-left: 0; }
+.statistiche th.gruppo[colspan] { text-align: left; color: var(--accento-testo); }
+.statistiche th.gruppo[colspan] span { position: sticky; left: 86px; display: inline-block; }   /* il titolo resta in vista */
+.sotto { margin-top: 14px; }
+.sigle { margin-top: 8px; }
+.sigle summary { font-size: 13px; }
+.sigle p { overflow-wrap: anywhere; }
+
+/* DEC71: il tabellone dei playoff e della coppa: una colonna per turno, le linee negli spazi tra le colonne */
+.scorre.tabellone { margin: 0 -14px 8px; padding: 0 14px; }   /* senza colonna fissa: da bordo a bordo */
+.bracket { display: flex; min-width: 100%; width: max-content; }
+.bracket .turno { flex: 1 0 138px; width: 138px; display: flex; flex-direction: column; }
+.bracket .titolo { font-size: 11px; font-weight: 700; color: var(--tenue); text-align: center; padding-bottom: 4px; }
+.bracket .incontri { flex: 1; display: flex; flex-direction: column; }
+.bracket .nodo { flex: 1; display: flex; align-items: center; position: relative; padding: 5px 8px; }
+.bracket .incontro {
+  width: 100%; min-width: 0; padding: 0; overflow: hidden; border: 1px solid var(--bordo-forte); border-radius: var(--raggio-piccolo);
+  background: var(--carta2); font: inherit; color: inherit; text-align: left;
+}
+.bracket button.incontro { cursor: pointer; }
+.bracket .centro .incontro { border: 2px solid var(--accento); }
+.bracket .posto { display: flex; align-items: center; gap: 4px; height: 28px; padding: 0 6px 0 4px; font-size: 12px; }
+.bracket .posto + .posto { border-top: 1px solid var(--bordo); }
+.bracket .posto small { flex: none; width: 13px; font-size: 10px; color: var(--tenue); text-align: right; }
+.bracket .posto .nome { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bracket .posto.vince { font-weight: 700; }
+.bracket .posto.perde { color: var(--tenue); }
+.bracket .posto.mio { background: var(--accento-tenue); }
+.bracket .stemma.mini { width: 18px; height: 18px; }
+.bracket .stemma.mini span { font-size: 6px; }
+.bracket .nodo::before, .bracket .nodo::after { content: ""; position: absolute; width: 8px; border: 0 solid var(--bordo-forte); }
+/* verso il turno dopo: mezza graffa, in giù dal primo incontro della coppia e in su dal secondo */
+.bracket .sinistra .nodo::after { right: 0; border-right-width: 1px; }
+.bracket .destra .nodo::after { left: 0; border-left-width: 1px; }
+.bracket .nodo:nth-child(odd)::after { top: 50%; bottom: 0; border-top-width: 1px; }
+.bracket .nodo:nth-child(even)::after { top: 0; bottom: 50%; border-bottom-width: 1px; }
+.bracket .nodo:only-child::after { bottom: auto; border-left-width: 0; border-right-width: 0; }
+/* dal turno prima: una linea */
+.bracket .dopo .nodo::before { top: 50%; border-top-width: 1px; }
+.bracket .sinistra .nodo::before, .bracket .centro .nodo::before { left: 0; }
+.bracket .destra .nodo::before, .bracket .centro .nodo::after { right: 0; }
 /* la seconda riga di una cella (avversario e stagione nei record dell'albo) */
 .tabella .riga2 { margin-top: 2px; font-size: 12px; color: var(--tenue); overflow-wrap: anywhere; }
 

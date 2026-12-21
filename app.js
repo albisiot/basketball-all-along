@@ -919,6 +919,7 @@ async function vistaUfficio(v, mio) {
   const html = await VISTE_UFFICIO[stato.fase]();
   if (mio !== giro) return;
   v.innerHTML = html;
+  centraBracket(v);
   if ($("#elenco", v)) caricaElenco();
 }
 
@@ -1280,14 +1281,49 @@ function rigaSerie(s) {
   return `<div class="${classe}">${dentro}</div>`;
 }
 
+// DEC71: il tabellone disegnato: le due metà ai lati, la finale in mezzo. Scorre di lato dentro la sua carta e si apre
+// (centraBracket) sulla serie dell'utente ancora in corsa, altrimenti sul turno in corso: dalle semifinali in poi al
+// centro, dove si vedono tutte e due
+function incontroBracket(x, turno) {
+  const mio = (p) => p.club && p.club.numero === stato.club.numero;
+  const posti = x.posti.map((p) => `<span class="posto ${p.vince ? "vince" : x.finito ? "perde" : ""} ${mio(p) ? "mio" : ""}">
+    <small>${p.testa ?? ""}</small>${p.club ? mini(p.club) : ""}<span class="nome">${p.club ? esc(p.club.nome) : turno ? "" : "dal play-in"}</span><b>${p.punti ?? ""}</b></span>`).join("");
+  const segui = x.utente && !(x.finito && !x.posti.some((p) => p.vince && mio(p)));
+  const attributi = `class="incontro ${segui ? "segui" : ""}" data-turno="${turno}"`;
+  return `<div class="nodo">${x.chiave ? `<button ${attributi} data-${x.chiave[0] === "p" ? "serie" : "partita"}="${esc(x.chiave)}">${posti}</button>` : `<div ${attributi}>${posti}</div>`}</div>`;
+}
+
+function cartaBracket(b) {
+  const ultimo = b.turni.length - 1;
+  const inCorso = b.turni.findIndex((t) => t.some((x) => !x.finito));
+  const guarda = inCorso < 0 || inCorso >= ultimo - 1 ? "centro" : `sinistra-${inCorso}`;
+  const colonna = (i, lato) => {
+    const t = b.turni[i], meta = t.length / 2;
+    const incontri = lato === "centro" ? t : lato === "sinistra" ? t.slice(0, meta) : t.slice(meta);
+    const qui = guarda === lato || guarda === `${lato}-${i}` ? "guarda" : "";
+    return `<div class="turno ${lato} ${i ? "dopo" : ""} ${qui}"><div class="titolo">${esc(b.nomi[i])}</div><div class="incontri">${incontri.map((x) => incontroBracket(x, i)).join("")}</div></div>`;
+  };
+  const prima = b.turni.slice(0, ultimo).map((_, i) => i);
+  return `<div class="carta"><h3>Tabellone</h3><div class="scorre tabellone"><div class="bracket">${prima.map((i) => colonna(i, "sinistra")).join("")}${colonna(ultimo, "centro")}${prima.reverse().map((i) => colonna(i, "destra")).join("")}</div></div>
+    <p class="tenue piccolo">${b.secche ? "Tocca una partita giocata per il tabellino." : "Tocca una serie cominciata per vederla gara per gara."}</p></div>`;
+}
+
+function centraBracket(v) {
+  for (const box of v.querySelectorAll(".tabellone")) {
+    const miei = [...box.querySelectorAll(".segui")].sort((x, y) => y.dataset.turno - x.dataset.turno);
+    const el = miei[0] || box.querySelector(".guarda .incontro");
+    const a = box.getBoundingClientRect(), b = el.getBoundingClientRect();
+    box.scrollLeft += b.left + b.width / 2 - a.left - a.width / 2;
+  }
+}
+
 async function ufficioFinalEight() {
   const fe = await chiama("final_eight");
   const f = stato.final_eight;
-  const turni = fe.turni.map((t, i) => `<div class="carta"><h3>${esc(fe.nomi[i])}</h3><div class="risultati">${t.map(rigaSerie).join("")}</div></div>`).join("");
   return `<div class="carta in-evidenza"><h2>${esc(COPPA())} · ${esc(f.turno)}</h2>
       <p>${f.in_gara ? "Sei in gara: gare secche, un turno alla volta." : "Non sei in gara: puoi guardarla fino alla fine."}</p>
       <div class="bottoni"><button class="bottone" data-azione="final-eight">${f.in_gara ? `Gioca: ${esc(f.turno.toLowerCase())}` : `Gioca la ${esc(COPPA())}`}</button></div></div>
-    ${turni}${cartaFinestra()}${cartaMercatoStagione()}${cartaSquadra()}`;
+    ${cartaBracket(fe.bracket)}${turniTabellone(fe.nomi, fe.turni).slice(-1).join("")}${cartaFinestra()}${cartaMercatoStagione()}${cartaSquadra()}`;
 }
 
 function cartaProposta(p, bottoni, titolo) {
@@ -1345,9 +1381,9 @@ async function ufficioPlayoff() {
     `<button class="bottone secondario" data-azione="gioca-playoff" data-fino="turno">Fino alla fine del turno</button>`,
     `<button class="bottone secondario" data-azione="gioca-playoff" data-fino="tutto">Fino alla fine dei playoff</button>`].join("");
   const playIn = po.play_in.length ? `<div class="carta"><h3>Play-in</h3><div class="risultati">${po.play_in.map(rigaSerie).join("")}</div></div>` : "";
-  const turni = po.turni.map((t, i) => `<div class="carta"><h3>${esc(po.nomi[i])}</h3><div class="risultati">${t.map(rigaSerie).join("")}</div></div>`).reverse().join("");
+  const turno = turniTabellone(po.nomi, po.turni).slice(-1).join("");   // l'ultimo turno aperto; gli altri nel tabellone
   return `<div class="carta in-evidenza"><h2>${titolo}</h2><p>${testo}</p><div class="bottoni">${bottoni}</div></div>
-    ${s.puo_parlare ? cartaSquadra() : ""}${turni}${playIn}${cartaClassifica(cl)}${cartaNotizie()}`;
+    ${s.puo_parlare ? cartaSquadra() : ""}${turno}${cartaBracket(po.bracket)}${playIn}${cartaClassifica(cl)}${cartaNotizie()}`;
 }
 
 // ---------------- fine stagione, esonero, fine carriera
@@ -1731,30 +1767,47 @@ function cartaIntesa(g) {
 
 const NOMI_COMPETIZIONI = { regular: "Regular season", final_eight: "Final Eight", play_in: "Play-in", playoff: "Playoff" };
 const nomeCompetizione = (k) => (k === "final_eight" ? COPPA() : NOMI_COMPETIZIONI[k] || k);
-const pct = (x) => (x == null ? "–" : num(x, 0));
 
-// Righe di statistiche a partita (della stagione o della carriera): [etichetta, riga]. Due tabelle da sei voci una
-// sotto l'altra, perché a 375 px stiano nella carta senza scorrere di lato
-const VOCI_STATISTICHE = [
-  [["PG", (r) => r.partite], ["MIN", (r) => num(r.minuti)], ["PT", (r) => `<b>${num(r.punti)}</b>`], ["RIM", (r) => num(r.rimbalzi)],
-    ["AST", (r) => num(r.assist)], ["REC", (r) => num(r.recuperi)]],
-  [["STO", (r) => num(r.stoppate)], ["PP", (r) => num(r.palle_perse)], ["VAL", (r) => num(r.valutazione)], ["2P%", (r) => pct(r["2p"])],
-    ["3P%", (r) => pct(r["3p"])], ["TL%", (r) => pct(r.tl)]],
+// DEC72: righe di statistiche (della stagione o della carriera): [etichetta, riga]. Una riga sola per ogni voce, che
+// scorre di lato dentro la carta con l'etichetta ferma a sinistra; le colonne in quattro gruppi: [sigla, nome, valore]
+const coppiaTiri = (x) => `${num(x[0])}/${num(x[1])}`;
+const GRUPPI_STATISTICHE = [
+  ["A partita", [["PG", "partite giocate", (r) => r.partite], ["TIT", "partite da titolare", (r) => r.partenze], ["MIN", "minuti", (r) => num(r.minuti)],
+    ["PT", "punti", (r) => `<b>${num(r.punti)}</b>`], ["RO", "rimbalzi offensivi", (r) => num(r.rimbalzi_offensivi)],
+    ["RD", "rimbalzi difensivi", (r) => num(r.rimbalzi_difensivi)], ["RIM", "rimbalzi", (r) => `<b>${num(r.rimbalzi)}</b>`],
+    ["AST", "assist", (r) => `<b>${num(r.assist)}</b>`], ["REC", "recuperi", (r) => num(r.recuperi)], ["STO", "stoppate", (r) => num(r.stoppate)],
+    ["PP", "palle perse", (r) => num(r.palle_perse)], ["FAL", "falli", (r) => num(r.falli)], ["FS", "falli subiti", (r) => num(r.falli_subiti)],
+    ["+/−", "punti della squadra meno quelli degli avversari con lui in campo", (r) => segno(r.piu_meno)], ["VAL", "valutazione", (r) => num(r.valutazione)]]],
+  ["Tiro", [["TIRI", "tiri segnati e tentati, da due e da tre insieme", (r) => coppiaTiri(r.tiri)], ["T%", "percentuale di tiro", (r) => num(r.tiri_pct)],
+    ["2P%", "percentuale da due", (r) => num(r["2p"])], ["3P", "tiri da tre segnati e tentati", (r) => coppiaTiri(r.tre)],
+    ["3P%", "percentuale da tre", (r) => num(r["3p"])], ["TL", "tiri liberi segnati e tentati", (r) => coppiaTiri(r.liberi)],
+    ["TL%", "percentuale ai liberi", (r) => num(r.tl)]]],
+  ["Avanzate", [["eFG%", "percentuale di tiro in cui un canestro da tre vale una volta e mezza", (r) => num(r.efg)],
+    ["TS%", "resa di tutti i tiri, liberi compresi", (r) => num(r.ts)],
+    ["USG%", "quanta parte delle azioni della squadra finisce con lui quando è in campo (la media è 20)", (r) => num(r.usg)],
+    ["AST/PP", "assist per ogni palla persa", (r) => num(r.assist_palle_perse)]]],
+  ["Per 36 minuti", [["PT", "", (r) => num(r.per36.punti)], ["RIM", "", (r) => num(r.per36.rimbalzi)], ["AST", "", (r) => num(r.per36.assist)]]],
 ];
+const VOCI_STATISTICHE = GRUPPI_STATISTICHE.flatMap(([, voci]) => voci.map(([n, nome, f], i) => [n, nome, f, i ? "" : "gruppo"]));
 function tabellaStatistiche(righe) {
-  return VOCI_STATISTICHE.map((voci) => `<table class="tabella statistiche"><thead><tr><th class="sx"></th>${voci.map(([n]) => `<th>${n}</th>`).join("")}</tr></thead>
-    <tbody>${righe.map(([nome, r]) => `<tr><td class="sx">${nome}</td>${voci.map(([, f]) => `<td>${f(r)}</td>`).join("")}</tr>`).join("")}</tbody></table>`).join("");
+  return `<div class="scorre"><table class="tabella statistiche"><thead>
+    <tr><th class="sx fisso"></th>${GRUPPI_STATISTICHE.map(([nome, voci]) => `<th class="gruppo" colspan="${voci.length}"><span>${nome}</span></th>`).join("")}</tr>
+    <tr><th class="sx fisso"></th>${VOCI_STATISTICHE.map(([n, nome, , cls]) => `<th class="${cls}" title="${nome}">${n}</th>`).join("")}</tr></thead>
+    <tbody>${righe.map(([nome, r]) => `<tr><td class="sx fisso">${nome}</td>${VOCI_STATISTICHE.map(([, , f, cls]) => `<td class="${cls}">${f(r)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
 }
+const SIGLE_STATISTICHE = `<details class="sigle"><summary>Che cosa vogliono dire le sigle</summary>
+  <p class="tenue piccolo">${VOCI_STATISTICHE.filter(([, nome]) => nome).map(([n, nome]) => `<b>${n}</b> ${nome}`).join(" · ")}.</p></details>`;
 
 function cartaStatistiche(g) {
   const st = Object.entries(g.statistiche || {}).filter(([, r]) => r);
   const car = g.carriera || [];
   if (!st.length && !car.length) return "";
-  const righeCarriera = car.flatMap((x) => [[`S${x.stagione} ${esc(x.club)}`, x.regular], ...(x.playoff ? [[`S${x.stagione} playoff`, x.playoff]] : [])])
-    .filter(([, r]) => r);
-  return `<div class="carta"><h3>Statistiche a partita</h3>
-    ${st.length ? `<p class="tenue piccolo">Questa stagione</p>${tabellaStatistiche(st.map(([k, r]) => [esc(nomeCompetizione(k)), r]))}` : ""}
-    ${righeCarriera.length ? `<p class="tenue piccolo">Carriera nella lega</p>${tabellaStatistiche(righeCarriera)}` : ""}</div>`;
+  const righeCarriera = car.flatMap((x) => [[`<span title="${esc(x.club)}">S${x.stagione} ${esc(x.sigla)}</span>`, x.regular],
+    ...(x.playoff ? [[`S${x.stagione} playoff`, x.playoff]] : [])]).filter(([, r]) => r);
+  return `<div class="carta"><h3>Statistiche</h3>
+    ${st.length ? `<p class="tenue piccolo">Questa stagione</p>${tabellaStatistiche(st.map(([k, r]) => [k === "regular" ? "Regular" : esc(nomeCompetizione(k)), r]))}` : ""}
+    ${righeCarriera.length ? `<p class="tenue piccolo sotto">Carriera nella lega</p>${tabellaStatistiche(righeCarriera)}` : ""}
+    ${SIGLE_STATISTICHE}</div>`;
 }
 
 // DEC66: le cifre della stagione in cima alla scheda, grandi: la regular season in corso o, se non ha ancora giocato,
@@ -1827,11 +1880,11 @@ function htmlGiocatore(g) {
       <div class="bottoni"><button class="bottone secondario piccolo" data-azione="confronta" data-id="${esc(g.id)}" data-nome="${esc(g.nome)}">Confronta con…</button></div></div>
     <div class="stima-grande"><b>${g.min}–${g.max}</b><span>la tua stima</span></div>
     <div class="conoscenza"><span>Conoscenza ${g.conoscenza}</span><div class="barra"><div style="width:${g.conoscenza}%"></div></div></div>
-    ${statisticheInAlto(g)}${salute}${azioniGiocatore(g)}${cartaOfferteOggi(g)}
+    ${statisticheInAlto(g)}${salute}${azioniGiocatore(g)}${cartaOfferteOggi(g)}${cartaStatistiche(g)}
     ${p ? `<div class="carta"><h3>Potenziale</h3><div class="cifre">${cifra("minimo", p.minimo)}${cifra("massimo", p.massimo)}${cifra("BOOM", `${p.boom}%`)}${cifra("BUST", `${p.bust}%`)}</div>
       <p class="tenue piccolo">Il picco che può raggiungere, come lo vedi tu. BOOM: probabilità di avvicinarsi al massimo; BUST: di restare vicino al minimo. Dove arriva davvero dipende anche da quanto e come gioca fino a 25 anni.</p></div>` : ""}
     ${f ? `<div class="carta"><h3>Tra 3 stagioni</h3><div class="cifre">${cifra("prudente", f.prudente)}${cifra("probabile", f.probabile)}${cifra("ottimista", f.ottimista)}</div></div>` : ""}
-    ${cartaContratto(g)}${cartaUmore(g)}${cartaIntesa(g)}${cartaStatistiche(g)}${cartaAndamentoGiocatori([g])}
+    ${cartaContratto(g)}${cartaUmore(g)}${cartaIntesa(g)}${cartaAndamentoGiocatori([g])}
     <div class="carta"><h3>Aree</h3><div class="aree">${Object.entries(g.aree || {}).map(([a, v]) => barraValore(nomeCodice("aree", a), v)).join("")}</div></div>
     <div class="carta"><h3>Capacità</h3>${capacita}</div>
     <div class="carta"><h3>Tendenze</h3>${tendenze}</div>
@@ -2011,9 +2064,11 @@ function graficoAndamento(p, colori) {
       <span class="tenue">massimo scarto ${massimo}</span></div></div>`;
 }
 
+// DEC73: i tiri come nella NBA, da due e da tre insieme, poi da tre e liberi, con la percentuale
+const tiriSquadra = (f, t) => `${f}/${t}${t ? ` <small>${num((100 * f) / t, 0)}%</small>` : ""}`;
 const VOCI_SQUADRA = [
-  ["Tiri da 2", (s) => s.t2f, (s) => `${s.t2f}/${s.t2t}`], ["Tiri da 3", (s) => s.t3f, (s) => `${s.t3f}/${s.t3t}`],
-  ["Tiri liberi", (s) => s.tlf, (s) => `${s.tlf}/${s.tlt}`], ["Rimbalzi", (s) => s.rimbalzi_offensivi + s.rimbalzi_difensivi],
+  ["Tiri", (s) => s.t2f + s.t3f, (s) => tiriSquadra(s.t2f + s.t3f, s.t2t + s.t3t)], ["Tiri da 3", (s) => s.t3f, (s) => tiriSquadra(s.t3f, s.t3t)],
+  ["Tiri liberi", (s) => s.tlf, (s) => tiriSquadra(s.tlf, s.tlt)], ["Rimbalzi", (s) => s.rimbalzi_offensivi + s.rimbalzi_difensivi],
   ["Rimbalzi offensivi", (s) => s.rimbalzi_offensivi], ["Assist", (s) => s.assist], ["Recuperi", (s) => s.recuperi],
   ["Stoppate", (s) => s.stoppate], ["Palle perse", (s) => s.palle_perse], ["Falli", (s) => s.falli],
   ["Punti in area", (s) => s.punti_area], ["Punti in contropiede", (s) => s.punti_contropiede],
@@ -2064,8 +2119,8 @@ function htmlCronaca(p, colori) {
 const tiri = (x) => `${x[0]}/${x[1]}`;
 const VOCI_TABELLINO = [
   ["minuti", "MIN", "minuti", (g) => Math.round(g.minuti)], ["punti", "PT", "punti", (g) => `<b>${g.punti}</b>`],
-  ["2p", "2P", "tiri da due", (g) => tiri(g["2p"])], ["3p", "3P", "tiri da tre", (g) => tiri(g["3p"])],
-  ["tl", "TL", "tiri liberi", (g) => tiri(g.tl)], ["rimbalzi", "RIM", "rimbalzi"], ["assist", "AST", "assist"],
+  ["tiri", "TIRI", "tiri, da due e da tre insieme", (g) => tiri(g.tiri)], ["3p", "3P", "tiri da tre", (g) => tiri(g["3p"])],
+  ["tl", "TL", "tiri liberi", (g) => tiri(g.tl)], ["ro", "RO", "rimbalzi offensivi"], ["rimbalzi", "RIM", "rimbalzi"], ["assist", "AST", "assist"],
   ["recuperi", "REC", "recuperi"], ["stoppate", "STO", "stoppate"], ["palle_perse", "PP", "palle perse"], ["falli", "FAL", "falli"],
   ["piu_meno", "+/−", "più/meno", (g) => `${g.piu_meno > 0 ? "+" : ""}${g.piu_meno}`], ["valutazione", "VAL", "valutazione"],
 ];
@@ -2117,7 +2172,7 @@ function htmlPartita(p) {
       <b>${p.punti[0]}–${p.punti[1]}</b><div>${stemma(b.club.colori, b.club.sigla)}<span>${esc(b.club.nome)}</span></div></div>
     <div class="carta">${parziali}</div>${graficoAndamento(p, colori)}${barreSquadre(p, colori)}
     <div id="tabellini">${htmlTabellini(p)}</div>
-    <p class="tenue piccolo">Sottolineati i titolari. Tocca una voce per ordinare i giocatori (di nuovo per l'ordine inverso), un giocatore per la sua scheda.</p>${htmlCronaca(p, colori)}`;
+    <p class="tenue piccolo">Sottolineati i titolari. TIRI: da due e da tre insieme. Tocca una voce per ordinare i giocatori (di nuovo per l'ordine inverso), un giocatore per la sua scheda.</p>${htmlCronaca(p, colori)}`;
 }
 
 async function apriPartita(chiave) {
@@ -3021,7 +3076,7 @@ const SEZIONI_LEGA_F = {
     if (!fe.attiva) return vuoto(`La ${fe.nome} si gioca a metà stagione, in campo neutro e in gare secche, tra le migliori ${stato.gironi && stato.gironi !== 2 ? "a metà regular season" : "del girone d'andata"}.`);
     const testa = fe.vincente ? `<div class="carta in-evidenza"><h2>${esc(fe.vincente.nome)} vince la ${esc(fe.nome)}</h2>${fe.mvp ? `<p class="piccolo">Miglior giocatore: ${premiato(fe.mvp)}</p>` : ""}</div>`
       : `<div class="carta"><h3>Qualificate</h3><p class="piccolo">${fe.qualificate.map((c, i) => `${i + 1}. ${esc(c.nome)}`).join(" · ")}</p></div>`;
-    return testa + turniTabellone(fe.nomi, fe.turni).join("");
+    return testa + cartaBracket(fe.bracket) + turniTabellone(fe.nomi, fe.turni).join("");
   },
   async playoff() {
     const po = await chiama("playoff");
@@ -3029,7 +3084,7 @@ const SEZIONI_LEGA_F = {
     const testa = po.campione ? `<div class="carta in-evidenza"><h2>${esc(po.campione.nome)} campione</h2>${po.mvp_finali ? `<p class="piccolo">MVP delle finali: ${premiato(po.mvp_finali)}</p>` : ""}</div>`
       : `<div class="carta"><h3>Teste di serie</h3><p class="piccolo">${po.teste.map((c, i) => `${i + 1}. ${esc(c.nome)}`).join(" · ")}</p></div>`;
     const playIn = po.play_in.length ? `<div class="carta"><h3>Play-in</h3><div class="risultati">${po.play_in.map(rigaSerie).join("")}</div></div>` : "";
-    return testa + turniTabellone(po.nomi, po.turni).reverse().join("") + playIn;
+    return testa + cartaBracket(po.bracket) + turniTabellone(po.nomi, po.turni).reverse().join("") + playIn;
   },
   async leader() {
     const l = await chiama("leader", sceltaLeader);
@@ -3101,6 +3156,7 @@ async function vistaLega(v, mio) {
   const corpo = await SEZIONI_LEGA_F[sezioneLega]();
   if (mio !== giro) return;
   v.innerHTML = chipsSezioni(SEZIONI_LEGA.map(([k, n]) => [k, k === "final_eight" ? COPPA() : n]), sezioneLega, "sezione-lega") + corpo;
+  centraBracket(v);
 }
 
 // DEC43: le parti dell'albo
