@@ -51,7 +51,13 @@ MINUTI_ROTAZIONE = {
     10: (35, 33, 32, 31, 29, 24, 19, 15, 12, 10),
     11: (34, 32, 31, 30, 28, 22, 18, 15, 12, 10, 8),
 }
-assert all(len(m) == n and sum(m) == MINUTI_SQUADRA for n, m in MINUTI_ROTAZIONE.items())
+# Le lunghezze che può chiedere solo l'utente (DEC75): il tecnico da solo resta tra 8 e 11
+MINUTI_ROTAZIONE_UTENTE = {
+    7: (39, 37, 36, 35, 34, 31, 28),
+    **MINUTI_ROTAZIONE,
+    12: (33, 31, 30, 29, 27, 22, 17, 14, 12, 10, 8, 7),
+}
+assert all(len(m) == n and sum(m) == MINUTI_SQUADRA for n, m in MINUTI_ROTAZIONE_UTENTE.items())
 QUINTETTI_TIPO = {
     "Classico": ("PM", "GU", "AP", "AG", "CE"),
     "Piccolo": ("PM", "GU", "GU", "AP", "AG"),

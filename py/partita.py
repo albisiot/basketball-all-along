@@ -329,6 +329,7 @@ class Schierato:
     energia: float = 100.0        # all'inizio: la condizione (LEG053)
     rischio: float = 0.0          # moltiplicatore degli infortuni in partita (LEG055); 0 = nessun infortunio
     recidiva: float = 1.0         # in più sugli infortuni senza contatto dopo una lesione muscolare (LEG058)
+    escluso: bool = False         # l'utente lo vuole fuori: entra solo se non c'è nessun altro (LEG175)
 
 
 @dataclass
@@ -877,7 +878,7 @@ class Partita:
                 return -1e9
             punti = g.m * trascorso - g.giocati(adesso) - RITARDO_INGRESSO
             if g.m <= 0:
-                punti -= 400.0
+                punti -= 5000.0 if g.s.escluso else 400.0
             energia = g.energia(adesso)
             if energia < ENERGIA_INGRESSO:
                 punti -= (ENERGIA_INGRESSO - energia) * PESO_ENERGIA

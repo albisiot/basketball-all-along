@@ -188,6 +188,28 @@ def richieste_formazione(lega, f, tecnico):
             for x in f.giocatori}
 
 
+def rotazione_utente(s, importanza):
+    """LEG174: le indicazioni dell'utente per una gara di questa importanza, o None se decide tutto il tecnico."""
+    return tt.rotazione_scelta(s.rotazioni, importanza) if s.utente else None
+
+
+def scegli_rotazione(s, quale, indicazioni):
+    """LEG174 (DEC75): l'utente dice al tecnico la rotazione di sempre («tutte») o quella delle gare importanti e
+    decisive («importanti»); None la toglie. Vuota decide il tecnico: la seconda resta, così nelle gare importanti non
+    vale quella di sempre."""
+    if quale not in tt.ROTAZIONI:
+        raise ValueError(f"Rotazione sconosciuta: {quale}")
+    if indicazioni is None or indicazioni.vuote() and (quale == tt.TUTTE or tt.TUTTE not in s.rotazioni):
+        s.rotazioni.pop(quale, None)
+        if quale == tt.TUTTE and tt.IMPORTANTI in s.rotazioni and s.rotazioni[tt.IMPORTANTI].vuote():
+            del s.rotazioni[tt.IMPORTANTI]   # decide sempre il tecnico: la seconda vuota non serve più
+        return
+    problema = tt.problema_indicazioni(indicazioni, {g.id for g in s.rosa})
+    if problema:
+        raise ValueError(problema)
+    s.rotazioni[quale] = indicazioni
+
+
 def formazione_gara(lega, s, competizione, importanza=tt.NORMALE):
     """LEG061, LEG173: la formazione della gara secondo la sua importanza, con i soli disponibili meno chi riposa (solo
     in regular season). Si rifà solo quando cambiano i giocatori, il tecnico o l'importanza. Energia, bonus e rischio
@@ -195,14 +217,17 @@ def formazione_gara(lega, s, competizione, importanza=tt.NORMALE):
     formazione riceve l'intesa delle coppie (LEG064)."""
     st = lega.stagione
     pronti = disponibili(s, competizione != FINAL_EIGHT)
-    riposano = tt.a_riposo(pronti, importanza) if competizione == REGULAR else []
+    indicazioni = rotazione_utente(s, importanza)
+    decisi = indicazioni.decisi() if indicazioni is not None else frozenset()
+    riposano = tt.a_riposo(pronti, importanza, decisi) if competizione == REGULAR else []
     if riposano:
         pronti = [g for g in pronti if g not in riposano]
     campo = in_campo(lega, s)
     tecnico = campo.tecnico
-    chiave = (tuple(g.id for g in pronti), tecnico.id, importanza)
+    chiave = (tuple(g.id for g in pronti), tecnico.id, importanza, indicazioni)
     if st.chiavi.get(s.numero) != chiave:
-        f = st.formazioni[s.numero] = fm.prepara(s.nome, pronti, tecnico, lega.dati, importanza, campo.giovani)
+        f = st.formazioni[s.numero] = fm.prepara(s.nome, pronti, tecnico, lega.dati, importanza, campo.giovani,
+                                                indicazioni)
         st.richieste[s.numero] = richieste_formazione(lega, f, tecnico)
         st.forze_formazioni[s.numero] = fm.forza(f)
         st.migliori[s.numero] = c.rotazione(pronti, lambda g: g.valore).forza
@@ -1166,6 +1191,7 @@ def lascia_utente(s):
     s.durate.clear()
     s.incarichi = []
     s.priorita = tt.NORMALE
+    s.rotazioni = {}
 
 
 def nuovo_club(lega, numero):

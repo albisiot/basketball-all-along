@@ -31,6 +31,7 @@ import intesa as it
 import inventati as inv
 import mercato as mc
 import partita as pt
+import salute as sl
 import scambi as sc
 import staff as sf
 import stagione as sg
@@ -464,15 +465,18 @@ def in_campo(lega, s):
     return x if x is not None and x.tecnico.id == base.id else tt.applica_mandato(base, s.mandato)
 
 
-def prevista(lega, s, importanza=tt.NORMALE):
+def prevista(lega, s, importanza=tt.NORMALE, indicazioni=None):
     """La formazione che il tecnico schiererebbe oggi con i disponibili in una partita di questa importanza (LEG061,
     LEG101, LEG173), con l'adesione di ognuno (LEG067): (formazione del motore, tecnico in campo, {id: adesione}).
-    None con meno di 5 giocatori."""
+    Segue la rotazione dell'utente (LEG175): quella salvata, o le indicazioni da provare. None con meno di 5
+    giocatori."""
     pronti = sg.disponibili(s, True)
     if len(pronti) < c.IN_CAMPO:
         return None
     campo = in_campo(lega, s)
-    f = fm.prepara(s.nome, pronti, campo.tecnico, lega.dati, importanza, campo.giovani)
+    if indicazioni is None:
+        indicazioni = sg.rotazione_utente(s, importanza)
+    f = fm.prepara(s.nome, pronti, campo.tecnico, lega.dati, importanza, campo.giovani, indicazioni)
     richieste = sg.richieste_formazione(lega, f, campo.tecnico)
     adesioni = {}
     for x in f.giocatori:
@@ -533,18 +537,102 @@ def formazione(car, s, importanza=tt.NORMALE):
         return None
     f, campo, adesioni = f
     compiti = L.dati.compiti
+    ind = sg.rotazione_utente(s, importanza)
+    interi = tondi([x.minuti for x in f.giocatori])
     righe = []
     for i, x in enumerate(f.giocatori):
         if x.minuti <= 0:
             continue
         g = L.giocatori[x.id]
         d = {"id": x.id, "nome": x.nome, "cognome": cognome(x.nome), "pos": x.posizione, "posto": x.posto,
-             "titolare": i < c.IN_CAMPO, "minuti": round(x.minuti), "compito": compiti.get(x.compito, {}).get("nome")}
+             "titolare": i < c.IN_CAMPO, "minuti": interi[i], "compito": compiti.get(x.compito, {}).get("nome")}
+        if ind is not None and x.id in ind.minuti:
+            d["fissati"] = True   # DEC75: i minuti li ha decisi l'utente
         if vede_intesa(car, g):
             d["intesa"] = round(adesioni[x.id], 1)
         righe.append(d)
     t = campo.tecnico
-    return {"quintetto_tipo": t.quintetto, "sistema": t.sistema, "difesa": t.difesa, "rotazione": righe}
+    return {"quintetto_tipo": t.quintetto, "sistema": t.sistema, "difesa": t.difesa, "rotazione": righe,
+            "tua": ind is not None}
+
+
+def tondi(minuti):
+    """I minuti previsti interi, con lo stesso totale: chi ha il resto più alto prende il minuto in più."""
+    interi = [math.floor(m + 1e-6) for m in minuti]
+    ordine = sorted(range(len(minuti)), key=lambda k: (interi[k] - minuti[k], k))
+    for k in ordine[:max(0, round(sum(minuti)) - sum(interi))]:
+        interi[k] += 1
+    return interi
+
+
+def leggi_indicazioni(uomini=None, ruoli=None, minuti=None):
+    """LEG174: le indicazioni dell'utente dai dati della pagina, con i tipi controllati."""
+    ruoli, minuti = {} if ruoli is None else ruoli, {} if minuti is None else minuti
+    if not isinstance(ruoli, dict) or not isinstance(minuti, dict):
+        raise ValueError("Rotazione non valida")
+    if any(isinstance(m, bool) or not isinstance(m, (int, float)) or m != int(m)
+           for m in [*minuti.values(), *([] if uomini is None else [uomini])]):
+        raise ValueError("Uomini e minuti sono numeri interi")
+    return tt.Indicazioni(None if uomini is None else int(uomini), dict(ruoli), {k: int(m) for k, m in minuti.items()})
+
+
+def assenti_rotazione(car, ind):
+    """LEG175: chi l'utente vuole in campo e oggi non c'è: {"partiti": non più in rosa, "fermi": non disponibili}."""
+    L, u = car.lega, car.u
+    decisi, rosa_ids, pronti = ind.decisi(), {g.id for g in u.rosa}, {g.id for g in sg.disponibili(u, True)}
+
+    def nomi(ids):
+        return [{"id": i, "nome": L.giocatori[i].nome} for i in sorted(ids, key=lambda i: (L.giocatori[i].nome, i))]
+    return {"partiti": nomi(decisi - rosa_ids), "fermi": nomi((decisi & rosa_ids) - pronti)}
+
+
+def rotazione(car, quale=tt.TUTTE, prova=False, uomini=None, ruoli=None, minuti=None):
+    """DEC75: la pagina «Rotazione» del club dell'utente. quale: la rotazione di sempre o quella delle partite
+    importanti; con prova vale quello che la pagina manda (uomini, ruoli, minuti), altrimenti quello che è salvato. Per
+    ogni giocatore della rosa il ruolo e i minuti decisi dall'utente e quelli previsti oggi, con il posto; i previsti
+    mancano se le indicazioni non stanno in piedi (problema). Se la seconda rotazione non c'è ancora, dà la prima."""
+    L, u = car.lega, car.u
+    if quale not in tt.ROTAZIONI:
+        raise ValueError(f"Rotazione sconosciuta: {quale}")
+    if prova:
+        ind = leggi_indicazioni(uomini, ruoli, minuti)
+    else:
+        ind = u.rotazioni.get(quale, u.rotazioni.get(tt.TUTTE)) or tt.Indicazioni()   # la seconda parte dalla prima
+    assenti = assenti_rotazione(car, ind) if not prova else None
+    rosa_ids = {g.id for g in u.rosa}
+    if not prova:   # chi non è più in rosa esce dalla pagina: i suoi minuti tornano da dare
+        ind = tt.Indicazioni(ind.uomini, {i: r for i, r in ind.ruoli.items() if i in rosa_ids},
+                             {i: m for i, m in ind.minuti.items() if i in rosa_ids})
+    problema = tt.problema_indicazioni(ind, rosa_ids) if not ind.vuote() else None
+    f = prevista(L, u, tt.IMPORTANTE if quale == tt.IMPORTANTI else tt.NORMALE, ind) if problema is None else None
+    previsti = {}
+    if f is not None:
+        for k, (x, m) in enumerate(zip(f[0].giocatori, tondi([x.minuti for x in f[0].giocatori]))):
+            if x.minuti > 0:
+                previsti[x.id] = {"previsti": m, "titolare": k < c.IN_CAMPO, "posto": x.posto}
+                if x.posto and c.scarto_posizione(x.posizione, x.secondarie, x.posto) < c.SCARTO_SECONDARIA:
+                    previsti[x.id]["fuori_ruolo"] = True
+    stat = statistiche(car)
+    giocatori = [{**breve(car, g, stat), "cognome": cognome(g.nome), "scelta": ind.ruoli.get(g.id),
+                  "fissati": ind.minuti.get(g.id), **previsti.get(g.id, {})} for g in u.rosa]
+    giocatori.sort(key=lambda d: (not d.get("titolare"), -(d.get("previsti") or 0), -(d["fissati"] or 0),
+                                  d["scelta"] == tt.FUORI, -d["stima"], d["id"]))
+    esito = {"quale": quale, "salvate": [k for k in tt.ROTAZIONI if k in u.rotazioni], "uomini": ind.uomini,
+             "ruoli": ind.ruoli, "minuti": ind.minuti, "fissati": sum(ind.minuti.values()), "problema": problema,
+             "previsti": len(previsti) if f is not None else None, "giocatori": giocatori,
+             "tecnico": tecnico_breve(u.tecnico), "si_puo": car.puo_ruotare(),
+             "limiti": {"uomini": list(tt.UOMINI_UTENTE), "minuti": list(tt.MINUTI_UTENTE), "totale": c.MINUTI_SQUADRA,
+                        "titolari": c.IN_CAMPO, "rischio": sl.RISCHIO_MINUTI[0]}}
+    if assenti is not None:
+        esito.update(assenti)
+    return esito
+
+
+def rotazione_breve(car):
+    """DEC75, per l'Ufficio: le rotazioni decise dall'utente, in breve, con chi oggi manca; {} se decide il tecnico."""
+    return {k: {"uomini": ind.uomini, "scelti": len(ind.decisi()), "fissati": len(ind.minuti),
+                "fuori": sum(r == tt.FUORI for r in ind.ruoli.values()), **assenti_rotazione(car, ind)}
+            for k, ind in car.u.rotazioni.items()}
 
 
 def intesa(car, g):
@@ -1940,5 +2028,5 @@ LETTURE = {
     "tabellone_draft": tabellone_draft, "prossima_classe": prossima_classe, "lotteria": lotteria,
     "mercato_cerca": mercato_cerca, "movimenti": movimenti, "contratti": contratti, "stipendi": stipendi,
     "rapporto": rapporto,
-    "albo": albo_lega, "confronto": confronto, "cerca_giocatori": cerca_giocatori,
+    "albo": albo_lega, "confronto": confronto, "cerca_giocatori": cerca_giocatori, "rotazione": rotazione,
 }

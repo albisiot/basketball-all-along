@@ -17,10 +17,12 @@ priorità «riposo».
   partita, più corta è la rotazione e più minuti hanno i migliori (USO, letto da formazione.py).
 - Priorità (LEG074): massima (come una partita decisiva, nessuno riposa), normale (decide il tecnico secondo
   l'importanza), riposo (come una partita poco importante: stanno fuori le stelle stanche).
+- Rotazione dell'utente (DEC75, LEG174, LEG175): quanti uomini, chi parte, chi entra, chi resta fuori e per quanti
+  minuti; il tecnico completa quello che l'utente non decide (formazione.secondo_indicazioni).
 Il motore partita non importa questo modulo: riceve i bonus, il ritmo e la priorità già calcolati.
 """
 import statistics
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 import costanti as c
 
@@ -138,6 +140,93 @@ def adesione(tendenze, richieste_, competenze, riduzione=1.0, dissonanza=0.0):
         stile *= riduzione
     basso, alto = ADESIONE_LIMITI
     return max(basso, min(alto, stile)) - dissonanza
+
+
+# ---------------------------------------------------------------- rotazione dell'utente (DEC75, LEG174)
+PARTE, ENTRA, FUORI = "titolare", "panchina", "fuori"
+RUOLI_ROTAZIONE = (PARTE, ENTRA, FUORI)
+TUTTE, IMPORTANTI = "tutte", "importanti"     # la rotazione di sempre e la seconda, per le gare importanti e decisive
+ROTAZIONI = (TUTTE, IMPORTANTI)
+UOMINI_UTENTE = (min(c.MINUTI_ROTAZIONE_UTENTE), max(c.MINUTI_ROTAZIONE_UTENTE))
+MINUTI_UTENTE = (4, c.MINUTI_PARTITA)         # minuti che si possono fissare a un giocatore; meno di 4 = fuori
+MINUTI_LIBERI = 42                            # quanti ne può avere al massimo chi resta al tecnico, per il controllo
+
+
+@dataclass(frozen=True)
+class Indicazioni:
+    """LEG174: quello che l'utente ha deciso della rotazione; il resto lo decide il tecnico."""
+    uomini: int | None = None                       # quanti giocano; None = decide il tecnico
+    ruoli: dict = field(default_factory=dict)       # id → titolare, panchina o fuori
+    minuti: dict = field(default_factory=dict)      # id → minuti fissati
+
+    def decisi(self):
+        """Gli id di chi l'utente vuole in campo: titolari, dalla panchina o con i minuti fissati."""
+        return {i for i, r in self.ruoli.items() if r != FUORI} | set(self.minuti)
+
+    def vuote(self):
+        return self.uomini is None and not self.ruoli and not self.minuti
+
+
+def rotazione_scelta(rotazioni, importanza):
+    """LEG174: le indicazioni che valgono in una gara di questa importanza: la seconda rotazione, se c'è, nelle gare
+    importanti e decisive, altrimenti quella di sempre. None se decide tutto il tecnico."""
+    ind = rotazioni.get(TUTTE)
+    if importanza in (IMPORTANTE, DECISIVA):
+        ind = rotazioni.get(IMPORTANTI, ind)
+    return None if ind is None or ind.vuote() else ind
+
+
+def _quanti(n, uno, tanti):
+    return f"{n} {uno if n == 1 else tanti}"
+
+
+def problema_indicazioni(ind, rosa):
+    """LEG174: perché le indicazioni non stanno in piedi con questa rosa (id dei giocatori), in una frase per
+    l'utente; None se vanno bene."""
+    n, ruoli, minuti = ind.uomini, ind.ruoli, ind.minuti
+    if n is not None and not UOMINI_UTENTE[0] <= n <= UOMINI_UTENTE[1]:
+        return f"Gli uomini in rotazione vanno da {UOMINI_UTENTE[0]} a {UOMINI_UTENTE[1]}"
+    if any(i not in rosa for i in (*ruoli, *minuti)):
+        return "C'è un giocatore che non è nella tua rosa"
+    if any(r not in RUOLI_ROTAZIONE for r in ruoli.values()):
+        return "Ruolo in rotazione sconosciuto"
+    da, a = MINUTI_UTENTE
+    if any(not da <= m <= a for m in minuti.values()):
+        return f"I minuti di un giocatore vanno da {da} a {a}: per non farlo giocare mettilo fuori"
+    if any(ruoli.get(i) == FUORI for i in minuti):
+        return "Chi resta fuori non può avere minuti"
+    titolari = sum(r == PARTE for r in ruoli.values())
+    panchina = sum(r == ENTRA for r in ruoli.values())
+    fuori = sum(r == FUORI for r in ruoli.values())
+    if titolari > c.IN_CAMPO:
+        return f"I titolari sono {c.IN_CAMPO}: ne hai scelti {titolari}"
+    if len(rosa) - fuori - panchina < c.IN_CAMPO:
+        return "Restano meno di 5 giocatori che possono partire titolari"
+    decisi, massimo = ind.decisi(), n or UOMINI_UTENTE[1]
+    if len(rosa) - fuori < (n or UOMINI_UTENTE[0]):
+        return f"Restano solo {len(rosa) - fuori} giocatori per la rotazione: ne servono {n or UOMINI_UTENTE[0]}"
+    if len(decisi) > massimo:
+        return f"Hai messo in rotazione {len(decisi)} giocatori, ma gli uomini sono {massimo}"
+    if panchina > massimo - c.IN_CAMPO:
+        return f"Con {massimo} uomini dalla panchina ne entrano al massimo {massimo - c.IN_CAMPO}"
+    resto = c.MINUTI_SQUADRA - sum(minuti.values())
+    if resto < 0:
+        return (f"I minuti fissati sono {c.MINUTI_SQUADRA - resto}: una squadra ne ha {c.MINUTI_SQUADRA}, "
+                f"togline {-resto}")
+    # quanti giocano almeno, senza contare chi ha i minuti fissati: con chi entra ci sono sempre cinque titolari
+    servono = (n if n is not None else max(len(decisi), panchina + c.IN_CAMPO)) - len(minuti)
+    if n is None and not servono and resto and len(minuti) < massimo:
+        servono = 1
+    if resto < da * servono:
+        return (f"{'Resta' if resto == 1 else 'Restano'} {_quanti(resto, 'minuto', 'minuti')} per "
+                f"{_quanti(servono, 'uomo', 'uomini')}: ne servono almeno {da * servono}")
+    liberi = min(massimo, len(rosa) - fuori) - len(minuti)   # quanti altri possono giocare
+    if resto > MINUTI_LIBERI * liberi:
+        if not liberi:
+            return f"I minuti devono fare {c.MINUTI_SQUADRA}: ne {'manca' if resto == 1 else 'mancano'} {resto}"
+        return (f"Restano {resto} minuti per {_quanti(liberi, 'uomo', 'uomini')}: sono troppi, dai più minuti o "
+                "usa più uomini")
+    return None
 
 
 # ---------------------------------------------------------------- mandato
@@ -369,16 +458,16 @@ def con_priorita(importanza, priorita, utente):
     return importanza
 
 
-def a_riposo(pronti, importanza):
+def a_riposo(pronti, importanza, decisi=frozenset()):
     """LEG074, LEG173: chi tra i disponibili sta fuori: nelle gare normali chi è sotto 75 di condizione, in quelle poco
     importanti anche le stelle stanche (al massimo 2), in quelle importanti e decisive nessuno. Mai sotto 9
-    disponibili."""
+    disponibili. decisi: chi l'utente ha messo in rotazione, che riposa solo sotto 75 (LEG175)."""
     if importanza in (IMPORTANTE, DECISIVA):
         return []
     scelti = []
     if importanza == POCO:
         stelle = sorted(pronti, key=lambda g: (-g.valore, g.id))[:STELLE]
-        scelti = [g for g in stelle if stella_stanca(g)][:RIPOSI_MASSIMI]
+        scelti = [g for g in stelle if stella_stanca(g) and g.id not in decisi][:RIPOSI_MASSIMI]
     scelti += sorted((g for g in pronti if g.salute.condizione < STANCO and g not in scelti),
                      key=lambda g: (g.salute.condizione, g.id))
     return scelti[:max(0, len(pronti) - MINIMO_DISPONIBILI)]

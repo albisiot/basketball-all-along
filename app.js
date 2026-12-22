@@ -320,6 +320,7 @@ function indietro() {
   if (confermaAperta()) rispondi(false);   // Indietro su una conferma vuol dire «Annulla»
   else if (fogliAperti()) {
     if (fogliSotto.length) rimettiFoglio(fogliSotto.pop());
+    else if (rotazioneCambiata()) abbandonaRotazione().then((si) => si && chiudiFoglio());
     else chiudiFoglio();
   } else if (strada.length) {
     const { pos, alto } = strada.pop();
@@ -372,12 +373,15 @@ function rimettiFoglio(f) {
   $(".foglio-corpo").scrollTop = f.alto;
 }
 function chiudiFoglio() {
+  rot = null;   // DEC75: la rotazione non salvata si lascia solo dopo la conferma
   $("#foglio").hidden = true;
   document.body.classList.remove("foglio-aperto");
   fogliSotto = [];
   aggiornaIndietro();
 }
-$("#foglio").addEventListener("click", (ev) => { if (ev.target.closest("[data-chiudi]")) chiudiFoglio(); });
+$("#foglio").addEventListener("click", async (ev) => {
+  if (ev.target.closest("[data-chiudi]") && (!rotazioneCambiata() || await abbandonaRotazione())) chiudiFoglio();
+});
 
 // ------------------------------------------------------------ conferma nello stile dell'app
 // Al posto della finestra del browser, che su iPhone ha lo stile di iOS e in cima l'indirizzo del sito.
@@ -867,6 +871,12 @@ document.addEventListener("input", (ev) => {
     timerMercato = setTimeout(caricaMercato, 250);
     return;
   }
+  if (ev.target.dataset.rotMinuti) {   // DEC75: mentre si trascina cambia solo il numero, al rilascio la rotazione
+    const m = ev.target.closest(".voce-rotazione").querySelector(".passo output");
+    m.textContent = `${ev.target.value}'`;
+    m.className = "tuoi";
+    return;
+  }
   // nella nuova carriera l'app prova subito i colori scelti
   if (ev.target.id === "n-c1" || ev.target.id === "n-c2") return applicaTema([$("#n-c1").value, $("#n-c2").value]);
   if (ev.target.id === "cerca-confronto") {   // DEC44: il secondo giocatore del confronto
@@ -883,6 +893,10 @@ document.addEventListener("input", (ev) => {
 
 document.addEventListener("change", (ev) => {
   const id = ev.target.id;
+  if (ev.target.dataset.rotMinuti) {
+    minutiRotazione(ev.target.dataset.rotMinuti, Number(ev.target.value));
+    return provaRotazione();
+  }
   if (id === "n-squadre") {
     const sel = $("#n-posizione");
     const scelta = Number(sel.value) <= Number(ev.target.value) ? sel.value : "";
@@ -1173,7 +1187,7 @@ function cartaProssima(cal, cl) {
       ${cal.simula ? '<button class="bottone secondario" data-azione="vai-calendario">Gioca fino a una data</button>' : ""}</div>
     <div class="campo"><label>Priorità delle prossime gare</label><div class="chips">${SC().priorita.map((p) =>
       `<button class="chip ${s.priorita === p ? "attiva" : ""}" data-azione="priorita" data-priorita="${p}">${maiuscola(p)}</button>`).join("")}</div>
-      <div class="tenue piccolo">${TESTI_PRIORITA[s.priorita] || ""}</div></div></div>`;
+      <div class="tenue piccolo">${TESTI_PRIORITA[s.priorita] || ""}</div></div>${rigaRotazioneBreve()}</div>`;
 }
 
 function cartaUltima(cl) {
@@ -1334,7 +1348,7 @@ async function ufficioFinalEight() {
   const f = stato.final_eight;
   return `<div class="carta in-evidenza"><h2>${esc(COPPA())} · ${esc(f.turno)}</h2>
       <p>${f.in_gara ? "Sei in gara: gare secche, un turno alla volta." : "Non sei in gara: puoi guardarla fino alla fine."}</p>${rigaImportanza()}
-      <div class="bottoni"><button class="bottone" data-azione="final-eight">${f.in_gara ? `Gioca: ${esc(f.turno.toLowerCase())}` : `Gioca la ${esc(COPPA())}`}</button></div></div>
+      <div class="bottoni"><button class="bottone" data-azione="final-eight">${f.in_gara ? `Gioca: ${esc(f.turno.toLowerCase())}` : `Gioca la ${esc(COPPA())}`}</button></div>${f.in_gara ? rigaRotazioneBreve() : ""}</div>
     ${cartaBracket(fe.bracket)}${turniTabellone(fe.nomi, fe.turni).slice(-1).join("")}${cartaFinestra()}${cartaMercatoStagione()}${cartaSquadra()}`;
 }
 
@@ -1371,7 +1385,7 @@ async function ufficioMeta() {
       <p>${fineAndata()}${s.posizione ? `: sei ${s.posizione}°` : ""}. Prima del ritorno puoi cambiare tecnico, una volta sola; gli scambi si chiudono quando riprendi la stagione.</p>
       ${fe.vincente ? `<p class="tenue piccolo">La ${esc(COPPA())} l'ha vinta ${esc(fe.vincente.nome)}${fe.mvp ? `; miglior giocatore ${esc(fe.mvp.nome)}` : ""}.</p>` : ""}
       <div class="bottoni"><button class="bottone" data-azione="continua-meta">Riprendi la stagione</button>
-        ${s.cambio_tecnico ? `<button class="bottone secondario" data-azione="cambia-tecnico">Cambia tecnico</button>` : ""}</div></div>
+        ${s.cambio_tecnico ? `<button class="bottone secondario" data-azione="cambia-tecnico">Cambia tecnico</button>` : ""}</div>${rigaRotazioneBreve()}</div>
     ${cartaFinestra()}${cartaMercatoStagione()}${cartaAnticipati()}${cartaSquadra()}${cartaUmoreSquadra()}${cartaMandato(tec)}${cartaAllenamento()}${cartaRapporto(rap)}${cartaNotizie()}${cartaCassa()}`;
 }
 
@@ -1394,7 +1408,7 @@ async function ufficioPlayoff() {
     `<button class="bottone secondario" data-azione="gioca-playoff" data-fino="tutto">Fino alla fine dei playoff</button>`].join("");
   const playIn = po.play_in.length ? `<div class="carta"><h3>Play-in</h3><div class="risultati">${po.play_in.map(rigaSerie).join("")}</div></div>` : "";
   const turno = turniTabellone(po.nomi, po.turni).slice(-1).join("");   // l'ultimo turno aperto; gli altri nel tabellone
-  return `<div class="carta in-evidenza"><h2>${titolo}</h2><p>${testo}</p>${rigaImportanza()}<div class="bottoni">${bottoni}</div></div>
+  return `<div class="carta in-evidenza"><h2>${titolo}</h2><p>${testo}</p>${rigaImportanza()}<div class="bottoni">${bottoni}</div>${s.playoff && s.playoff.fuori ? "" : rigaRotazioneBreve()}</div>
     ${s.puo_parlare ? cartaSquadra() : ""}${turno}${cartaBracket(po.bracket)}${playIn}${cartaClassifica(cl)}${cartaNotizie()}`;
 }
 
@@ -2279,18 +2293,227 @@ function cartaFormazione(r) {
   const maglia = (x) => {
     const [px, py] = PUNTI_CAMPO[x.posto] || [50, 32];
     return `<button class="maglia" data-giocatore="${esc(x.id)}" style="left:${px}%;top:${(py / 64) * 100}%" title="${esc(x.nome)}${x.compito ? `: ${esc(x.compito)}` : ""}">
-      <b>${esc(x.posto)}${x.posto !== x.pos ? ` <span>(${esc(x.pos)})</span>` : ""}</b>${pallino(x.intesa)}<span class="cognome">${esc(x.cognome)}</span><small>${x.minuti}'</small></button>`;
+      <b>${esc(x.posto)}${x.posto !== x.pos ? ` <span>(${esc(x.pos)})</span>` : ""}</b>${pallino(x.intesa)}<span class="cognome">${esc(x.cognome)}</span><small class="${x.fissati ? "tuoi" : ""}">${x.minuti}'</small></button>`;
   };
   const conIntesa = f.rotazione.some((x) => x.intesa != null);
   return `<div class="carta" id="carta-formazione"><h3>Quintetto e rotazione</h3>
     <p class="tenue piccolo">Quintetto ${esc(String(f.quintetto_tipo).toLowerCase())} · attacco ${esc(f.sistema)} · difesa ${esc(f.difesa)}. Minuti previsti secondo l'importanza della partita.</p>
     <div class="chips livelli">${Object.entries(SC().importanze).map(([k, nome]) =>
     `<button class="chip ${k === livelloRosa ? "attiva" : ""}" data-azione="livello-rosa" data-livello="${k}">${esc(nome.split(" ")[0])}</button>`).join("")}</div>
-    <p class="tenue piccolo">${f.rotazione.length} uomini. ${TESTI_IMPORTANZA[livelloRosa]}</p>
+    <p class="tenue piccolo">${f.rotazione.length} uomini. ${f.tua ? "La tua rotazione: in evidenza i minuti decisi da te." : TESTI_IMPORTANZA[livelloRosa]}</p>
     <div class="mezzo-campo"><svg viewBox="0 0 100 64" aria-hidden="true">${LINEE_CAMPO}</svg>${titolari.map(maglia).join("")}</div>
     ${riserve.length ? `<div class="panchina">${riserve.map((x) => `<button class="maglia-panchina" data-giocatore="${esc(x.id)}" title="${esc(x.nome)}${x.compito ? `: ${esc(x.compito)}` : ""}">
-      ${pallino(x.intesa)}<b>${esc(x.pos)}</b> ${esc(x.cognome)} <small>${x.minuti}'</small></button>`).join("")}</div>` : ""}
-    ${conIntesa ? LEGENDA_INTESA : ""}</div>`;
+      ${pallino(x.intesa)}<b>${esc(x.pos)}</b> ${esc(x.cognome)} <small class="${x.fissati ? "tuoi" : ""}">${x.minuti}'</small></button>`).join("")}</div>` : ""}
+    ${conIntesa ? LEGENDA_INTESA : ""}
+    ${rosaMostrata.utente && stato.rotazione ? `<div class="bottoni"><button class="bottone secondario" data-azione="rotazione" data-quale="${stato.rotazione.importanti && ["importante", "decisiva"].includes(livelloRosa) ? "importanti" : "tutte"}">Scegli rotazione e minuti</button></div>` : ""}</div>`;
+}
+
+// ------------------------------------------------------------ DEC75: la rotazione decisa dall'utente
+// Il foglio «Rotazione»: quanti uomini, chi parte, chi entra, chi resta fuori e i minuti di ognuno. Quello che resta
+// libero lo decide il tecnico: a ogni cambio il motore dice come verrebbe (lettura «rotazione» con prova). Le modifiche
+// valgono dopo «Salva»; la seconda rotazione, per le partite importanti, nasce come copia della prima.
+let rot = null;          // {quale, uomini, ruoli, minuti, ordine, aperto, salvata, dati, seconda}
+let richiestaRotazione = 0, timerRotazione = null;
+const NOMI_ROTAZIONI = { tutte: "Tutte le partite", importanti: "Partite importanti" };
+const MINUTI_DI_CHI_ENTRA = 10;   // i primi minuti dati a chi il tecnico non farebbe giocare
+const sceltaRotazione = () => ({ uomini: rot.uomini, ruoli: rot.ruoli, minuti: rot.minuti });
+const improntaRotazione = (x) => JSON.stringify([x.uomini, Object.entries(x.ruoli).sort(), Object.entries(x.minuti).sort()]);
+const rotazioneCambiata = () => !!rot && (rot.seconda || improntaRotazione(rot) !== rot.salvata);
+
+async function leggiRotazione(quale) {
+  const d = await chiama("rotazione", { quale });
+  rot = { quale, uomini: d.uomini, ruoli: { ...d.ruoli }, minuti: { ...d.minuti }, ordine: d.giocatori.map((g) => g.id),
+    aperto: null, dati: d, partiti: d.partiti, seconda: false };
+  rot.salvata = improntaRotazione(rot);
+}
+
+async function apriRotazione(quale = "tutte") {
+  try {
+    await leggiRotazione(quale);
+    apriFoglio(`<h2 class="testa-ferma">Rotazione</h2>
+      <p class="tenue piccolo">Scegli quanti giocano, chi e per quanti minuti. Quello che lasci libero lo decide il tecnico.</p>
+      <div id="rotazione">${htmlRotazione()}</div>`);
+  } catch (e) { avviso(e.message); }
+}
+
+const abbandonaRotazione = () => conferma({ titolo: "Lasciare le modifiche?", testo: "Non hai ancora salvato questa rotazione.", si: "Lascia senza salvare" });
+
+async function cambiaRotazione(quale) {
+  if (quale === rot.quale || (rotazioneCambiata() && !(await abbandonaRotazione()))) return;
+  try {
+    await leggiRotazione(quale);
+    ridisegnaRotazione();
+  } catch (e) { avviso(e.message); }
+}
+
+function ridisegnaRotazione() {
+  const box = $("#rotazione");
+  if (box && rot) box.innerHTML = htmlRotazione();
+}
+
+// Dopo ogni cambio: la pagina si aggiorna subito, i minuti del tecnico appena il motore risponde
+function provaRotazione() {
+  ridisegnaRotazione();
+  clearTimeout(timerRotazione);
+  timerRotazione = setTimeout(async () => {
+    if (!rot) return;
+    const mia = ++richiestaRotazione;
+    try {
+      const d = await chiama("rotazione", { quale: rot.quale, prova: true, ...sceltaRotazione() });
+      if (mia !== richiestaRotazione || !rot || d.quale !== rot.quale) return;
+      rot.dati = d;
+      ridisegnaRotazione();
+    } catch (e) { avviso(e.message); }
+  }, 120);
+}
+
+function rigaRotazione(g) {
+  const scelta = rot.ruoli[g.id], fissati = rot.minuti[g.id], [da, a] = rot.dati.limiti.minuti;
+  const fuori = scelta === "fuori" || (fissati == null && !g.previsti);
+  const minuti = scelta === "fuori" ? 0 : fissati ?? g.previsti ?? 0;
+  const stato_ = scelta === "fuori" ? "Fuori" : g.previsti ? (g.titolare ? `Titolare${g.posto ? ` · ${g.posto}` : ""}` : "Panchina")
+    : scelta ? { titolare: "Titolare", panchina: "Panchina" }[scelta] : fissati != null ? "In rotazione" : "Non gioca";
+  const fermo = g.infortunio ? "infortunato" : g.squalifica ? "squalificato" : "";
+  const aperto = rot.aperto === g.id;
+  const ruoli = [["", "Tecnico"], ["titolare", "Titolare"], ["panchina", "Panchina"], ["fuori", "Fuori"]];
+  const nome = esc(g.nome);
+  return `<div class="voce-rotazione ${fuori ? "fuori" : ""} ${aperto ? "aperta" : ""}">
+    <div class="riga-rotazione">
+      <button class="chi" data-azione="rot-apri" data-id="${esc(g.id)}" aria-expanded="${aperto}">${posB(g.pos)}
+        <span><b>${nome}</b><small>${stato_}${scelta ? ' <i>tua scelta</i>' : ""}${fermo ? ` <em class="t-rossa">${fermo}</em>` : ""}${g.fuori_ruolo && scelta !== "fuori" ? ' <em class="t-rossa">fuori ruolo</em>' : ""}</small></span></button>
+      <div class="passo"><button data-azione="rot-minuti" data-id="${esc(g.id)}" data-di="-1" aria-label="Un minuto in meno a ${nome}" ${fuori ? "disabled" : ""}>−</button>
+        <output class="${fissati != null ? "tuoi" : ""}">${minuti}'</output>
+        <button data-azione="rot-minuti" data-id="${esc(g.id)}" data-di="1" aria-label="Un minuto in più a ${nome}" ${minuti >= a ? "disabled" : ""}>+</button></div></div>
+    ${aperto ? `<div class="scelte-rotazione">
+      <div class="chips livelli">${ruoli.map(([k, n]) => `<button class="chip ${(scelta || "") === k ? "attiva" : ""}" data-azione="rot-ruolo" data-id="${esc(g.id)}" data-ruolo="${k}">${n}</button>`).join("")}</div>
+      ${scelta === "fuori" ? "" : `<input type="range" min="${da}" max="${a}" value="${Math.max(da, minuti)}" data-rot-minuti="${esc(g.id)}" aria-label="Minuti di ${nome}">`}
+      <div class="sotto"><span class="tenue piccolo">${g.eta} anni · stima ${g.min}–${g.max} · condizione ${g.condizione}</span>
+        ${fissati != null ? `<button class="link piccolo" data-azione="rot-libera" data-id="${esc(g.id)}">Minuti al tecnico</button>` : ""}
+        <button class="link piccolo" data-giocatore="${esc(g.id)}">Scheda</button></div></div>` : ""}</div>`;
+}
+
+function avvisiRotazione() {
+  const d = rot.dati, righe = [];
+  const nomi = (xs) => xs.map((x) => esc(x.nome)).join(", ");
+  if (rot.partiti.length) righe.push(`${nomi(rot.partiti)}: non ${rot.partiti.length > 1 ? "sono" : "è"} più in rosa. ${rot.partiti.length > 1 ? "I loro minuti sono" : "I suoi minuti sono"} da ridare.`);
+  const inRotazione = d.giocatori.filter((g) => rot.ruoli[g.id] !== "fuori" && (rot.ruoli[g.id] || rot.minuti[g.id] != null));
+  const fermi = inRotazione.filter((g) => g.infortunio || g.squalifica);
+  if (fermi.length) righe.push(`${nomi(fermi)}: finché non ${fermi.length > 1 ? "possono" : "può"} giocare decide il tecnico chi ${fermi.length > 1 ? "li" : "lo"} sostituisce.`);
+  const troppi = inRotazione.filter((g) => rot.minuti[g.id] > d.limiti.rischio);
+  if (troppi.length) righe.push(`${nomi(troppi)}: con più di ${d.limiti.rischio} minuti di media si gioca più stanchi e gli infortuni aumentano.`);
+  return righe.map((t) => `<p class="piccolo avviso-rotazione">${t}</p>`).join("");
+}
+
+function barraRotazione() {
+  const totale = rot.dati.limiti.totale;
+  const fissati = Object.values(rot.minuti).reduce((s, m) => s + m, 0);
+  const vuota = rot.uomini == null && !Object.keys(rot.ruoli).length && !Object.keys(rot.minuti).length;
+  const problema = !vuota && rot.dati.problema;
+  const cambiata = rotazioneCambiata();
+  return `<div class="barra-scambio barra-rotazione">
+    <div class="minuti-rotazione"><span>Decisi da te <b>${fissati}'</b></span><span>${fissati > totale ? `troppi <b class="t-rossa">${fissati - totale}'</b>` : `al tecnico <b>${totale - fissati}'</b>`}</span></div>
+    ${problema ? `<p class="t-rossa piccolo">${esc(problema)}.</p>` : ""}
+    <div class="bottoni"><button class="bottone" data-azione="rot-salva" ${problema || !cambiata ? "disabled" : ""}>${cambiata || !rot.dati.salvate.includes(rot.quale) ? "Salva" : "Salvata"}</button>
+      ${vuota ? "" : '<button class="bottone secondario" data-azione="rot-azzera">Ridai tutto al tecnico</button>'}</div></div>`;
+}
+
+function htmlRotazione() {
+  const d = rot.dati, [da, a] = d.limiti.uomini;
+  const schede = `<div class="chips livelli" role="tablist">${SC().rotazioni.map((k) => `<button class="chip ${k === rot.quale ? "attiva" : ""}" role="tab"
+    aria-selected="${k === rot.quale}" data-azione="rot-quale" data-quale="${k}">${NOMI_ROTAZIONI[k]}</button>`).join("")}</div>`;
+  if (rot.quale === "importanti" && !d.salvate.includes("importanti") && !rot.seconda) {
+    return `${schede}<div class="carta"><h3>Una rotazione a parte?</h3>
+      <p class="piccolo">Nelle partite importanti e decisive ora vale la rotazione di tutte le partite${d.salvate.includes("tutte") ? "" : ", e per adesso la decide il tecnico"}. Se vuoi, preparane una apposta: parte dalla stessa e poi la cambi.</p>
+      <div class="bottoni"><button class="bottone" data-azione="rot-seconda">Prepara la seconda rotazione</button></div></div>`;
+  }
+  const perId = Object.fromEntries(d.giocatori.map((g) => [g.id, g]));
+  const righe = rot.ordine.map((id) => perId[id]).filter(Boolean).map(rigaRotazione).join("");
+  const uomini = rot.uomini ?? d.previsti;
+  return `${schede}
+    <p class="tenue piccolo">${rot.quale === "tutte" ? `Vale ${d.salvate.includes("importanti") ? "nelle partite poco importanti e normali" : "sempre"}. Qui la vedi in una partita normale.` : "Vale nelle partite importanti e decisive, playoff compresi. Qui la vedi in una partita importante."}
+      I minuti che fissi tu restano quelli; sugli altri il tecnico si regola secondo la partita.
+      ${rot.quale === "importanti" && !rot.seconda ? '<button class="link piccolo" data-azione="rot-togli">Togli la seconda rotazione</button>' : ""}</p>
+    ${avvisiRotazione()}
+    <div class="carta uomini-rotazione"><div><b>Uomini in rotazione</b><small class="tenue">${rot.uomini == null ? "Decide il tecnico" : "Tua scelta"}</small></div>
+      <div class="passo"><button data-azione="rot-uomini" data-di="-1" aria-label="Un uomo in meno" ${uomini != null && uomini <= da ? "disabled" : ""}>−</button>
+        <output class="${rot.uomini != null ? "tuoi" : ""}">${uomini ?? "–"}</output>
+        <button data-azione="rot-uomini" data-di="1" aria-label="Un uomo in più" ${uomini != null && uomini >= a ? "disabled" : ""}>+</button></div>
+      ${rot.uomini != null ? '<button class="link piccolo" data-azione="rot-uomini" data-di="0">Fai decidere al tecnico</button>' : ""}</div>
+    <div class="carta lista-rotazione"><p class="tenue piccolo">Tocca un giocatore per scegliere se parte, entra dalla panchina o resta fuori. In evidenza i minuti decisi da te.</p>${righe}</div>
+    <p class="tenue piccolo">In campo il tecnico cambia solo per infortuni, falli, stanchezza forte e partite già decise. Se il finale è punto a punto, giocano i cinque con più minuti.</p>
+    ${barraRotazione()}`;
+}
+
+function minutiRotazione(id, m) {
+  const [da, a] = rot.dati.limiti.minuti;
+  if (m < da) {   // sotto il minimo resta fuori
+    delete rot.minuti[id];
+    rot.ruoli[id] = "fuori";
+  } else {
+    if (rot.ruoli[id] === "fuori") delete rot.ruoli[id];
+    rot.minuti[id] = Math.min(a, m);
+  }
+}
+
+function passoMinuti(el) {
+  const g = rot.dati.giocatori.find((x) => x.id === el.dataset.id);
+  const ora = rot.ruoli[g.id] === "fuori" ? 0 : rot.minuti[g.id] ?? g.previsti ?? 0;
+  minutiRotazione(g.id, ora ? ora + Number(el.dataset.di) : MINUTI_DI_CHI_ENTRA);
+  provaRotazione();
+}
+
+function ruoloRotazione(el) {
+  const { id, ruolo } = el.dataset;
+  if (ruolo) rot.ruoli[id] = ruolo;
+  else delete rot.ruoli[id];
+  if (ruolo === "fuori") delete rot.minuti[id];
+  provaRotazione();
+}
+
+function uominiRotazione(el) {
+  const di = Number(el.dataset.di), [da, a] = rot.dati.limiti.uomini;
+  rot.uomini = di ? Math.max(da, Math.min(a, (rot.uomini ?? rot.dati.previsti ?? 9) + di)) : null;
+  provaRotazione();
+}
+
+async function salvaRotazione() {
+  const quale = rot.quale;
+  try {
+    stato = await chiama("scegli_rotazione", { quale, ...sceltaRotazione() });
+    await leggiRotazione(quale);
+    ridisegnaRotazione();
+    disegna();
+    avviso("Rotazione salvata", true);
+  } catch (e) { avviso(e.message); }
+}
+
+function azzeraRotazione() {
+  Object.assign(rot, { uomini: null, ruoli: {}, minuti: {}, partiti: [] });
+  provaRotazione();
+}
+
+async function togliSeconda() {
+  if (!(await conferma({ titolo: "Togliere la seconda rotazione?", testo: "Nelle partite importanti torna a valere quella di tutte le partite.", si: "Togli" }))) return;
+  try {
+    stato = await chiama("togli_rotazione", { quale: "importanti" });
+    await leggiRotazione("importanti");
+    ridisegnaRotazione();
+    disegna();
+  } catch (e) { avviso(e.message); }
+}
+
+// In breve, per la carta della prossima partita
+function rigaRotazioneBreve() {
+  const r = stato.rotazione;
+  if (!r) return "";
+  const una = (x) => [x.uomini != null && `${x.uomini} uomini`, x.fissati ? `minuti decisi per ${x.fissati}` : x.scelti && `${x.scelti} in campo`,
+    x.fuori && `${x.fuori} fuori`].filter(Boolean).join(", ");
+  const sua = (x) => (una(x) ? `la tua (${una(x)})` : "decide il tecnico");
+  const testo = `${r.tutte ? sua(r.tutte) : "decide il tecnico"}${r.importanti ? `; nelle partite importanti ${sua(r.importanti)}` : ""}`;
+  const chi = (k) => [...new Map(Object.values(r).flatMap((x) => x[k]).map((x) => [x.id, x.nome])).values()].map(esc).join(", ");
+  const fermi = chi("fermi"), partiti = chi("partiti");
+  return `<p class="piccolo riga-breve"><span>Rotazione: ${testo}.${fermi ? ` <span class="t-rossa">Oggi manca: ${fermi}.</span>` : ""}${partiti ? ` <span class="t-rossa">Non più in rosa: ${partiti}.</span>` : ""}</span>
+    <button class="bottone secondario piccolo" data-azione="rotazione">Rotazione</button></p>`;
 }
 
 function cartaStaffDi(r) {
@@ -3540,6 +3763,17 @@ const AZIONI_PAGINA = {
   mostra_lotteria: () => { if (rivelazioneAperta) rivelazioneAperta(); },
   // stagione
   gioca,
+  rotazione: (el) => apriRotazione(el.dataset.quale),
+  "rot-quale": (el) => cambiaRotazione(el.dataset.quale),
+  "rot-seconda": () => { rot.seconda = true; ridisegnaRotazione(); },
+  "rot-apri": (el) => { rot.aperto = rot.aperto === el.dataset.id ? null : el.dataset.id; ridisegnaRotazione(); },
+  "rot-minuti": passoMinuti,
+  "rot-ruolo": ruoloRotazione,
+  "rot-libera": (el) => { delete rot.minuti[el.dataset.id]; provaRotazione(); },
+  "rot-uomini": uominiRotazione,
+  "rot-salva": salvaRotazione,
+  "rot-azzera": azzeraRotazione,
+  "rot-togli": togliSeconda,
   priorita: (el) => azione("priorita", { priorita: el.dataset.priorita }, null),
   intensita: (el) => azione("scegli_intensita", { intensita: el.dataset.intensita }, null),
   discorso,

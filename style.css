@@ -228,7 +228,7 @@ body:not(:has(#schede:not([hidden]))) main { padding-bottom: 28px; }
   padding: 18px 14px calc(18px + env(safe-area-inset-bottom));
 }
 .foglio-chiudi {
-  position: sticky; top: 0; float: right; width: 34px; height: 34px; border-radius: 50%;
+  position: sticky; top: 0; z-index: 3; float: right; width: 34px; height: 34px; border-radius: 50%;
   border: 1px solid var(--bordo-forte); background: var(--carta); cursor: pointer;
 }
 /* DEC50: nel foglio aperto sopra un altro, la freccia torna a quello sotto */
@@ -480,6 +480,7 @@ tr[data-rosa], tr[data-giocatore], tr.toccabile { cursor: pointer; }
 }
 .maglia-panchina b { font-size: 10px; color: var(--tenue); }
 .maglia-panchina small { color: var(--tenue); font-weight: 700; }
+.maglia small.tuoi, .maglia-panchina small.tuoi { color: var(--accento-testo); font-weight: 800; text-decoration: underline; }
 
 /* posizione nella scheda del giocatore */
 .testa-giocatore { margin-bottom: 6px; }
@@ -517,6 +518,42 @@ button.voce[disabled] { opacity: 0.5; cursor: default; }
   display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--bordo-forte); border-radius: 999px;
   padding: 4px 10px; background: var(--accento-tenue); color: var(--testo); font-weight: 700; font-size: 13px; cursor: pointer;
 }
+/* DEC75: la rotazione decisa dall'utente. Il titolo resta fermo in alto, così la croce non copre i bottoni dei minuti */
+.testa-ferma {
+  position: sticky; top: -18px; z-index: 2; margin: -18px -14px 0; padding: 18px 64px 14px 14px; background: var(--sfondo);
+}
+.passo { flex: none; display: flex; align-items: center; gap: 2px; }
+.passo button {
+  width: 36px; height: 36px; border: 1px solid var(--bordo-forte); border-radius: 50%; background: var(--carta);
+  color: var(--testo); font-size: 20px; font-weight: 700; line-height: 1; padding: 0; cursor: pointer; touch-action: manipulation;
+}
+.passo button:disabled { opacity: 0.35; cursor: default; }
+.passo output { width: 38px; text-align: center; font-weight: 600; color: var(--tenue); font-variant-numeric: tabular-nums; }
+.passo output.tuoi { color: var(--accento-testo); font-weight: 800; }
+.uomini-rotazione { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
+.uomini-rotazione > div:first-child { display: grid; }
+.uomini-rotazione > .link { flex-basis: 100%; }
+.voce-rotazione { border-bottom: 1px solid var(--bordo); padding: 6px 0; }
+.voce-rotazione:last-child { border-bottom: 0; }
+.voce-rotazione.fuori .chi { opacity: 0.55; }
+.riga-rotazione { display: flex; align-items: center; gap: 8px; }
+.riga-rotazione .chi {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 4px 0; border: 0; background: none;
+  color: var(--testo); font: inherit; text-align: left; cursor: pointer;
+}
+.riga-rotazione .chi > span:last-child { min-width: 0; display: grid; }
+.riga-rotazione .chi b { overflow-wrap: anywhere; }
+.riga-rotazione .chi small { color: var(--tenue); font-size: 12.5px; }
+.riga-rotazione .chi i { font-style: normal; font-weight: 700; color: var(--accento-testo); }
+.riga-rotazione .chi em { font-style: normal; font-weight: 700; }
+.scelte-rotazione { padding: 2px 0 6px; }
+.scelte-rotazione input[type="range"] { display: block; width: 100%; margin: 10px 0 8px; accent-color: var(--accento); }
+.scelte-rotazione .sotto { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; }
+.scelte-rotazione .sotto > .tenue { flex: 1 1 auto; }
+.minuti-rotazione { display: flex; justify-content: space-between; gap: 10px; font-size: 14px; }
+.avviso-rotazione { border-left: 3px solid var(--rosso); padding-left: 8px; }
+.riga-breve { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 12px 0 0; }
+.riga-breve .bottone { flex: none; }
 .pillola-scambio span { color: var(--tenue); font-size: 15px; line-height: 1; }
 .riepilogo-scambio { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; }
 .riepilogo-scambio h3 { margin-top: 0; }

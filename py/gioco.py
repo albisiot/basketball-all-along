@@ -491,6 +491,21 @@ class Carriera:
         self.in_fase("prestagione", "stagione", "meta")
         sg.scegli_priorita(self.u, priorita)
 
+    def puo_ruotare(self):
+        return self.fase in FASI_STAGIONE
+
+    def scegli_rotazione(self, quale=tt.TUTTE, uomini=None, ruoli=None, minuti=None):
+        """DEC75, LEG174: la rotazione decisa dall'utente, tutta in una volta: quanti uomini, i ruoli (id → titolare,
+        panchina o fuori) e i minuti fissati (id → minuti). quale: sempre («tutte») o nelle gare importanti e decisive
+        («importanti»). Quello che manca lo decide il tecnico; senza niente decide tutto lui."""
+        self.in_fase(*FASI_STAGIONE)
+        sg.scegli_rotazione(self.u, quale, vs.leggi_indicazioni(uomini, ruoli, minuti))
+
+    def togli_rotazione(self, quale):
+        """DEC75: toglie una rotazione: quella di sempre torna al tecnico; al posto della seconda vale la prima."""
+        self.in_fase(*FASI_STAGIONE)
+        sg.scegli_rotazione(self.u, quale, None)
+
     def playoff_iniziati(self):
         """Giocata la prima gara del play-in o, senza play-in (DEC51), dei playoff."""
         st = self.lega.stagione
@@ -1190,6 +1205,7 @@ class Carriera:
         if st is not None and self.fase in FASI_STAGIONE:
             esito.update({"giornata": st.giornata, "giornate": len(st.calendario), "morale": round(u.morale, 1),
                           "priorita": u.priorita, "importanza": vs.importanza_prossima(self),
+                          "rotazione": vs.rotazione_breve(self),
                           "mandato": dataclasses.asdict(u.mandato) if u.mandato is not None else None,
                           "posizione": st.provvisoria.get(self.numero), "puo_parlare": self.puo_parlare()})
         if self.fase in ("tecnico_iniziale", "staff_iniziale", "draft_iniziale", "draft"):
@@ -1477,9 +1493,10 @@ class Carriera:
         u = self.u
         if u.utente and u.conoscenza.seme is None:
             u.conoscenza.seme = f"{self.lega.seme}|utente"
-        # salvataggi di prima delle durate scelte dall'utente (DEC41)
+        # salvataggi di prima delle durate scelte dall'utente (DEC41) e della sua rotazione (DEC75)
         for s in self.lega.squadre:
             s.__dict__.setdefault("durate", {})
+            s.__dict__.setdefault("rotazioni", {})
         migra_scelte(self.lega)
 
 
@@ -1547,7 +1564,7 @@ def opzioni():
             "rosa": {"minimi": dict(c.MINIMI), "massimi": dict(c.MASSIMI), "minima": c.ROSA_MINIMA,
                      "massima": c.ROSA_MASSIMA},
             "scelte": {"quintetti": list(sg.QUINTETTI_MANDATO), "priorita": list(tt.PRIORITA),
-                       "importanze": dict(tt.NOMI_IMPORTANZA),
+                       "importanze": dict(tt.NOMI_IMPORTANZA), "rotazioni": list(tt.ROTAZIONI),
                        "toni": dict(tt.NOMI_TONI), "intensita": list(al.INTENSITA), "piani": dict(al.NOMI_TIPI),
                        "posti_piani": al.POSTI, "piano_posizione": al.POSIZIONE, "incarichi": cn.INCARICHI,
                        "ruoli_staff": dict(sf.NOMI_RUOLI),
@@ -1585,7 +1602,8 @@ AZIONI = {
     "scegli_tecnico", "rinnova_contratto", "tieni_tecnico", "scegli_staff", "conferma_staff",
     "avvia_draft", "avanza_draft", "scegli_giocatore", "scelta_automatica", "completa_draft", "osserva",
     "estrai_lotteria", "mandato", "gioca", "gioca_final_eight", "continua_meta", "gioca_playoff", "priorita",
-    "discorso", "scegli_intensita", "assegna_piano", "togli_piano", "piani_automatici", "continua", "nuovo_club",
+    "scegli_rotazione", "togli_rotazione", "discorso", "scegli_intensita", "assegna_piano", "togli_piano",
+    "piani_automatici", "continua", "nuovo_club",
     "rinnova", "conferma_rinnovi", "taglia", "rinnova_anticipato", "proponi_scambio", "cerca_offerte",
     "accetta_controproposta", "rifiuta_controproposta", "accetta_proposta", "rifiuta_proposta", "chiudi_scambi", "offri",
     "ritira_offerta", "chiudi_mercato", "firma_minimo", "completa_minimi", "inizia_stagione", "ritira_maglia",
