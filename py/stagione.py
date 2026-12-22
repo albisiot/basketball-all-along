@@ -77,6 +77,46 @@ def tagli(lega):
     return f.dirette, f.play_in
 
 
+def tagli_importanza(lega):
+    """LEG172: i posti dopo i quali cambia qualcosa per l'importanza di una partita: quelli di LEG074 e l'ultimo con il
+    fattore campo nel primo turno dei playoff."""
+    return sorted({formato(lega).squadre_playoff // 2, *tagli(lega)})
+
+
+def distacchi(lega, k):
+    """LEG172: le partite di distacco del club k da ogni taglio della classifica: dalla prima esclusa se è dentro,
+    dall'ultima qualificata se è fuori. Vuoto prima della prima giornata."""
+    st = lega.stagione
+    if not st.provvisoria or not st.giornata:
+        return []
+    ordine = sorted(st.provvisoria, key=st.provvisoria.get)
+
+    def bilancio(n):
+        return 2 * st.record[n][0] - giocate(lega, n)
+    posto, mio = st.provvisoria[k], bilancio(k)
+    return [abs(mio - bilancio(ordine[t] if posto <= t else ordine[t - 1])) / 2 for t in tagli_importanza(lega)]
+
+
+def importanza_gara(lega, s, avversario, competizione, diff=0.0, turno=None):
+    """DEC74, LEG172: quanto conta la gara per il club s, a giudizio del suo tecnico: (livello, motivo). Non usa il caso e
+    non cambia niente. diff: punti di forza in più rispetto all'avversario, campo compreso (solo in regular season)."""
+    st = lega.stagione
+    if competizione == REGULAR:
+        a, b = s.numero, avversario.numero
+        return tt.importanza_regular(st.provvisoria.get(a, 0), st.provvisoria.get(b, 0), distacchi(lega, a),
+                                     distacchi(lega, b), mancano(lega, a), gironi(lega) * (len(lega.squadre) - 1), diff)
+    if competizione == PLAY_IN:
+        return tt.DECISIVA, "gara secca per i playoff"
+    if turno == cal.FINALE:
+        return tt.DECISIVA, "è una finale"
+    if competizione == FINAL_EIGHT:
+        return tt.IMPORTANTE, "gara secca di coppa"
+    serie = next((x for x in st.tabellone_playoff.turno if {x.alta, x.bassa} == {s.numero, avversario.numero}), None)
+    if serie is not None and max(serie.vittorie(serie.alta), serie.vittorie(serie.bassa)) == cal.VITTORIE_SERIE - 1:
+        return tt.DECISIVA, "la serie può finire"
+    return tt.IMPORTANTE, "gara dei playoff"
+
+
 def meta(lega):
     """Giornate della prima metà della regular season: con due incontri il girone d'andata, n − 1 giornate (n con un
     numero dispari di squadre, DEC35); con 3 o 4 incontri (DEC60) la metà delle giornate, per difetto."""
@@ -148,22 +188,21 @@ def richieste_formazione(lega, f, tecnico):
             for x in f.giocatori}
 
 
-def formazione_gara(lega, s, competizione, playoff, priorita=tt.NORMALE):
-    """LEG061, LEG074: la formazione della gara, con i soli disponibili meno chi riposa per la priorità (solo in
-    regular season); con priorità massima, minuti da playoff. Si rifà solo quando cambiano i giocatori, il tecnico o
-    il tipo di gara. Energia, bonus e rischio di ogni giocatore vengono dalla sua salute; al bonus si aggiungono
-    adesione (LEG067) e morale (LEG072); la formazione riceve l'intesa delle coppie (LEG064)."""
+def formazione_gara(lega, s, competizione, importanza=tt.NORMALE):
+    """LEG061, LEG173: la formazione della gara secondo la sua importanza, con i soli disponibili meno chi riposa (solo
+    in regular season). Si rifà solo quando cambiano i giocatori, il tecnico o l'importanza. Energia, bonus e rischio
+    di ogni giocatore vengono dalla sua salute; al bonus si aggiungono adesione (LEG067) e morale (LEG072); la
+    formazione riceve l'intesa delle coppie (LEG064)."""
     st = lega.stagione
     pronti = disponibili(s, competizione != FINAL_EIGHT)
-    riposano = tt.a_riposo(pronti, priorita) if competizione == REGULAR else []
+    riposano = tt.a_riposo(pronti, importanza) if competizione == REGULAR else []
     if riposano:
         pronti = [g for g in pronti if g not in riposano]
     campo = in_campo(lega, s)
     tecnico = campo.tecnico
-    lunghi = playoff or priorita == tt.MASSIMA
-    chiave = (tuple(g.id for g in pronti), tecnico.id, lunghi)
+    chiave = (tuple(g.id for g in pronti), tecnico.id, importanza)
     if st.chiavi.get(s.numero) != chiave:
-        f = st.formazioni[s.numero] = fm.prepara(s.nome, pronti, tecnico, lega.dati, lunghi, campo.giovani)
+        f = st.formazioni[s.numero] = fm.prepara(s.nome, pronti, tecnico, lega.dati, importanza, campo.giovani)
         st.richieste[s.numero] = richieste_formazione(lega, f, tecnico)
         st.forze_formazioni[s.numero] = fm.forza(f)
         st.migliori[s.numero] = c.rotazione(pronti, lambda g: g.valore).forza
@@ -183,8 +222,7 @@ def formazione_gara(lega, s, competizione, playoff, priorita=tt.NORMALE):
             st.adesioni[2] += adesione < -2.0
     f.intesa = it.per_la_formazione(lega.intesa, [x.id for x in f.giocatori], lega.dati)
     f.prevenzione = sl.prevenzione(preparazione(lega, s))
-    if competizione == REGULAR and (priorita != tt.NORMALE or riposano):
-        st.priorita.append((st.giornata + 1, s.numero, priorita, len(riposano)))
+    st.importanze.append((competizione, s.numero, importanza, len(riposano)))
     if competizione == REGULAR:
         for somme, forza in ((st.forze_gare, st.forze_formazioni), (st.forze_disponibili, st.migliori)):
             somma = somme.setdefault(s.numero, [0.0, 0])
@@ -230,14 +268,19 @@ def gare(lega, competizione, playoff=False):
     def gioca(casa, ospite, neutro=False, turno=None):
         a, b = lega.per_numero[casa], lega.per_numero[ospite]
         campo = 0.0 if neutro else cal.FATTORE_CAMPO / cal.PUNTI_PER_FORZA
-        pa = pb = tt.NORMALE
+        prevista = forza_gara(lega, a) - forza_gara(lega, b) + campo
+        giudizi = [importanza_gara(lega, s, altro, competizione, d, turno)
+                   for s, altro, d in ((a, b, prevista), (b, a, -prevista))]
         if competizione == REGULAR:
-            prevista = forza_gara(lega, a) - forza_gara(lega, b) + campo
-            pa, pb = priorita_gara(lega, a, b, prevista), priorita_gara(lega, b, a, -prevista)
+            for i, (s, altro, d) in enumerate(((a, b, prevista), (b, a, -prevista))):
+                priorita = priorita_gara(lega, s, altro, d)
+                if priorita != tt.NORMALE:
+                    st.priorita.append((st.giornata + 1, s.numero, priorita))
+                giudizi[i] = (tt.con_priorita(giudizi[i][0], priorita, s.utente), giudizi[i][1])
         for s in (a, b):
             st.intensita.append((competizione, s.numero, intensita_gara(lega, s, competizione)))
-        fa = formazione_gara(lega, a, competizione, playoff, pa)
-        fb = formazione_gara(lega, b, competizione, playoff, pb)
+        fa = formazione_gara(lega, a, competizione, giudizi[0][0])
+        fb = formazione_gara(lega, b, competizione, giudizi[1][0])
         diff = forza_formazione(lega, a) - forza_formazione(lega, b) + campo
         for f, s, d in ((fa, a, diff), (fb, b, -diff)):
             approccio, giusto, f.bonus, f.ritmo = tt.piano_partita(st.in_campo[s.numero].tecnico.competenze, d,
@@ -245,7 +288,7 @@ def gare(lega, competizione, playoff=False):
             st.piani.append((competizione, s.numero, approccio, giusto))
         esito = pt.gioca_partita(fa, fb, lega.rnd.getrandbits(32), neutro=neutro, playoff=playoff, registro=registro)
         if registro:
-            registra_gara(lega, competizione, casa, ospite, esito, turno)
+            registra_gara(lega, competizione, casa, ospite, esito, turno, [livello for livello, _ in giudizi])
         sts.registra(st.statistiche.setdefault(competizione, sts.Statistiche()), esito, casa, ospite)
         if competizione == PLAYOFF and turno == cal.FINALE:
             sts.registra(st.statistiche.setdefault(FINALI, sts.Statistiche()), esito, casa, ospite)
@@ -287,7 +330,7 @@ def chiave_serie(t, s):
     return f"p{turno}-{s.alta}-{s.bassa}"
 
 
-def registra_gara(lega, competizione, casa, ospite, esito, turno=None):
+def registra_gara(lega, competizione, casa, ospite, esito, turno=None, importanze=None):
     """DEC32: il dettaglio di una gara per l'app (solo nelle carriere con l'utente, non applica regole). Si tengono
     tabellino e statistiche di tutte le gare dell'utente nella stagione e di tutte quelle dell'ultima giornata;
     cronaca e andamento delle ultime 10 gare dell'utente e di tutte quelle dell'ultima giornata."""
@@ -304,7 +347,7 @@ def registra_gara(lega, competizione, casa, ospite, esito, turno=None):
     st.dettagli[chiave_gara(lega, competizione, casa, ospite, turno)] = {
         "competizione": competizione, "giorno": st.giorno, "casa": casa, "ospite": ospite, "utente": mia,
         "punti": tuple(esito.punti), "parziali": [tuple(p) for p in esito.parziali],
-        "supplementari": esito.supplementari,
+        "supplementari": esito.supplementari, "importanze": importanze,
         "squadre": tuple(tuple(s[v] for v in pt.VOCI_SQUADRA) for s in esito.squadre),
         "tabellino": tuple(tuple((i, r["titolare"], *(r[v] for v in VOCI_TABELLINO), bool(r["infortunio"]),
                                   bool(r["espulso"])) for i, r in t.items()) for t in esito.tabellino),
@@ -410,7 +453,7 @@ def umore_giornata(lega):
 def valore_formazione(lega, s, campo):
     """LEG069: valore medio della rotazione che il tecnico schiererebbe con la rosa intera, pesato sui minuti: valore
     nel posto più adesione (senza familiarità né salute)."""
-    f = fm.prepara(s.nome, s.rosa, campo.tecnico, lega.dati, False, campo.giovani)
+    f = fm.prepara(s.nome, s.rosa, campo.tecnico, lega.dati, tt.NORMALE, campo.giovani)
     richieste = richieste_formazione(lega, f, campo.tecnico)
     comp = campo.tecnico.competenze
     adesione = sum(x.minuti * tt.adesione(x.tendenze, richieste[x.id], comp, 1.0, campo.dissonanza)
@@ -1714,7 +1757,7 @@ def tattica_stagione(lega):
     mandati = list(st.mandati.values())
     esiti = {k: [e[k] for _, e in mandati if k in e] for k in ("quintetto", "dimensione", "giovani")}
     regular = [p for p in st.piani if p[0] == REGULAR]
-    riposo = [p for p in st.priorita if p[2] == tt.RIPOSO]
+    gare_regular = [x for x in st.importanze if x[0] == REGULAR]
     stelle = st.condizioni_stelle
     return {
         "intesa_media": statistics.fmean(coppie) if coppie else 0.0,
@@ -1730,9 +1773,10 @@ def tattica_stagione(lega):
         "piano_rallenta": sum(p[2] == tt.RALLENTARE for p in regular) / max(1, len(regular)),
         "piano_accelera": sum(p[2] == tt.ACCELERARE for p in regular) / max(1, len(regular)),
         "priorita_massima": sum(1 for p in st.priorita if p[2] == tt.MASSIMA),
-        "priorita_riposo": len(riposo),
-        "riposi_stelle": sum(p[3] for p in riposo),
-        "riposi_stanchi": sum(p[3] for p in st.priorita if p[2] == tt.NORMALE),
+        "priorita_riposo": sum(1 for p in st.priorita if p[2] == tt.RIPOSO),
+        **{f"importanza_{k}": sum(x[2] == k for x in gare_regular) / max(1, len(gare_regular)) for k in tt.IMPORTANZE},
+        "riposi_poco": sum(x[3] for x in gare_regular if x[2] == tt.POCO),
+        "riposi_normale": sum(x[3] for x in gare_regular if x[2] == tt.NORMALE),
         "stelle_condizione": statistics.median(stelle) if stelle else 0.0,
         "stelle_condizione_1": statistics.quantiles(stelle, n=100)[0] if len(stelle) > 1 else 0.0,
         "stelle_sotto_95": sum(1 for v in stelle if v < 95.0) / max(1, len(stelle)),

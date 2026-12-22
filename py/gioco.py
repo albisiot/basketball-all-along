@@ -1189,7 +1189,7 @@ class Carriera:
         }
         if st is not None and self.fase in FASI_STAGIONE:
             esito.update({"giornata": st.giornata, "giornate": len(st.calendario), "morale": round(u.morale, 1),
-                          "priorita": u.priorita,
+                          "priorita": u.priorita, "importanza": vs.importanza_prossima(self),
                           "mandato": dataclasses.asdict(u.mandato) if u.mandato is not None else None,
                           "posizione": st.provvisoria.get(self.numero), "puo_parlare": self.puo_parlare()})
         if self.fase in ("tecnico_iniziale", "staff_iniziale", "draft_iniziale", "draft"):
@@ -1467,6 +1467,8 @@ class Carriera:
             st.massimi = {}
         if st is not None and "cessioni" not in st.__dict__:   # DEC45
             st.cessioni = []
+        if st is not None and "importanze" not in st.__dict__:   # DEC74
+            st.importanze = []
         if st is not None:   # DEC54: mercato in stagione
             for nome, vuoto in (("rifiuti_svincolati", {}), ("coperti", set()), ("firme_stagione", [])):
                 st.__dict__.setdefault(nome, vuoto)
@@ -1545,6 +1547,7 @@ def opzioni():
             "rosa": {"minimi": dict(c.MINIMI), "massimi": dict(c.MASSIMI), "minima": c.ROSA_MINIMA,
                      "massima": c.ROSA_MASSIMA},
             "scelte": {"quintetti": list(sg.QUINTETTI_MANDATO), "priorita": list(tt.PRIORITA),
+                       "importanze": dict(tt.NOMI_IMPORTANZA),
                        "toni": dict(tt.NOMI_TONI), "intensita": list(al.INTENSITA), "piani": dict(al.NOMI_TIPI),
                        "posti_piani": al.POSTI, "piano_posizione": al.POSIZIONE, "incarichi": cn.INCARICHI,
                        "ruoli_staff": dict(sf.NOMI_RUOLI),

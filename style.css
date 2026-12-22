@@ -334,6 +334,11 @@ button.voce {
   border: 1px solid var(--bordo-forte); background: var(--carta); border-radius: 999px; padding: 7px 12px;
   font-weight: 700; font-size: 13px; cursor: pointer; color: var(--testo);
 }
+.chips.livelli { margin: 8px 0; flex-wrap: nowrap; gap: 4px; }
+.chips.livelli .chip { flex: 1 1 auto; padding: 9px 4px; font-size: 12.5px; text-align: center; }
+.importanza .etichetta { margin: 0 2px; }
+.bottoni + .campo { margin-top: 14px; }
+.importanza.centro { text-align: center; }
 .chip.attiva { background: var(--accento); border-color: var(--accento); color: var(--sul-accento); }
 .cerca { display: grid; grid-template-columns: 1fr auto; gap: 8px; margin: 10px 0 6px; }
 .cerca input, .cerca select, .due > select, .carta > select {

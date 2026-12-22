@@ -464,14 +464,15 @@ def in_campo(lega, s):
     return x if x is not None and x.tecnico.id == base.id else tt.applica_mandato(base, s.mandato)
 
 
-def prevista(lega, s):
-    """La formazione che il tecnico schiererebbe oggi con i disponibili (LEG061, LEG101), con l'adesione di ognuno
-    (LEG067): (formazione del motore, tecnico in campo, {id: adesione}). None con meno di 5 giocatori."""
+def prevista(lega, s, importanza=tt.NORMALE):
+    """La formazione che il tecnico schiererebbe oggi con i disponibili in una partita di questa importanza (LEG061,
+    LEG101, LEG173), con l'adesione di ognuno (LEG067): (formazione del motore, tecnico in campo, {id: adesione}).
+    None con meno di 5 giocatori."""
     pronti = sg.disponibili(s, True)
     if len(pronti) < c.IN_CAMPO:
         return None
     campo = in_campo(lega, s)
-    f = fm.prepara(s.nome, pronti, campo.tecnico, lega.dati, False, campo.giovani)
+    f = fm.prepara(s.nome, pronti, campo.tecnico, lega.dati, importanza, campo.giovani)
     richieste = sg.richieste_formazione(lega, f, campo.tecnico)
     adesioni = {}
     for x in f.giocatori:
@@ -482,15 +483,52 @@ def prevista(lega, s):
     return f, campo, adesioni
 
 
+def importanza_prossima(car):
+    """DEC74, LEG172: quanto conta per il tecnico la prossima gara dell'utente: il giudizio con il suo motivo e il
+    livello che vale in campo con la priorità scelta (LEG074). None se non c'è una gara da giocare o non si conosce
+    ancora l'avversario."""
+    L, u, n = car.lega, car.u, car.numero
+    st = L.stagione
+    if st is None or not L.regole.motore:
+        return None
+
+    def esito(competizione, altro=None, diff=0.0, turno=None):
+        giudizio, motivo = sg.importanza_gara(L, u, L.per_numero.get(altro), competizione, diff, turno)
+        livello = tt.con_priorita(giudizio, u.priorita, True) if competizione == sg.REGULAR else giudizio
+        return {"giudizio": giudizio, "motivo": motivo, "livello": livello}
+    if car.fase in ("prestagione", "stagione", "meta"):
+        for k in range(st.giornata, len(st.calendario)):
+            coppia = next((x for x in st.calendario[k] if n in x), None)
+            if coppia is None:
+                continue
+            in_casa = coppia[0] == n
+            altro = coppia[1] if in_casa else coppia[0]
+            campo = 0.0 if k in getattr(st, "neutre", ()) else cal.FATTORE_CAMPO / cal.PUNTI_PER_FORZA
+            diff = sg.forza_gara(L, u) - sg.forza_gara(L, L.per_numero[altro]) + (campo if in_casa else -campo)
+            return esito(sg.REGULAR, altro, diff)
+    elif car.fase == "final_eight":
+        t = st.tabellone_final_eight or cal.apri_final_eight(st.classifica_meta)   # lettura: non lo salva
+        s = next((x for x in t.turno if x.vincente is None and n in (x.alta, x.bassa)), None)
+        if s is not None:
+            return esito(sg.FINAL_EIGHT, s.bassa if s.alta == n else s.alta, turno=s.turno)
+    elif car.fase == "playoff":
+        s = car.serie_utente()
+        if s == "play_in":
+            return esito(sg.PLAY_IN)
+        if s is not None:
+            return esito(sg.PLAYOFF, s.bassa if s.alta == n else s.alta, turno=s.turno)
+    return None
+
+
 def vede_intesa(car, g):
     return g.squadra == car.numero or cn.vede_tendenze(car.u.conoscenza, g)
 
 
-def formazione(car, s, f=None):
-    """Quintetto e rotazione su mezzo campo: posto, minuti previsti, compito e pallino d'intesa con il tecnico
-    (per i giocatori dell'utente e per chi ha le tendenze visibili)."""
+def formazione(car, s, importanza=tt.NORMALE):
+    """Quintetto e rotazione su mezzo campo in una partita di questa importanza (LEG173): posto, minuti previsti,
+    compito e pallino d'intesa con il tecnico (per i giocatori dell'utente e per chi ha le tendenze visibili)."""
     L = car.lega
-    f = prevista(L, s) if f is None else f
+    f = prevista(L, s, importanza)
     if f is None:
         return None
     f, campo, adesioni = f
@@ -535,7 +573,8 @@ def intesa(car, g):
 # ---------------------------------------------------------------- rosa e schede
 
 def rosa(car, club=None):
-    """Rosa di un club (dell'utente se manca): tecnico, staff, formazione prevista, conteggi per ruolo, giocatori e
+    """Rosa di un club (dell'utente se manca): tecnico, staff, formazione prevista per ogni livello di importanza
+    della partita (DEC74), conteggi per ruolo, giocatori e
     scelte dei prossimi 7 draft (per gli scambi, DEC57); in regular season anche vinte e perse e il posto in
     classifica."""
     L = car.lega
@@ -547,7 +586,8 @@ def rosa(car, club=None):
     esito = {"club": car.club(s), "utente": s.numero == car.numero, "tecnico": tecnico_breve(s.tecnico),
              "staff": {r: persona(p) for r, p in s.staff.items()}, "monte": round(s.monte(), 2), "tetto": tetto(L),
              "ruoli": {r: s.conta(r) for r in c.RUOLI}, "minimi": dict(c.MINIMI), "massimi": dict(c.MASSIMI),
-             "rosa_minima": c.ROSA_MINIMA, "rosa_massima": c.ROSA_MASSIMA, "formazione": formazione(car, s),
+             "rosa_minima": c.ROSA_MINIMA, "rosa_massima": c.ROSA_MASSIMA, 
+             "formazioni": {k: formazione(car, s, k) for k in tt.IMPORTANZE},
              "giocatori": giocatori,
              "scelte": scelte_club(car, s)}
     if st is not None and st.record:
@@ -1137,7 +1177,9 @@ def partita(car, chiave):
                 "assist": x["assist"], "recuperi": x["recuperi"], "stoppate": x["stoppate"],
                 "palle_perse": x["palle_perse"], "falli": x["falli"], "piu_meno": x["piu_meno"],
                 "valutazione": x["valutazione"], "infortunio": infortunio, "espulso": espulso})
+        livelli = d.get("importanze")     # DEC74: non c'è nelle gare giocate prima
         squadre.append({"club": club(car, k), "giocatori": giocatori,
+                        "importanza": livelli[lato] if livelli else None,
                         "statistiche": dict(zip(pt.VOCI_SQUADRA, d["squadre"][lato]))})
     cronaca = d["cronaca"]
     periodi = [60 * c.MINUTI_QUARTO * (i + 1) for i in range(c.QUARTI)]

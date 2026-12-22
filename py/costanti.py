@@ -33,8 +33,6 @@ FALLI_BONUS = 5                  # dal quinto fallo di squadra in un quarto ogni
 FALLI_BONUS_SUPPLEMENTARE = 4    # nei supplementari dal quarto
 FALLI_BONUS_FINALE = 2           # negli ultimi due minuti di un periodo dal secondo fallo
 SECONDI_FINALE = 120
-MINUTI_MASSIMI = 36              # minuti previsti al massimo per un giocatore (40 nei playoff)
-MINUTI_MASSIMI_PLAYOFF = 40
 
 # Valore in una posizione (LEG004)
 SCARTO_SECONDARIA = -2.0

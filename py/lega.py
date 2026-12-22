@@ -128,7 +128,7 @@ class Stagione:
     minutaggi: dict = field(default_factory=dict)
     rendimenti: dict | None = None     # dal motore partita; None = senza motore (rendimento casuale, LEG017)
     formazioni: dict = field(default_factory=dict)    # numero → partita.Formazione, solo con il motore
-    chiavi: dict = field(default_factory=dict)        # numero → (disponibili, tecnico, playoff) della formazione
+    chiavi: dict = field(default_factory=dict)        # numero → (disponibili, tecnico, importanza) della formazione
     forze_formazioni: dict = field(default_factory=dict)  # numero → forza della formazione di oggi (DEC27)
     migliori: dict = field(default_factory=dict)      # numero → forza della migliore rotazione dei disponibili di oggi
     forze_gare: dict = field(default_factory=dict)    # numero → [somma delle forze delle formazioni, gare], in
@@ -145,7 +145,8 @@ class Stagione:
     mandati: dict = field(default_factory=dict)       # numero → (tattica.Mandato, esito) della stagione
     discorsi: list = field(default_factory=list)      # (momento, giornata, squadra, tono, variazione del morale)
     piani: list = field(default_factory=list)         # (competizione, squadra, approccio, giusto) di ogni gara
-    priorita: list = field(default_factory=list)      # (giornata, squadra, priorità, giocatori a riposo)
+    priorita: list = field(default_factory=list)      # (giornata, squadra, priorità) se non è la normale (LEG074)
+    importanze: list = field(default_factory=list)    # (competizione, squadra, livello, a riposo) di ogni gara (LEG172)
     condizioni_stelle: list = field(default_factory=list)   # condizione delle 3 stelle dei club del computer prima
                                                       #  di ogni gara di regular season (controllo di LEG074)
     adesioni: list = field(default_factory=lambda: [0.0, 0, 0])   # adesione per giocatore e gara di regular

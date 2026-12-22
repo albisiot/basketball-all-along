@@ -13,8 +13,10 @@ priorità «riposo».
 - Morale (LEG072): da 20 a 90, riparte da 60 a ogni stagione; dopo ogni gara +8·(vittoria − probabilità attesa),
   poi torna verso 60 del 10%; in campo da −0,4 a +0,3 punti.
 - Discorsi (LEG073): uno per girone e uno prima dei playoff, tre toni.
-- Priorità (LEG074): massima (minuti da playoff, nessuno riposa), normale (riposa solo chi è molto stanco), riposo
-  (stanno fuori le stelle stanche).
+- Importanza della partita (DEC74, LEG172, LEG173): quattro livelli, da «poco importante» a «decisiva». Più conta la
+  partita, più corta è la rotazione e più minuti hanno i migliori (USO, letto da formazione.py).
+- Priorità (LEG074): massima (come una partita decisiva, nessuno riposa), normale (decide il tecnico secondo
+  l'importanza), riposo (come una partita poco importante: stanno fuori le stelle stanche).
 Il motore partita non importa questo modulo: riceve i bonus, il ritmo e la priorità già calcolati.
 """
 import statistics
@@ -64,6 +66,32 @@ CASO_DISCORSO = 3.0
 VOLATA = 8                     # ultime giornate in cui togliere pressione aiuta chi è vicino al limite dell'obiettivo
 ATTESA_DISCORSO = 3            # nelle prime giornate del girone il computer non parla
 ULTIME_DEL_GIRONE = 2
+
+# ---------------------------------------------------------------- importanza della partita (DEC74, LEG172, LEG173)
+POCO, IMPORTANTE, DECISIVA = "poco", "importante", "decisiva"
+IMPORTANZE = (POCO, NORMALE, IMPORTANTE, DECISIVA)
+NOMI_IMPORTANZA = {POCO: "Poco importante", NORMALE: "Normale", IMPORTANTE: "Importante", DECISIVA: "Decisiva"}
+BILICO = (0.065, 1.0)          # decisiva: nell'ultimo 6,5% delle gare del club (3 su 46, 1 su 18), a non più di 1
+                               #  partita da un taglio
+CORSA = (0.175, 2.0)           # importante: nell'ultimo 17,5% (8 su 46, 3 su 18), a non più di 2 partite da un taglio
+SCONTRO = (0.5, 2, 2.0)        # importante: da metà stagione, a non più di 2 posti dall'avversario ed entrambi a non
+                               #  più di 2 partite da un taglio
+VERTICE = (0.25, 3)            # importante: da un quarto della stagione, tutti e due tra i primi 3
+AVVERSARIO_DEBOLE = 5.0        # poco importante: almeno tanti punti di forza (campo compreso) sopra l'avversario
+
+
+@dataclass(frozen=True)
+class Uso:
+    """LEG173: come il tecnico usa la rosa secondo l'importanza della partita."""
+    rotazione: int      # uomini in più o in meno della sua rotazione di sempre (sempre tra 8 e 11)
+    peso: float         # quanto contano i punti di valore nei minuti: exp(peso·(valore − media della rotazione))
+    massimo: int        # minuti previsti al massimo per un giocatore
+    cambio: float       # quota della soglia per lasciare il quintetto tipo; sotto 1 serve anche una rotazione più forte
+    giovani: float      # quota del vantaggio dei giovani del mandato (LEG068)
+
+
+USO = {POCO: Uso(1, 0.02, 34, 1.0, 1.0), NORMALE: Uso(0, 0.04, 36, 1.0, 1.0),
+       IMPORTANTE: Uso(-1, 0.05, 38, 0.5, 0.5), DECISIVA: Uso(-2, 0.06, 42, 0.0, 0.0)}
 
 # ---------------------------------------------------------------- priorità (LEG074)
 MASSIMA, RIPOSO = "massima", "riposo"
@@ -308,16 +336,51 @@ def stella_stanca(g):
     return g.salute.condizione < (soglia_anziani if g.eta >= eta else soglia)
 
 
-def a_riposo(pronti, priorita):
-    """LEG074: chi tra i disponibili sta fuori per la priorità: con «normale» chi è sotto 75 di condizione, con
-    «riposo» le stelle stanche (al massimo 2), con «massima» nessuno. Mai sotto 9 disponibili."""
+def importanza_regular(posizione, posizione_avversario, distacchi, distacchi_avversario, mancano, gare, diff):
+    """LEG172: quanto conta per un club una gara di regular season: (livello, motivo). distacchi: partite di distacco
+    da ogni taglio della classifica (vuoto prima della prima giornata); mancano: gare che restano al club, questa
+    compresa, su «gare» in tutto; diff: punti di forza in più rispetto all'avversario, campo compreso."""
+    if distacchi:
+        fatte, vicino = 1.0 - mancano / gare, min(distacchi)
+        if vicino > mancano:
+            return POCO, "la classifica è già decisa"
+        if mancano <= round(BILICO[0] * gare) and vicino <= BILICO[1]:
+            return DECISIVA, "ultime gare con la classifica in bilico"
+        da, posti, partite = SCONTRO
+        if (fatte >= da and abs(posizione - posizione_avversario) <= posti
+                and max(vicino, min(distacchi_avversario)) <= partite):
+            return IMPORTANTE, "scontro diretto in classifica"
+        if mancano <= round(CORSA[0] * gare) and vicino <= CORSA[1]:
+            return IMPORTANTE, "volata per un posto migliore"
+        if fatte >= VERTICE[0] and max(posizione, posizione_avversario) <= VERTICE[1]:
+            return IMPORTANTE, "sfida tra le prime della classifica"
+    if diff >= AVVERSARIO_DEBOLE:
+        return POCO, "avversario molto più debole"
+    return NORMALE, ""
+
+
+def con_priorita(importanza, priorita, utente):
+    """LEG074: il livello che vale in campo. La priorità dell'utente vince sempre sul giudizio del tecnico; quella del
+    direttore del computer non fa riposare nessuno in una gara importante."""
     if priorita == MASSIMA:
+        return DECISIVA
+    if priorita == RIPOSO and (utente or importanza in (POCO, NORMALE)):
+        return POCO
+    return importanza
+
+
+def a_riposo(pronti, importanza):
+    """LEG074, LEG173: chi tra i disponibili sta fuori: nelle gare normali chi è sotto 75 di condizione, in quelle poco
+    importanti anche le stelle stanche (al massimo 2), in quelle importanti e decisive nessuno. Mai sotto 9
+    disponibili."""
+    if importanza in (IMPORTANTE, DECISIVA):
         return []
-    if priorita == RIPOSO:
+    scelti = []
+    if importanza == POCO:
         stelle = sorted(pronti, key=lambda g: (-g.valore, g.id))[:STELLE]
         scelti = [g for g in stelle if stella_stanca(g)][:RIPOSI_MASSIMI]
-    else:
-        scelti = sorted((g for g in pronti if g.salute.condizione < STANCO), key=lambda g: (g.salute.condizione, g.id))
+    scelti += sorted((g for g in pronti if g.salute.condizione < STANCO and g not in scelti),
+                     key=lambda g: (g.salute.condizione, g.id))
     return scelti[:max(0, len(pronti) - MINIMO_DISPONIBILI)]
 
 

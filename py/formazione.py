@@ -4,11 +4,15 @@ che il motore gioca.
 - Quintetto: abbinamento goloso giocatore-posto sul quintetto tipo del tecnico; si passa a un altro quintetto tipo solo
   se la media migliora di più di 3·(1 − flessibilità/100). «Due lunghi» ha i posti del classico; «Senza ruoli» prende
   i cinque migliori e non ha posti fuori ruolo.
+- Importanza della partita (DEC74, LEG173; tattica.USO): in quelle importanti e decisive la rotazione si accorcia di 1 e
+  2 uomini, i minuti vanno di più ai migliori (fino a 38 e 42 a testa) e il tecnico lascia più facilmente il suo
+  quintetto tipo, se così è più forte tutta la rotazione; in quelle poco importanti c'è un uomo in più e nessuno
+  supera i 34 minuti.
 - Rotazione: lunga quanto dice il tecnico (da 8 a 11); le riserve sono i migliori tra gli altri, con 3 punti di
   bonus a chi copre (in posizione principale o secondaria) un posto del quintetto che nessuna riserva copre ancora.
 - Minuti previsti: i minuti di partenza della lunghezza (costanti.MINUTI_ROTAZIONE) × exp(0,04·(valore − media della
-  rotazione)), × 1,1 per il sesto uomo realizzatore, riportati a 240 con un massimo di 36 a testa (40 nei playoff;
-  con pochi disponibili il massimo sale a 240 diviso i disponibili).
+  rotazione)), × 1,1 per il sesto uomo realizzatore, riportati a 240 con un massimo di 36 a testa (nelle partite
+  normali; con pochi disponibili il massimo sale a 240 diviso i disponibili).
 - Compiti: prima i preferiti del tecnico, ciascuno al più adatto che non ne ha ancora uno, poi per ognuno il più
   adatto; adatto = media delle capacità del compito − 0,15 × distanza delle tendenze dagli intervalli tattici.
   Il sesto uomo realizzatore (CMP12) solo a chi parte dalla panchina.
@@ -26,7 +30,6 @@ import partita as pt
 import tattica as tt
 
 CAMBIO_QUINTETTO = 3.0
-PESO_VALORE_MINUTI = 0.04
 SESTO_UOMO = "CMP12"
 MINUTI_SESTO_UOMO = 1.1
 DISTANZA_COMPITO = 0.15
@@ -87,20 +90,22 @@ def abbina(rosa, posti, scelta=valore):
     return media, [(rosa[scelti[j][0]], posti[j]) for j in sorted(scelti)]
 
 
-def quintetto(rosa, tecnico, scelta=valore):
-    """(titolari [(giocatore, posto)], senza ruoli) secondo il quintetto tipo del tecnico (LEG101)."""
+def quintetto(rosa, tecnico, scelta=valore, cambio=1.0, prova=None):
+    """(titolari [(giocatore, posto)], senza ruoli) secondo il quintetto tipo del tecnico (LEG101). cambio: quota della
+    soglia per passare a un altro quintetto (LEG173); prova: la forza di tutta la rotazione con questi titolari, se
+    deve migliorare anche quella (un centro fuori ruolo per 42 minuti può costare più di quanto dà il quintetto)."""
     tipo = tecnico.quintetto if tecnico.quintetto in c.QUINTETTI_TIPO else "Classico"
     posti = c.QUINTETTI_TIPO[tipo]
     if posti is None:
         migliori = sorted(rosa, key=lambda g: (-scelta(g), g.id))[:c.IN_CAMPO]
         return [(g, g.posizione) for g in migliori], True
     media, titolari = abbina(rosa, posti, scelta)
-    soglia = CAMBIO_QUINTETTO * (1.0 - tecnico.competenze.get("flessibilita", 50.0) / 100.0)
+    soglia = cambio * CAMBIO_QUINTETTO * (1.0 - tecnico.competenze.get("flessibilita", 50.0) / 100.0)
     for altro in SCHIERAMENTI_ALTERNATIVI:
         if c.QUINTETTI_TIPO[altro] == posti:
             continue
         media_altro, titolari_altro = abbina(rosa, c.QUINTETTI_TIPO[altro], scelta)
-        if media_altro > media + soglia:
+        if media_altro > media + soglia and (prova is None or prova(titolari_altro) > prova(titolari)):
             media, titolari = media_altro, titolari_altro
     return titolari, False
 
@@ -124,14 +129,15 @@ def scegli_riserve(candidati, posti, n, senza_ruoli, scelta=valore):
     return sorted(scelte, key=lambda g: (-scelta(g), g.id))
 
 
-def minuti(valori, sesti, lunghezza, playoff):
-    """Minuti previsti della rotazione (stesso ordine dei valori: titolari, poi riserve)."""
+def minuti(valori, sesti, lunghezza, importanza=tt.NORMALE):
+    """Minuti previsti della rotazione (stesso ordine dei valori: titolari, poi riserve), secondo l'importanza della
+    partita (LEG173)."""
+    uso = tt.USO[importanza]
     base = c.MINUTI_ROTAZIONE[lunghezza]
     media = sum(valori) / len(valori)
-    grezzi = [m * math.exp(PESO_VALORE_MINUTI * (v - media)) * (MINUTI_SESTO_UOMO if sesto else 1.0)
+    grezzi = [m * math.exp(uso.peso * (v - media)) * (MINUTI_SESTO_UOMO if sesto else 1.0)
               for m, v, sesto in zip(base, valori, sesti)]
-    massimo = c.MINUTI_MASSIMI_PLAYOFF if playoff else c.MINUTI_MASSIMI
-    massimo = max(massimo, c.MINUTI_SQUADRA / len(valori))   # con pochi disponibili il tetto sale
+    massimo = max(uso.massimo, c.MINUTI_SQUADRA / len(valori))   # con pochi disponibili il tetto sale
     fissati = [None] * len(grezzi)
     while True:
         restanti = c.MINUTI_SQUADRA - sum(m for m in fissati if m is not None)
@@ -153,25 +159,40 @@ def forza(f):
                for x in f.giocatori) / c.MINUTI_SQUADRA
 
 
-def prepara(nome, rosa, tecnico, dati, playoff=False, giovani=0.0):
+def prepara(nome, rosa, tecnico, dati, importanza=tt.NORMALE, giovani=0.0):
     """La Formazione di una squadra per il motore. dati: lega.Dati (formule delle capacità, compiti, dimensioni);
-    giovani: punti di vantaggio dei giocatori fino a 22 anni (mandato accettato, LEG068)."""
+    importanza: il livello della partita (LEG172), che cambia rotazione, minuti e quintetto (LEG173); giovani: punti di
+    vantaggio dei giocatori fino a 22 anni (mandato accettato, LEG068)."""
+    uso = tt.USO[importanza]
+    vantaggio = giovani * uso.giovani
+
     def scelta(g):
-        return g.valore + (giovani if g.eta <= tt.ETA_GIOVANI else 0.0)
-    titolari, senza_ruoli = quintetto(rosa, tecnico, scelta)
-    scelti = {id(g) for g, _ in titolari}
-    titolari.sort(key=lambda x: -scelta(x[0]))   # i minuti più alti a chi vale di più
-    altri = sorted((g for g in rosa if id(g) not in scelti), key=lambda g: (-scelta(g), g.id))
-    lunghezza = max(min(c.MINUTI_ROTAZIONE), min(max(c.MINUTI_ROTAZIONE), tecnico.rotazione, len(rosa)))
-    riserve = scegli_riserve(altri, [p for _, p in titolari], lunghezza - c.IN_CAMPO, senza_ruoli, scelta)
-    fuori = [g for g in altri if g not in riserve]
+        return g.valore + (vantaggio if g.eta <= tt.ETA_GIOVANI else 0.0)
+    lunghezza = max(min(c.MINUTI_ROTAZIONE), min(max(c.MINUTI_ROTAZIONE), tecnico.rotazione + uso.rotazione, len(rosa)))
+
+    def con_riserve(titolari, senza_ruoli=False):
+        """Titolari con i minuti più alti a chi vale di più, riserve e chi resta fuori."""
+        titolari = sorted(titolari, key=lambda x: -scelta(x[0]))
+        scelti = {id(g) for g, _ in titolari}
+        altri = sorted((g for g in rosa if id(g) not in scelti), key=lambda g: (-scelta(g), g.id))
+        riserve = scegli_riserve(altri, [p for _, p in titolari], lunghezza - c.IN_CAMPO, senza_ruoli, scelta)
+        return titolari, riserve, [g for g in altri if g not in riserve]
+
+    def prova(titolari):
+        titolari, riserve, _ = con_riserve(titolari)
+        previsti = minuti([scelta(g) for g, _ in titolari] + [scelta(g) for g in riserve],
+                          [False] * (c.IN_CAMPO + len(riserve)), lunghezza, importanza)
+        valori = [g.valore + c.scarto_posizione(g.posizione, g.secondarie, p) for g, p in titolari]
+        return sum(m * v for m, v in zip(previsti, valori + [g.valore for g in riserve]))
+    titolari, senza_ruoli = quintetto(rosa, tecnico, scelta, uso.cambio, prova if uso.cambio < 1.0 else None)
+    titolari, riserve, fuori = con_riserve(titolari, senza_ruoli)
     ordine = [g for g, _ in titolari] + riserve + fuori
     capacita = [g.capacita_attuali(dati.formule) for g in ordine]
     elenco = [(g, k, i < c.IN_CAMPO) for i, (g, k) in enumerate(zip(ordine, capacita))]
     assegnati = assegna_compiti(elenco, tecnico.compiti, dati.compiti, dati.dimensioni)
     rotazione = ordine[:lunghezza]
     previsti = minuti([scelta(g) for g in rotazione], [x == SESTO_UOMO for x in assegnati[:lunghezza]], lunghezza,
-                      playoff)
+                      importanza)
     previsti += [0.0] * (len(ordine) - lunghezza)
     posti = {id(g): p for g, p in titolari}
     giocatori = []
