@@ -137,11 +137,12 @@ def formato(squadre, playoff=0, con_play_in=True):
 # stagione di riferimento (2025-26, senza l'anno): andata dal martedì 21 ottobre alla domenica 11 gennaio e ritorno dal
 # giovedì 22 gennaio alla domenica 12 aprile, con le giornate sparse in modo uniforme in ogni girone; la coppa di metà
 # stagione tra i due gironi (quarti giovedì 15 gennaio, semifinali sabato 17, finale domenica 18; la Final Four solo le
-# ultime due); il play-in martedì 14 aprile (le prime due gare) e venerdì 17 (l'ultima); i playoff dalla domenica 19
+# ultime due), poi l'All-Star Game martedì 20 gennaio (DEC76); il play-in martedì 14 aprile (le prime due gare) e venerdì 17 (l'ultima); i playoff dalla domenica 19
 # aprile, una gara ogni 2 giorni e un turno ogni 16 (c'è posto per le 7 gare).
 INIZIO_ANDATA, FINE_ANDATA = date(2025, 10, 21), date(2026, 1, 11)
 INIZIO_RITORNO, FINE_RITORNO = date(2026, 1, 22), date(2026, 4, 12)
 DATE_COPPA = (date(2026, 1, 15), date(2026, 1, 17), date(2026, 1, 18))   # le ultime tante quanti i turni
+DATA_ALL_STAR = date(2026, 1, 20)   # DEC76: martedì, tra la finale di coppa e il girone di ritorno
 DATE_PLAY_IN = (date(2026, 4, 14), date(2026, 4, 17))
 INIZIO_PLAYOFF = date(2026, 4, 19)
 GIORNI_GARA, GIORNI_TURNO = 2, 16

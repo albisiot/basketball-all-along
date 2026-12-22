@@ -22,6 +22,7 @@ import statistics
 from datetime import timedelta
 
 import albo
+import all_star as asg
 import allenamento as al
 import calendario as cal
 import cassa as cs
@@ -315,6 +316,8 @@ def gare(lega, competizione, playoff=False):
         if registro:
             registra_gara(lega, competizione, casa, ospite, esito, turno, [livello for livello, _ in giudizi])
         sts.registra(st.statistiche.setdefault(competizione, sts.Statistiche()), esito, casa, ospite)
+        if competizione == REGULAR:
+            asg.registra(st.periodi, st.giornata + 1, esito, casa, ospite)
         if competizione == PLAYOFF and turno == cal.FINALE:
             sts.registra(st.statistiche.setdefault(FINALI, sts.Statistiche()), esito, casa, ospite)
         dopo_gara(lega, a, esito.tabellino[0], competizione)
@@ -371,13 +374,18 @@ def registra_gara(lega, competizione, casa, ospite, esito, turno=None, importanz
             d["cronaca"] = d["andamento"] = None
     st.dettagli[chiave_gara(lega, competizione, casa, ospite, turno)] = {
         "competizione": competizione, "giorno": st.giorno, "casa": casa, "ospite": ospite, "utente": mia,
-        "punti": tuple(esito.punti), "parziali": [tuple(p) for p in esito.parziali],
-        "supplementari": esito.supplementari, "importanze": importanze,
-        "squadre": tuple(tuple(s[v] for v in pt.VOCI_SQUADRA) for s in esito.squadre),
-        "tabellino": tuple(tuple((i, r["titolare"], *(r[v] for v in VOCI_TABELLINO), bool(r["infortunio"]),
-                                  bool(r["espulso"])) for i, r in t.items()) for t in esito.tabellino),
-        "cronaca": esito.cronaca, "andamento": esito.andamento}
+        "importanze": importanze, **dettaglio(esito)}
     albo.registra_gara(st.massimi, st.numero, st.giorno, competizione, casa, ospite, tuple(esito.punti), esito.tabellino)
+
+
+def dettaglio(esito):
+    """DEC32: punteggio, statistiche di squadra, tabellino, cronaca e andamento di una gara, per l'app."""
+    return {"punti": tuple(esito.punti), "parziali": [tuple(p) for p in esito.parziali],
+            "supplementari": esito.supplementari,
+            "squadre": tuple(tuple(s[v] for v in pt.VOCI_SQUADRA) for s in esito.squadre),
+            "tabellino": tuple(tuple((i, r["titolare"], *(r[v] for v in VOCI_TABELLINO), bool(r["infortunio"]),
+                                      bool(r["espulso"])) for i, r in t.items()) for t in esito.tabellino),
+            "cronaca": esito.cronaca, "andamento": esito.andamento}
 
 
 def forza_gara(lega, s):
@@ -1275,14 +1283,36 @@ def gioca_giornate(lega, fino):
         if lega.regole.motore:
             settimana(lega)
             umore_giornata(lega)
+            asg.chiudi(st.periodi, st.premi_periodi, st.giornata, len(st.calendario))
         mercato_giornata(lega)
 
 
 def andata(lega):
     """2. Girone d'andata (prima metà della regular season, DEC60): giornate 1 … meta, poi la classifica di metà
-    stagione."""
+    stagione e, con il motore, i convocati per l'All-Star Game (DEC76, LEG176)."""
     gioca_giornate(lega, meta(lega))
     lega.stagione.classifica_meta = cal.classifica(numeri(lega), lega.stagione.risultati, lega.rnd)[0]
+    if lega.regole.motore:
+        lega.stagione.all_star = asg.convoca(lega.stagione.statistiche[REGULAR], lega.giocatori)
+
+
+def all_star(lega):
+    """DEC76, LEG177: l'All-Star Game, tra la coppa e il girone di ritorno. Non cambia la lega: il suo caso viene dal
+    seme della carriera e dal numero della stagione, i giocatori non prendono stanchezza, infortuni o record."""
+    st = lega.stagione
+    if not lega.regole.motore:
+        return
+    regular = st.statistiche[REGULAR]
+    a = st.all_star = st.all_star or asg.convoca(regular, lega.giocatori)
+    if a is None or a.gara is not None:
+        return
+    asg.sostituisci(a, regular, lega.giocatori, lambda g: sl.disponibile(g, squalifiche=False))
+    panchine = [s for s in (lega.per_numero[k] for k in st.classifica_meta) if s.tecnico is not None][:2]
+    while len(panchine) < 2:   # quasi tutti i club senza tecnico: i traghettatori
+        panchine.append(next(s for s in lega.squadre if s not in panchine))
+    esito = asg.gioca(a, regular, lega.giocatori, [(tecnico_in_panchina(lega, s), s.numero) for s in panchine],
+                      lega.dati, f"{lega.seme}|all-star|{st.numero}")
+    a.gara = dettaglio(esito)
 
 
 def apri_final_eight(lega):
@@ -1311,9 +1341,10 @@ def final_eight(lega):
 
 
 def meta_stagione(lega):
-    """4. Esoneri dei direttori con pazienza 1 molto sotto l'obiettivo, se il club può pagare l'uscita e un libero
-    (LEG033, LEG090); finestra di scambi (LEG092-LEG095), che si chiude al ritorno. Chi cambia tecnico o giocatori
-    rifà la formazione alla gara dopo (LEG061)."""
+    """4. All-Star Game (LEG177); esoneri dei direttori con pazienza 1 molto sotto l'obiettivo, se il club può pagare
+    l'uscita e un libero (LEG033, LEG090); finestra di scambi (LEG092-LEG095), che si chiude al ritorno. Chi cambia
+    tecnico o giocatori rifà la formazione alla gara dopo (LEG061)."""
+    all_star(lega)
     st = lega.stagione
     cambiate = []
     media = lega.contesto.media_tecnici

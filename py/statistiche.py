@@ -26,7 +26,8 @@ RENDIMENTO_MASSIMO = 2.5
 # premi
 QUOTA_PREMI = 0.6              # partite giocate, sul totale della squadra
 PESO_DIFESA_SQUADRA = 0.25     # miglior difensore: per punto subito in meno della media a partita
-QUINTETTO = {c.GUARDIA: 2, c.ALA: 2, c.CENTRO: 1}
+QUINTETTO = {c.GUARDIA: 2, c.ALA: 2, c.CENTRO: 1}   # del quintetto difensivo; gli altri due non guardano il ruolo
+VOCI_PREMIO = ("punti", "rimbalzi", "assist", "recuperi", "stoppate", "valutazione")   # le cifre del premiato
 
 
 @dataclass
@@ -132,9 +133,11 @@ def valutazioni(stat):
 
 
 def premi(stat, giocatori, matricole, prima=None):
-    """LEG120: premi della regular season: {premio: id} (primo quintetto: elenco di id). matricole: id al primo anno dopo
-    il draft annuale; prima: valutazioni medie della stagione prima (valutazioni()). Chi non ha giocato almeno il 60%
-    delle partite della squadra non concorre; per il più migliorato serve il 60% anche nella stagione prima."""
+    """LEG120: premi della regular season: {premio: id} (primo, secondo quintetto e quintetto difensivo: elenchi di id).
+    Primo e secondo quintetto (DEC77) sono i posti 1-5 e 6-10 della classifica per l'MVP, di qualsiasi ruolo.
+    matricole: id al primo anno dopo il draft annuale; prima: valutazioni medie della stagione prima (valutazioni()).
+    Chi non ha giocato almeno il 60% delle partite della squadra non concorre; per il più migliorato serve il 60% anche
+    nella stagione prima."""
     ammessi = {i: x for i, x in concorrenti(stat).items() if i in giocatori}
     if not ammessi:
         return {}
@@ -151,22 +154,29 @@ def premi(stat, giocatori, matricole, prima=None):
         return per36 + PESO_DIFESA_SQUADRA * (media_subiti - subiti[x["squadra"]])
 
     valutazione = lambda x: per_partita(x, "valutazione")   # noqa: E731
+    voti_mvp = {i: valutazione(x) * (0.5 + percentuale(stat, x["squadra"])) for i, x in ammessi.items()}
+    classifica_mvp = sorted(ammessi, key=lambda i: (voti_mvp[i], i), reverse=True)
     migliorati = [i for i in ammessi if i in prima and valutazione(ammessi[i]) > prima[i]]
     esito = {
-        "mvp": migliore(ammessi, lambda x: valutazione(x) * (0.5 + percentuale(stat, x["squadra"]))),
+        "mvp": classifica_mvp[0],
         "marcatore": migliore(ammessi, lambda x: per_partita(x, "punti")),
         "difensore": migliore(ammessi, difesa),
         "matricola": migliore((i for i in ammessi if i in matricole), valutazione),
         "sesto_uomo": migliore((i for i, x in ammessi.items() if 2 * x["partenze"] < x["partite"]), valutazione),
         "migliorato": max(migliorati, key=lambda i: (valutazione(ammessi[i]) - prima[i], i)) if migliorati else None,
     }
-    quintetto = []
-    for ruolo, n in QUINTETTO.items():
-        scelti = sorted((i for i in ammessi if giocatori[i].ruolo == ruolo),
-                        key=lambda i: (-valutazione(ammessi[i]), i))[:n]
-        quintetto += scelti
-    esito["quintetto"] = quintetto
+    esito["quintetto"] = classifica_mvp[:c.IN_CAMPO]
+    esito["quintetto_2"] = classifica_mvp[c.IN_CAMPO:2 * c.IN_CAMPO]
+    esito["quintetto_difensivo"] = [i for ruolo, n in QUINTETTO.items() for i in sorted(
+        (i for i in ammessi if giocatori[i].ruolo == ruolo), key=lambda i: (difesa(ammessi[i]), i), reverse=True)[:n]]
     return esito
+
+
+def cifre_premio(x):
+    """Le cifre a partita del premiato nelle partite del premio, a un decimale (restano nella storia)."""
+    p = max(1, x["partite"])
+    righe = dict(x, rimbalzi=x["rimbalzi_offensivi"] + x["rimbalzi_difensivi"])
+    return {"partite": x["partite"]} | {v: round(righe[v] / p, 1) for v in VOCI_PREMIO}
 
 
 def mvp_squadra(stat, numero):

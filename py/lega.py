@@ -165,6 +165,10 @@ class Stagione:
     matricole: set = field(default_factory=set)       # id scelti nel draft annuale della stagione prima
     valutazioni_prima: dict = None                    # id → valutazione media della regular season prima (LEG120)
     premi: dict = field(default_factory=dict)
+    all_star: object = None                           # DEC76: all_star.AllStar, solo con il motore
+    periodi: dict = field(default_factory=dict)       # DEC76, LEG178: settimana e mese in corso → [prima giornata,
+                                                      #  statistiche.Statistiche]
+    premi_periodi: dict = field(default_factory=dict)   # settimana e mese → premi già assegnati (all_star.chiudi)
     classe: list = field(default_factory=list)
     ritirati: list = field(default_factory=list)
     ordine_draft: list = field(default_factory=list)

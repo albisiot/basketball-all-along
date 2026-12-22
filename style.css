@@ -170,6 +170,9 @@ body:not(:has(#schede:not([hidden]))) main { padding-bottom: 28px; }
 .voce .nome { font-weight: 700; overflow-wrap: anywhere; }
 .voce .dett { color: var(--tenue); font-size: 13px; }
 .voce .premiato + .premiato { margin-top: 6px; }
+/* DEC76: palmarès nella scheda del giocatore, un premio per riga */
+.riga-palmares { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 4px 0; font-size: 14px; }
+.riga-palmares span { text-align: right; font-size: 13px; }
 .cifre { display: grid; grid-template-columns: repeat(auto-fit, minmax(72px, 1fr)); gap: 8px; margin: 10px 0; }
 .cifra { background: var(--carta2); border-radius: var(--raggio-piccolo); padding: 8px; text-align: center; min-width: 0; }
 .cifra b { display: block; font-size: 17px; font-weight: 700; }
@@ -364,6 +367,8 @@ button.risultato { cursor: pointer; border-color: var(--bordo-forte); }
 .risultato.mio { background: var(--accento-tenue); }
 .risultato .squadra { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 13px; font-weight: 600; }
 .risultato .squadra span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.risultato.stelle .squadra span { white-space: normal; overflow-wrap: anywhere; }
+.risultati + p { margin-top: 12px; }
 .risultato .squadra.destra { justify-content: flex-end; text-align: right; }
 .risultato .squadra.vince { font-weight: 700; }
 .risultato .punteggio { font-size: 15px; white-space: nowrap; text-align: center; }
@@ -703,6 +708,7 @@ button.gg { cursor: pointer; }
   position: absolute; top: 2px; right: 2px; font-size: 8px; font-weight: 700; line-height: 1; padding: 2px 3px; border-radius: 3px;
   background: #0b1220; color: #d4ff3a;
 }
+.gg-ev.ev-all_star { background: #1d4ed8; color: #ffffff; }
 .gg-ev.ev-play_in { background: #7a5c00; color: #ffffff; }
 .gg-ev.ev-playoff { background: #b91c1c; color: #ffffff; }
 .gg.partita { background: var(--carta); border-color: var(--bordo-forte); }

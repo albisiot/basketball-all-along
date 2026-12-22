@@ -132,12 +132,22 @@ def palmares(storia):
     return esito
 
 
+def stagioni_premi(storia, gid):
+    """DEC76: le stagioni in cui un giocatore ha vinto ogni premio, titolo e coppa, dalla prima: premio → [stagione]
+    (una per volta: due mesi vinti nella stessa stagione la mettono due volte)."""
+    esito = {}
+    for voce in storia:
+        for k, n in palmares([voce]).get(gid, {}).items():
+            esito.setdefault(k, []).extend([voce["stagione"]] * n)
+    return esito
+
+
 # ---------------------------------------------------------------- Hall of Fame (LEG154)
 
 def punteggio(righe, premi):
     """LEG154: punteggio di carriera nella lega: punti dei premi (MVP 8, MVP delle finali 5, quintetto e difensore 3,
     marcatore e MVP della coppa 2, sesto uomo, matricola e più migliorato 1), 3 per titolo, 1 per coppa e un punto
-    ogni 1000 di valutazione totale (regular season e playoff)."""
+    ogni 1000 di valutazione totale (regular season e playoff). I premi di DEC76 non danno punti."""
     valutazione = sum(_voce(r[2], "valutazione") + (_voce(r[3], "valutazione") if r[3] else 0) for r in righe)
     return (sum(PUNTI_PREMI.get(k, 0) * n for k, n in premi.items())
             + PUNTI_TITOLO * premi.get("titoli", 0) + PUNTI_COPPA * premi.get("coppe", 0)

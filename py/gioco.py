@@ -27,6 +27,7 @@ import zlib
 from datetime import date
 
 import albo
+import all_star as asg
 import allenamento as al
 import calendario as cal
 import cassa as cs
@@ -577,6 +578,7 @@ class Carriera:
         while st.giornata < min(obiettivo, fine):
             sg.gioca_giornate(L, st.giornata + 1)
             self.notizie_umore()
+            self.notizie_premi()
             self.notizie_mercato()
             if avanzamento is not None:
                 avanzamento(st.giornata, len(st.calendario), f"Giornata {st.giornata} di {len(st.calendario)}",
@@ -602,6 +604,43 @@ class Carriera:
             elif esito == "chiede":
                 self.notizia(f"{g.nome} chiede a {self.nome(numero)} di essere ceduto.", "lega")
 
+    def notizie_premi(self):
+        """DEC76, LEG178: i premi assegnati dopo l'ultima giornata: sempre il giocatore del mese, quello della settimana
+        solo se è dell'utente."""
+        st = self.lega.stagione
+        for tipo, voci in st.premi_periodi.items():
+            if not voci or voci[-1]["al"] != st.giornata:
+                continue
+            v = voci[-1]
+            mio = v["club"] == self.numero
+            quando = vs.periodo_premio(tipo, v, len(st.calendario))
+            nome = self.lega.giocatori[v["id"]].nome
+            if tipo == asg.MESE:
+                self.notizia(f"Giocatore del mese ({quando}): {nome} ({self.nome(v['club'])}).",
+                             "utente" if mio else "lega")
+            elif mio:
+                self.notizia(f"Giocatore della settimana ({quando}): {nome}.", "utente")
+
+    def notizie_all_star(self):
+        """DEC76: i convocati (dopo l'andata) o il risultato dell'All-Star Game (a metà stagione)."""
+        d = vs.all_star_breve(self)
+        if d is None:
+            return
+        if d["gara"] is None:
+            capitani = " e ".join(f"{x['nome']} ({x['club']['nome']})" for x in d["capitani"])
+            self.notizia(f"All-Star Game, i convocati: in testa ai voti {capitani}.", "lega")
+            if d["miei"]:
+                self.notizia("All-Star Game: " + (f"{len(d['miei'])} convocati tuoi: " if len(d["miei"]) > 1
+                                                  else "convocato ") + ", ".join(x["nome"] for x in d["miei"]) + ".",
+                             "utente")
+            return
+        g = d["gara"]
+        prima, seconda = (0, 1) if g["punti"][0] > g["punti"][1] else (1, 0)
+        nomi = (g["casa"]["nome"], g["ospite"]["nome"])
+        self.notizia(f"All-Star Game: {nomi[prima]} batte {nomi[seconda]} {g['punti'][prima]}-{g['punti'][seconda]}. "
+                     f"MVP {d['mvp']['nome']} ({d['mvp']['club']}).",
+                     "utente" if d["mvp"]["numero"] == self.numero else "lega")
+
     def tutto(self, avanzamento=None):
         """Il resto della stagione senza fermarsi: Final Eight, metà stagione senza scelte, ritorno, playoff."""
         while self.fase in ("stagione", "final_eight", "meta", "playoff"):
@@ -621,6 +660,7 @@ class Carriera:
         dentro = self.numero in L.stagione.classifica_meta[:self.formato.squadre_coppa]
         meta = "Finito il girone d'andata" if sg.gironi(L) == 2 else "Siamo a metà regular season"
         self.notizia(f"{meta}: {'sei' if dentro else 'non sei'} nella {coppa}.", "utente")
+        self.notizie_all_star()
         self.fase = "final_eight"
 
     def gioca_final_eight(self, avanzamento=None):
@@ -638,6 +678,7 @@ class Carriera:
             self.notizia(f"{self.nome(t.vincente)} vince la {coppa}.", "lega")
             tecnici = {s.numero: s.tecnico for s in L.squadre}
             sg.esegui(L, "meta_stagione")
+            self.notizie_all_star()
             for s in L.squadre:
                 if s.tecnico is not tecnici[s.numero] and s.tecnico is not None:
                     self.notizia(f"{s.nome} cambia tecnico: arriva {s.tecnico.nome}.", "tecnici")
@@ -752,15 +793,17 @@ class Carriera:
         if premi:
             self.notizia("Premi della stagione: " + "; ".join(
                 f"{vs.nome_premio(k, self.formato)} {v['nome']} ({v['club']}{vs.cifra_notizia(k, v)})"
-                for k, v in premi.items() if isinstance(v, dict))
+                for k, v in premi.items() if isinstance(v, dict) and k in st.premi)
                 + ".", "lega")
         self.riepilogo = {"stagione": st.numero, "posizione": posizione, "obiettivo": list(st.obiettivi[self.numero]),
                           "fiducia_prima": round(fiducia), "fiducia": round(u.direttore.fiducia),
                           "campione": self.nome(st.campione), "final_eight": self.nome(st.final_eight[-1][0].vincente),
-                          "premi": premi, "esonerato": st.esonero_utente is not None,
+                          "premi": {k: v for k, v in premi.items() if k in st.premi},
+                          "esonerato": st.esonero_utente is not None,
                           "squadra": vs.andamento_rosa(self, prima)}
         self.storia.append({"stagione": st.numero, "campione": self.nome(st.campione),
                             "final_eight": self.riepilogo["final_eight"], "premi": premi,
+                            "all_star": vs.gara_all_star(self),
                             "utente": {"club": u.nome, "posizione": posizione}, **vincitori})
         self.archivia_albo()
         for s in L.squadre:
@@ -1213,6 +1256,8 @@ class Carriera:
         if self.fase == "final_eight":
             t = st.tabellone_final_eight or cal.apri_final_eight(st.classifica_meta)   # lettura: non lo salva
             esito["final_eight"] = {"turno": t.turno[0].turno, "in_gara": gioca_ancora(t.turno, self.numero)}
+        if self.fase in ("final_eight", "meta"):
+            esito["all_star"] = vs.all_star_breve(self)   # DEC76
         if self.fase == "playoff":
             esito["playoff"] = self.situazione_playoff()
         if self.fase in ("fine_stagione", "esonerato", "fine_carriera"):
@@ -1485,6 +1530,9 @@ class Carriera:
             st.cessioni = []
         if st is not None and "importanze" not in st.__dict__:   # DEC74
             st.importanze = []
+        if st is not None:   # DEC76: a stagione cominciata i premi partono dalla prossima giornata
+            for nome, vuoto in (("all_star", None), ("periodi", {}), ("premi_periodi", {})):
+                st.__dict__.setdefault(nome, vuoto)
         if st is not None:   # DEC54: mercato in stagione
             for nome, vuoto in (("rifiuti_svincolati", {}), ("coperti", set()), ("firme_stagione", [])):
                 st.__dict__.setdefault(nome, vuoto)
