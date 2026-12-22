@@ -1040,7 +1040,7 @@ class Carriera:
             if i in self.lega.giocatori:
                 parole.append(self.lega.giocatori[i].nome)
             elif i.startswith("CR"):
-                parole.append(f"{i[2:].replace('.', ',')} crediti")
+                parole.append(sc.Crediti(i[2:]).nome)
             elif x is not None:
                 nome = vs.nome_scelta(self, x)
                 articolo = "il " if isinstance(x, cb.Diritto) else "" if x.quale else "la "

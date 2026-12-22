@@ -1848,7 +1848,7 @@ def elemento(car, x, q=None, impegni=None):
 
 def anteprima_scambio(car, club, dai=(), ricevi=()):
     """Cosa succede con uno scambio, prima di proporlo: ostacoli (LEG092), stipendi, monte e tetto, rosa e ruoli,
-    forza della rotazione secondo le stime dell'utente."""
+    forza della rotazione secondo le stime dell'utente, e quanti crediti può mettere ognuno dei due (DEC78)."""
     L, u = car.lega, car.u
     f = sg.finestra_aperta(L)
     s = L.per_numero[numero(club, "Club")]
@@ -1860,6 +1860,7 @@ def anteprima_scambio(car, club, dai=(), ricevi=()):
     cede_s = sg.elementi(L, s, riceve, chiesti)
     problemi = sc.ostacoli(sg.quadro_lettura(L), u, s, cede_u, cede_s)
     return {"ammesso": not problemi, "problemi": problemi, **effetti_scambio(car, s, cede_u, cede_s),
+            "crediti_massimi": [sc.crediti_massimi(u), sc.crediti_massimi(s)],
             "rifiuti": f.rifiuti.get(s.numero, 0), "rialzo": sc.RIALZO}
 
 

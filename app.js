@@ -4,6 +4,7 @@
 const $ = (sel, el = document) => el.querySelector(sel);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const num = (x, d = 1) => (x == null ? "–" : Number(x).toFixed(d).replace(".", ","));
+const crediti1 = (x) => `${cr(x)} ${Number(x) === 1 ? "credito" : "crediti"}`;
 const cr = (x) => (x == null ? "–" : String(Math.round(Number(x) * 100) / 100).replace(".", ","));
 const segno = (x, d = 1) => (x > 0 ? "+" : x < 0 ? "−" : "") + num(Math.abs(x), d);
 const stagioni = (n) => `${n} stagion${n === 1 ? "e" : "i"}`;
@@ -862,13 +863,20 @@ function filtraPosizione(el) {
   caricaElenco();
 }
 
-let timerCerca, timerMercato;
+let timerCerca, timerMercato, timerCrediti;
 document.addEventListener("input", (ev) => {
   const k = ev.target.dataset.mf;
   if (k) {
     filtroMercato[k] = ev.target.value;
     clearTimeout(timerMercato);
     timerMercato = setTimeout(caricaMercato, 250);
+    return;
+  }
+  const latoCrediti = ev.target.dataset.crediti;
+  if (latoCrediti) {   // DEC78: i crediti contano mentre si scrivono; su iPhone un tocco altrove non chiude il campo
+    impostaCrediti(latoCrediti, ev.target.value);
+    clearTimeout(timerCrediti);
+    timerCrediti = setTimeout(() => caricaScambio(true), 300);
     return;
   }
   if (ev.target.dataset.rotMinuti) {   // DEC75: mentre si trascina cambia solo il numero, al rilascio la rotazione
@@ -916,7 +924,13 @@ document.addEventListener("change", (ev) => {
   if (id === "premi-stagione") { stagionePremi = ev.target.value; disegna(); }
   if (id === "stipendi-club") { clubStipendi = ev.target.value; disegna(); }
   if (id === "sc-club") cambiaClubScambio(ev.target.value ? Number(ev.target.value) : null);
-  if (id === "sc-cr-dai" || id === "sc-cr-ricevi") { scambio[id === "sc-cr-dai" ? "crDai" : "crRicevi"] = ev.target.value; caricaScambio(); }
+  if (ev.target.dataset.crediti) {   // DEC78: all'uscita il campo mostra i crediti che contano davvero
+    const lato = ev.target.dataset.crediti;
+    impostaCrediti(lato, ev.target.value);
+    impostaCrediti(lato, testoCrediti(lato));
+    ev.target.value = scambio[CAMPO_CREDITI[lato]];
+    caricaScambio(true);
+  }
   if (ev.target.dataset.mv) { filtroMovimenti[ev.target.dataset.mv] = ev.target.value; disegna(); }
 });
 
@@ -1379,6 +1393,7 @@ function cartaFinestra() {
   const f = stato.scambi;
   if (!f) return "";
   const ricevute = f.ricevute.map((p, i) => cartaProposta(p, `<button class="bottone piccolo" data-azione="accetta-proposta" data-indice="${i}">Accetta</button>
+    <button class="bottone piccolo secondario" data-azione="controproponi" data-indice="${i}">Controproposta</button>
     <button class="bottone piccolo secondario" data-azione="rifiuta-proposta" data-indice="${i}">Rifiuta</button>`,
     `Proposta di ${esc(p.club.nome)}${p.scade ? ` <span class="tenue piccolo">· vale fino alla giornata ${p.scade}</span>` : ""}`)).join("");
   const contro = f.controproposte.map((p) => cartaProposta(p, bottoniContro(p), `Controproposta di ${esc(p.club.nome)}`)).join("");
@@ -1388,7 +1403,7 @@ function cartaFinestra() {
       Puoi partire anche dalla rosa di un club o da un giocatore cercato nel Mercato. Con «Cerca offerte» scegli chi metti sul mercato e i club interessati ti fanno un'offerta.</p>
     <div class="bottoni"><button class="bottone secondario piccolo" data-azione="scambio">Proponi uno scambio</button>
       <button class="bottone secondario piccolo" data-azione="cerca-offerte">Cerca offerte</button></div>
-    ${ricevute || contro ? ricevute + contro : '<p class="tenue piccolo">Nessuna proposta da valutare.</p>'}</div>`;
+    ${ricevute || contro ? '<p class="piccolo nota-proposte">Con «Controproposta» parti da quello che ti chiedono e lo cambi: giocatori, scelte e crediti.</p>' + ricevute + contro : '<p class="tenue piccolo">Nessuna proposta da valutare.</p>'}</div>`;
 }
 
 async function ufficioMeta() {
@@ -2585,17 +2600,52 @@ let latoScambio = "ricevi";  // la scheda aperta: «dai» o «ricevi»
 let ruoloScambio = "";       // il filtro della scheda: "" tutti, un ruolo o «scelte»
 let anteprimaScambio = null; // l'ultima anteprima del motore (per la barra, il riepilogo e la risposta)
 let rispostaScambio = null;  // l'ultimo no: {club, motivo, dai, ricevi} con gli elementi proposti
+// DEC78: la proposta ricevuta da cui parte una controproposta: {tipo: "ricevuta" o "contro", club, dai, ricevi}
+let partenzaScambio = null;
+let schedaDaRifare = false;  // la scheda aperta va ridisegnata, non solo le cifre
 const crediti = (t) => Math.max(0, Number(String(t || "").trim().replace(",", ".")) || 0);
-const elementiScambio = () => ({
-  dai: [...scambio.dai, ...(crediti(scambio.crDai) > 0 ? [`CR${crediti(scambio.crDai)}`] : [])],
-  ricevi: [...scambio.ricevi, ...(crediti(scambio.crRicevi) > 0 ? [`CR${crediti(scambio.crRicevi)}`] : [])],
-});
+// DEC78: crediti a passi di 0,5, da una parte sola e mai più di quelli che il club può spendere
+const PASSO_CREDITI = 0.5;
+const CAMPO_CREDITI = { dai: "crDai", ricevi: "crRicevi" };
+const creditiMassimi = (lato) => (anteprimaScambio ? anteprimaScambio.crediti_massimi[lato === "dai" ? 0 : 1] : Infinity);
+const creditiScambio = (lato) => Math.min(Math.round(crediti(scambio[CAMPO_CREDITI[lato]]) / PASSO_CREDITI) * PASSO_CREDITI, creditiMassimi(lato));
+const testoCrediti = (lato) => (creditiScambio(lato) > 0 ? cr(creditiScambio(lato)) : "");
+const conCrediti = (lato) => [...scambio[lato], ...(creditiScambio(lato) > 0 ? [`CR${creditiScambio(lato)}`] : [])];
+const elementiScambio = () => ({ dai: conCrediti("dai"), ricevi: conCrediti("ricevi") });
+
+function impostaCrediti(lato, testo) {
+  scambio[CAMPO_CREDITI[lato]] = testo;
+  if (crediti(testo) > 0) scambio[CAMPO_CREDITI[lato === "dai" ? "ricevi" : "dai"]] = "";
+}
+
+// I bottoni − e + accanto al campo
+function passoCrediti(el) {
+  const lato = el.dataset.lato;
+  const nuovo = Math.max(0, creditiScambio(lato) + Number(el.dataset.di) * PASSO_CREDITI);
+  impostaCrediti(lato, nuovo > 0 ? cr(nuovo) : "");
+  $(`#sc-cr-${lato}`).value = testoCrediti(lato);
+  clearTimeout(timerCrediti);
+  caricaScambio(true);
+}
+
+function campoCrediti(lato, nome) {
+  const massimo = creditiMassimi(lato), valore = creditiScambio(lato), chi = lato === "dai";
+  if (massimo <= 0) {
+    return `<p class="tenue piccolo">${chi ? `Crediti: adesso non ne hai da dare, ${stato.scambi && stato.scambi.stagione
+      ? "la cassa si riempie in estate" : "quelli in cassa servono per tecnico e staff"}.` : `Crediti: adesso ${nome} non ne ha da dare.`}</p>`;
+  }
+  return `<div class="campo"><label for="sc-cr-${lato}">${chi ? "Crediti che dai" : "Crediti che chiedi"}</label>
+      <div class="passo passo-crediti"><button data-azione="scambio-crediti" data-lato="${lato}" data-di="-1" aria-label="Mezzo credito in meno" ${valore <= 0 ? "disabled" : ""}>−</button>
+        <input id="sc-cr-${lato}" data-crediti="${lato}" inputmode="decimal" autocomplete="off" placeholder="0" value="${esc(scambio[CAMPO_CREDITI[lato]])}">
+        <button data-azione="scambio-crediti" data-lato="${lato}" data-di="1" aria-label="Mezzo credito in più" ${valore >= massimo ? "disabled" : ""}>+</button></div>
+      <span class="tenue piccolo">${chi ? "Puoi darne" : `${nome} può darne`} fino a ${cr(massimo)}, a passi di 0,5.</span></div>`;
+}
 const NOMI_RUOLI = { Guardia: ["guardia", "guardie"], Ala: ["ala", "ali"], Centro: ["centro", "centri"] };
 const ruoloN = (r, n) => `${n} ${(NOMI_RUOLI[r] || [r.toLowerCase(), r.toLowerCase()])[n === 1 ? 0 : 1]}`;
 const noN = (n) => (n === 1 ? "un no già detto" : `${n} no già detti`);
 // DEC55: proposte senza limite, ma ogni no rende il club un po' più esigente
 const testoRifiuti = (a, nome) => (a.rifiuti
-  ? `${nome} ti ha già detto no ${a.rifiuti === 1 ? "una volta" : `${a.rifiuti} volte`}: per dire sì ora vuole guadagnarci ${num(a.rialzo * a.rifiuti)} punti di forza in più.`
+  ? `${nome} ti ha già detto no ${a.rifiuti === 1 ? "una volta" : `${a.rifiuti} volte`}: per dire sì ora vuole guadagnarci ${cr(a.rialzo * a.rifiuti)} punti di forza in più.`
   : `puoi riprovare quanto vuoi, ma ogni no rende ${nome} un po' più esigente.`);
 
 function azzeraScambio(club = null) {
@@ -2603,6 +2653,34 @@ function azzeraScambio(club = null) {
   scambioRose = null;
   anteprimaScambio = null;
   rispostaScambio = null;
+  partenzaScambio = null;
+}
+
+// Gli elementi di una proposta (con i crediti a parte) come scambio in preparazione
+function riempiScambio(p) {
+  const soldi = (xs) => { const x = xs.find((y) => y.tipo === "crediti"); return x ? cr(x.importo) : ""; };
+  const altri = (xs) => xs.filter((x) => x.tipo !== "crediti").map((x) => x.id);
+  scambio = { club: scambio.club, dai: altri(p.dai), ricevi: altri(p.ricevi), crDai: soldi(p.dai), crRicevi: soldi(p.ricevi) };
+}
+
+// DEC78: risponde a una proposta ricevuta (data-indice) o alla controproposta di un club (data-club) partendo dai suoi
+// elementi. Dal foglio dello scambio resta nello stesso foglio.
+function controproponi(el) {
+  const f = stato.scambi;
+  if (!f) return avviso("La finestra degli scambi è chiusa");
+  const ricevuta = el.dataset.indice != null;
+  const p = ricevuta ? f.ricevute[Number(el.dataset.indice)] : f.controproposte.find((x) => x.club.numero === Number(el.dataset.club));
+  if (!p) return avviso("La proposta non c'è più");
+  const club = p.club.numero;
+  azzeraScambio(club);
+  riempiScambio(p);
+  const partenza = { tipo: ricevuta ? "ricevuta" : "contro", club, dai: p.dai, ricevi: p.ricevi };
+  if (!fogliAperti() || !$("#scambio")) return apriScambio(club, [], partenza);
+  partenzaScambio = partenza;
+  latoScambio = "ricevi";
+  ruoloScambio = "";
+  caricaScambio();
+  $(".foglio-corpo").scrollTop = 0;
 }
 
 function opzioniClubScambio(club) {
@@ -2612,14 +2690,16 @@ function opzioniClubScambio(club) {
   return opzioniSelect(altri, club ?? "", "Scegli un club");
 }
 
-function apriScambio(club = scambio.club, ricevi = []) {
+function apriScambio(club = scambio.club, ricevi = [], partenza = null) {
   if (!stato.scambi) return avviso("La finestra degli scambi è chiusa");
-  if (club !== scambio.club) azzeraScambio(club);
+  if (club !== scambio.club || (partenzaScambio && !partenza)) azzeraScambio(club);   // una controproposta lasciata a metà non resta
+  partenzaScambio = partenza;
+  anteprimaScambio = null;
   for (const id of ricevi) if (!scambio.ricevi.includes(id)) scambio.ricevi.push(id);
   scambioRose = null;
-  latoScambio = scambio.ricevi.length ? "dai" : "ricevi";   // chi parte da un giocatore sceglie poi cosa dare
+  latoScambio = scambio.ricevi.length && !partenza ? "dai" : "ricevi";   // chi parte da un giocatore sceglie poi cosa dare
   ruoloScambio = "";
-  apriFoglio(`<h2>Proponi uno scambio</h2>
+  apriFoglio(partenza ? `<h2>Controproposta a ${esc(nomeClub(club))}</h2><div id="scambio"></div>` : `<h2>Proponi uno scambio</h2>
     <p class="tenue piccolo">Il club risponde secondo le sue stime: accetta se ci guadagna. I contratti passano come sono; se rifiuta, può farti una controproposta.</p>
     <div class="campo"><label for="sc-club">Con</label><select id="sc-club">${opzioniClubScambio(club)}</select></div>
     <div id="scambio"></div>`);
@@ -2764,7 +2844,7 @@ function effettiScambio(a) {
 
 // I nomi corti degli elementi scelti, per la barra
 function nomeElemento(id) {
-  if (id.startsWith("CR")) return `${cr(Number(id.slice(2)))} crediti`;
+  if (id.startsWith("CR")) return crediti1(id.slice(2));
   const a = anteprimaScambio;
   if (a) for (const x of [...a.dai, ...a.ricevi]) if (x.id === id) return x.breve || x.nome;
   const { noi, loro } = scambioRose;
@@ -2782,31 +2862,63 @@ function barraScambio(a) {
   const vuota = !el.dai.length && !el.ricevi.length;
   const pillole = (lato, ids) => (ids.length ? ids.map((id) => `<button class="pillola-scambio" data-azione="scambio-togli" data-lato="${lato}" data-id="${esc(id)}"
       aria-label="Togli ${esc(nomeElemento(id))}">${esc(nomeElemento(id))}<span aria-hidden="true">×</span></button>`).join("") : '<span class="tenue piccolo">niente</span>');
-  const puo = a.ammesso;
-  const perche = puo || vuota ? "" : `${maiuscola(a.problemi[0])}.`;
+  const uguale = ugualePartenza(a);
+  const puo = a.ammesso && !uguale;
+  const perche = puo || vuota ? "" : uguale ? "È ancora la sua proposta: cambia qualcosa, oppure accettala." : `${maiuscola(a.problemi[0])}.`;
   return `<div class="barra-scambio">
       <div class="riga-scambio"><span class="tenue piccolo">Dai</span><div>${pillole("dai", el.dai)}</div></div>
       <div class="riga-scambio"><span class="tenue piccolo">Ricevi</span><div>${pillole("ricevi", el.ricevi)}</div></div>
-      ${perche ? `<p class="t-rossa piccolo">${esc(perche)}</p>` : ""}
-      <div class="bottoni"><button class="bottone" data-azione="rivedi-scambio" ${puo ? "" : "disabled"}>Proponi a ${esc(a.club.nome)}</button>
-        ${vuota ? "" : '<button class="bottone secondario" data-azione="scambio-azzera">Azzera</button>'}</div></div>`;
+      ${perche ? `<p class="${uguale ? "tenue" : "t-rossa"} piccolo">${esc(perche)}</p>` : ""}
+      <div class="bottoni"><button class="bottone" data-azione="rivedi-scambio" ${puo ? "" : "disabled"}>${partenzaScambio ? "Controproposta" : "Proponi"} a ${esc(a.club.nome)}</button>
+        ${partenzaScambio ? (uguale ? "" : '<button class="bottone secondario" data-azione="scambio-ripristina">Ricomincia</button>')
+          : vuota ? "" : '<button class="bottone secondario" data-azione="scambio-azzera">Azzera</button>'}</div></div>`;
 }
 
-// DEC52: la controproposta come differenza da quello che avevi proposto
-function differenzeContro(r, p) {
+// DEC52: la controproposta come differenza da quello che avevi proposto; DEC78: la tua, come differenza dalla sua
+const DIFFERENZE_LORO = { piuDai: "In più ti chiedono", menoDai: "Non vogliono più", menoRicevi: "Non ti danno più",
+  piuRicevi: "In più ti danno", daiCr: "Crediti che dai", riceviCr: "Crediti che ricevi" };
+const DIFFERENZE_TUE = { piuDai: "In più dai", menoDai: "Non dai più", menoRicevi: "Non chiedi più",
+  piuRicevi: "In più chiedi", daiCr: "Crediti che dai", riceviCr: "Crediti che chiedi" };
+
+function differenzeContro(r, p, t = DIFFERENZE_LORO) {
   const ids = (xs) => new Set(xs.filter((x) => x.tipo !== "crediti").map((x) => x.id));
   const soldi = (xs) => (xs.find((x) => x.tipo === "crediti") || {}).importo || 0;
   const nomi = (xs) => xs.map((x) => `<b>${esc(x.nome)}</b>`).join(", ");
   const nuovi = (dopo, prima) => dopo.filter((x) => x.tipo !== "crediti" && !ids(prima).has(x.id));
   const righe = [];
-  if (nuovi(p.dai, r.dai).length) righe.push(`In più ti chiedono ${nomi(nuovi(p.dai, r.dai))}`);
-  if (nuovi(r.dai, p.dai).length) righe.push(`Non vogliono più ${nomi(nuovi(r.dai, p.dai))}`);
-  if (nuovi(r.ricevi, p.ricevi).length) righe.push(`Non ti danno più ${nomi(nuovi(r.ricevi, p.ricevi))}`);
-  if (nuovi(p.ricevi, r.ricevi).length) righe.push(`In più ti danno ${nomi(nuovi(p.ricevi, r.ricevi))}`);
-  const [d0, d1, r0, r1] = [soldi(r.dai), soldi(p.dai), soldi(r.ricevi), soldi(p.ricevi)];
-  if (d1 !== d0) righe.push(d0 ? `Crediti che dai: <b>${cr(d1)}</b> invece di ${cr(d0)}` : `In più ti chiedono <b>${cr(d1)} crediti</b>`);
-  if (r1 !== r0) righe.push(r1 ? `Crediti che ricevi: <b>${cr(r1)}</b> invece di ${cr(r0)}` : `Non ti danno più i ${cr(r0)} crediti`);
+  if (nuovi(p.dai, r.dai).length) righe.push(`${t.piuDai} ${nomi(nuovi(p.dai, r.dai))}`);
+  if (nuovi(r.dai, p.dai).length) righe.push(`${t.menoDai} ${nomi(nuovi(r.dai, p.dai))}`);
+  if (nuovi(r.ricevi, p.ricevi).length) righe.push(`${t.menoRicevi} ${nomi(nuovi(r.ricevi, p.ricevi))}`);
+  if (nuovi(p.ricevi, r.ricevi).length) righe.push(`${t.piuRicevi} ${nomi(nuovi(p.ricevi, r.ricevi))}`);
+  const importi = (prima, dopo, piu, meno, cifra) => {
+    if (dopo !== prima) righe.push(!prima ? `${piu} <b>${crediti1(dopo)}</b>` : !dopo ? `${meno} ${prima === 1 ? "il credito" : `i ${cr(prima)} crediti`}` : `${cifra}: <b>${cr(dopo)}</b> invece di ${cr(prima)}`);
+  };
+  importi(soldi(r.dai), soldi(p.dai), t.piuDai, t.menoDai, t.daiCr);
+  importi(soldi(r.ricevi), soldi(p.ricevi), t.piuRicevi, t.menoRicevi, t.riceviCr);
   return righe;
+}
+
+const elencoDifferenze = (diff) => (diff.length ? `<ul class="differenze">${diff.map((d) => `<li>${d}</li>`).join("")}</ul>` : "");
+const ugualePartenza = (a) => !!partenzaScambio && !differenzeContro(partenzaScambio, a).length;
+
+// La proposta ricevuta da cui sei partito, se è ancora aperta: il suo posto nello stato, o -1
+const indicePartenza = () => (partenzaScambio && partenzaScambio.tipo === "ricevuta" && stato.scambi
+  ? stato.scambi.ricevute.findIndex((p) => p.club.numero === partenzaScambio.club) : -1);
+function sePartenzaNo() {
+  const i = indicePartenza();
+  if (i < 0) return "la sua controproposta di adesso non vale più";
+  const { scade } = stato.scambi.ricevute[i];
+  return `la sua proposta resta valida ${scade ? `fino alla giornata ${scade}` : "finché la finestra è aperta"}`;
+}
+
+// DEC78: in cima alla controproposta, cosa hai cambiato rispetto alla proposta del club
+function cartaPartenza(a) {
+  if (!partenzaScambio) return "";
+  const diff = differenzeContro(partenzaScambio, a, DIFFERENZE_TUE), i = indicePartenza();
+  return `<div class="carta"><p class="piccolo">${diff.length ? "Rispetto alla sua proposta:"
+    : "Qui sotto c'è la sua proposta: togli, aggiungi o cambia i crediti, poi mandagliela."}</p>${elencoDifferenze(diff)}
+    <p class="tenue piccolo">Se dice sì, lo scambio è fatto subito. Se dice no, ${sePartenzaNo()}.</p>
+    ${i >= 0 ? `<div class="bottoni"><button class="bottone secondario piccolo" data-azione="accetta-proposta" data-indice="${i}">Accetta la sua proposta</button></div>` : ""}</div>`;
 }
 
 function cartaRispostaScambio(a) {
@@ -2817,41 +2929,64 @@ function cartaRispostaScambio(a) {
   const diff = contro ? differenzeContro(r, contro) : [];
   return `<div class="carta avvertenza risposta-scambio"><h3>${nome} dice di no</h3><p>«${esc(r.motivo)}»</p>
     ${contro ? `<p class="piccolo"><b>Ti fa una controproposta</b>, che resta valida ${stato.scambi.stagione ? "fino alla prossima giornata" : "finché la finestra è aperta"}:</p>
-        ${diff.length ? `<ul class="differenze">${diff.map((d) => `<li>${d}</li>`).join("")}</ul>` : ""}
+        ${elencoDifferenze(diff)}
         ${cartaProposta(contro, bottoniContro(contro, true), "La controproposta per intero")}`
       : `<p class="tenue piccolo">Cambia la proposta qui sotto e riprova: ${testoRifiuti(a, nome)}</p>`}</div>`;
 }
 
-function htmlScambio(a) {
-  const { noi, loro } = scambioRose;
+// Il foglio è in quattro parti: cosa cambia, le due schede, la scheda aperta e la barra. Mentre si scrivono i crediti
+// si rifanno le altre tre, così il campo resta aperto (DEC78).
+function cambiaScambio(a) {
   const nome = esc(a.club.nome);
   const el = elementiScambio();
   const vuota = !el.dai.length && !el.ricevi.length;
   const problemi = a.problemi.length && !vuota ? `<p class="t-rossa piccolo">${a.problemi.map((t) => esc(maiuscola(t))).join(". ")}.</p>` : "";
+  return `${cartaRispostaScambio(a)}${cartaPartenza(a)}
+    <div class="carta in-evidenza">${vuota ? '<p class="piccolo">Scegli chi chiedi e chi dai: qui vedi subito cosa cambia per la tua squadra.</p>' : ""}${problemi}
+      ${effettiScambio(a)}
+      <p class="tenue piccolo">Stipendi che dai ${cr(a.stipendi[0])}, che ricevi ${cr(a.stipendi[1])}. La forza è quella della rotazione, secondo le tue stime.
+        ${a.rifiuti ? testoRifiuti(a, nome) : ""}</p></div>`;
+}
+
+function titoliSchede(a) {
+  const el = elementiScambio();
+  const conta = (xs) => (xs.length ? ` (${xs.length})` : "");
+  return `<button class="chip ${latoScambio === "dai" ? "attiva" : ""}" role="tab" aria-selected="${latoScambio === "dai"}" data-azione="scambio-lato" data-lato="dai">Tu dai${conta(el.dai)}</button>
+      <button class="chip ${latoScambio === "ricevi" ? "attiva" : ""}" role="tab" aria-selected="${latoScambio === "ricevi"}" data-azione="scambio-lato" data-lato="ricevi">Chiedi a ${esc(a.club.nome)}${conta(el.ricevi)}</button>`;
+}
+
+function schedaScambio(a) {
+  const { noi, loro } = scambioRose;
+  const nome = esc(a.club.nome);
   const rosa = latoScambio === "dai" ? noi : loro;
   const scelte = ruoloScambio === "" || ruoloScambio === "scelte" ? scelteScambio(rosa, latoScambio) : [];
   const giocatori = ruoloScambio === "scelte" ? [] : rosa.giocatori.filter((g) => !ruoloScambio || g.ruolo === ruoloScambio).map((g) => voceScambio(g, latoScambio));
   const forme = ruoloScambio === "scelte" ? altreFormeScelte(latoScambio) : "";
-  const conta = (xs) => (xs.length ? ` (${xs.length})` : "");
   const filtri = [["", "Tutti"], ...Object.keys(NOMI_RUOLI).map((r) => [r, maiuscola(NOMI_RUOLI[r][1])]), ["scelte", "Scelte"]];
-  const campoCrediti = latoScambio === "dai"
-    ? `<div class="campo"><label for="sc-cr-dai">Crediti che dai (ne hai ${cr(stato.disponibile)})</label>
-        <input id="sc-cr-dai" inputmode="decimal" autocomplete="off" placeholder="0" value="${esc(scambio.crDai)}"></div>`
-    : `<div class="campo"><label for="sc-cr-ricevi">Crediti che chiedi</label>
-        <input id="sc-cr-ricevi" inputmode="decimal" autocomplete="off" placeholder="0" value="${esc(scambio.crRicevi)}"></div>`;
-  return `${cartaRispostaScambio(a)}
-    <div class="carta in-evidenza">${vuota ? '<p class="piccolo">Scegli chi chiedi e chi dai: qui vedi subito cosa cambia per la tua squadra.</p>' : ""}${problemi}
-      ${effettiScambio(a)}
-      <p class="tenue piccolo">Stipendi che dai ${cr(a.stipendi[0])}, che ricevi ${cr(a.stipendi[1])}. La forza è quella della rotazione, secondo le tue stime.
-        ${a.rifiuti ? testoRifiuti(a, nome) : ""}</p></div>
-    <div class="chips schede-scambio" role="tablist">
-      <button class="chip ${latoScambio === "dai" ? "attiva" : ""}" role="tab" aria-selected="${latoScambio === "dai"}" data-azione="scambio-lato" data-lato="dai">Tu dai${conta(el.dai)}</button>
-      <button class="chip ${latoScambio === "ricevi" ? "attiva" : ""}" role="tab" aria-selected="${latoScambio === "ricevi"}" data-azione="scambio-lato" data-lato="ricevi">Chiedi a ${nome}${conta(el.ricevi)}</button></div>
-    <div class="carta">
-      <div class="chips filtri-scambio">${filtri.map(([k, n]) => `<button class="chip ${ruoloScambio === k ? "attiva" : ""}" data-azione="scambio-ruolo" data-ruolo="${k}">${n}</button>`).join("")}</div>
-      ${campoCrediti}
-      <div class="lista">${[...giocatori, ...scelte].join("") || '<p class="tenue piccolo">Nessuno.</p>'}</div>${forme}</div>
+  return `<div class="chips filtri-scambio">${filtri.map(([k, n]) => `<button class="chip ${ruoloScambio === k ? "attiva" : ""}" data-azione="scambio-ruolo" data-ruolo="${k}">${n}</button>`).join("")}</div>
+      ${campoCrediti(latoScambio, nome)}
+      <div class="lista">${[...giocatori, ...scelte].join("") || '<p class="tenue piccolo">Nessuno.</p>'}</div>${forme}`;
+}
+
+const htmlScambio = (a) => `<div id="sc-cambia">${cambiaScambio(a)}</div>
+    <div class="chips schede-scambio" role="tablist" id="sc-schede">${titoliSchede(a)}</div>
+    <div class="carta" id="sc-scheda">${schedaScambio(a)}</div>
     ${barraScambio(a)}`;
+
+// Dopo un'anteprima: tutto il foglio, o solo le cifre se la scheda aperta non è cambiata
+function disegnaScambio(box, a) {
+  if (schedaDaRifare || !$("#sc-scheda", box)) {
+    box.innerHTML = htmlScambio(a);
+    schedaDaRifare = false;
+    return;
+  }
+  $("#sc-cambia", box).innerHTML = cambiaScambio(a);
+  $("#sc-schede", box).innerHTML = titoliSchede(a);
+  $(".barra-scambio", box).outerHTML = barraScambio(a);
+  for (const b of box.querySelectorAll('[data-azione="scambio-crediti"]')) {
+    const v = creditiScambio(b.dataset.lato);
+    b.disabled = Number(b.dataset.di) < 0 ? v <= 0 : v >= creditiMassimi(b.dataset.lato);
+  }
 }
 
 // Ridisegna il foglio con l'ultima anteprima (cambio di scheda o di filtro: niente da chiedere al motore)
@@ -2860,7 +2995,8 @@ function ridisegnaScambio() {
   if (box && anteprimaScambio && scambioRose) box.innerHTML = htmlScambio(anteprimaScambio);
 }
 
-async function caricaScambio() {
+async function caricaScambio(soloCifre = false) {
+  if (!soloCifre) schedaDaRifare = true;
   const box = $("#scambio");
   if (!box) return;
   if (scambio.club == null) { box.innerHTML = '<p class="tenue piccolo">Scegli il club con cui trattare.</p>'; return; }
@@ -2871,12 +3007,17 @@ async function caricaScambio() {
       const [noi, loro] = await Promise.all([chiama("rosa"), chiama("rosa", { club: scambio.club })]);
       scambioRose = { club: scambio.club, noi, loro };
     }
-    const a = await chiama("anteprima_scambio", { club: scambio.club, ...elementiScambio() });
+    const chiesti = elementiScambio();
+    const a = await chiama("anteprima_scambio", { club: scambio.club, ...chiesti });
     if (mia !== richiestaScambio || !box.isConnected) return;
-    anteprimaScambio = a;
-    box.innerHTML = htmlScambio(a);
+    anteprimaScambio = { ...a, chiesti: JSON.stringify(chiesti) };
+    if (!anteprimaInPari()) return await caricaScambio(soloCifre);   // più crediti di quelli che si possono spendere
+    disegnaScambio(box, anteprimaScambio);
   } catch (e) { avviso(e.message); }
 }
+
+// L'anteprima è quella degli elementi scelti adesso
+const anteprimaInPari = () => !!anteprimaScambio && anteprimaScambio.chiesti === JSON.stringify(elementiScambio());
 
 function toccaScambio(el) {
   const lista = scambio[el.dataset.lato];
@@ -2896,6 +3037,7 @@ function togliDaScambio(el) {
 }
 
 const bottoniContro = (p, nelFoglio = false) => `<button class="bottone piccolo" data-azione="accetta-contro" data-club="${p.club.numero}">Accetta</button>
+  <button class="bottone piccolo secondario" data-azione="controproponi" data-club="${p.club.numero}">${nelFoglio ? "Modifica" : "Controproposta"}</button>
   <button class="bottone piccolo secondario" data-azione="rifiuta-contro" data-club="${p.club.numero}" ${nelFoglio ? 'data-resta="1"' : ""}>Rifiuta</button>`;
 
 // Un elemento dello scambio con i suoi dettagli; link: il nome del giocatore apre la sua scheda
@@ -2905,16 +3047,19 @@ const elementoScambio = (x, link = false) => `<div class="elemento">${x.tipo ===
   : x.tipo === "scelta" && dettSceltaScambio(x) ? `<span class="tenue piccolo">${esc(dettSceltaScambio(x))}</span>` : ""}</div>`;
 
 // DEC52: il riepilogo prima della proposta, in un foglio sopra quello dello scambio («Modifica» ci torna)
-function rivediScambio() {
+async function rivediScambio() {
+  clearTimeout(timerCrediti);
+  if (!anteprimaInPari()) await caricaScambio(true);   // un tocco mentre si scrivono i crediti
   const a = anteprimaScambio;
-  if (!a || !a.ammesso) return;
+  if (!a || !a.ammesso || !anteprimaInPari() || ugualePartenza(a)) return;
   const nome = esc(a.club.nome);
   const colonna = (xs) => xs.map((x) => elementoScambio(x)).join("") || '<div class="tenue">niente</div>';
-  apriFoglio(`<h2 id="riepilogo-scambio">Proponi a ${nome}</h2>
+  const verbo = partenzaScambio ? "Controproposta" : "Proponi";
+  apriFoglio(`<h2 id="riepilogo-scambio">${verbo} a ${nome}</h2>
     <div class="carta"><div class="riepilogo-scambio"><div><h3>Dai</h3>${colonna(a.dai)}</div><div><h3>Ricevi</h3>${colonna(a.ricevi)}</div></div></div>
     <div class="carta">${effettiScambio(a)}</div>
-    <p class="piccolo">Se ${nome} accetta, lo scambio è fatto subito. Se dice no, può farti una controproposta; puoi riprovare quanto vuoi, ma ogni no rende ${nome} un po' più esigente.</p>
-    <div class="bottoni"><button class="bottone" data-azione="proponi-scambio">Proponi a ${nome}</button>
+    <p class="piccolo">Se ${nome} accetta, lo scambio è fatto subito. Se dice no, ${partenzaScambio ? `${sePartenzaNo()} e ` : ""}può farti una controproposta; puoi riprovare quanto vuoi, ma ogni no rende ${nome} un po' più esigente.</p>
+    <div class="bottoni"><button class="bottone" data-azione="proponi-scambio">${verbo} a ${nome}</button>
       <button class="bottone secondario" data-azione="indietro">Modifica</button></div>`);
 }
 
@@ -2937,6 +3082,7 @@ async function proponiScambio() {
   }
   // DEC52: la risposta resta nel foglio dello scambio, con la proposta com'era
   rispostaScambio = { club, motivo: r.motivo, ...proposti };
+  if (indicePartenza() < 0) partenzaScambio = null;   // la controproposta del club da cui eri partito non c'è più
   disegna();
   if ($("#riepilogo-scambio")) indietro();
   const sel = $("#sc-club");
@@ -3906,7 +4052,10 @@ const AZIONI_PAGINA = {
   tratta: (el) => apriScambio(Number(el.dataset.club), [el.dataset.id]),
   "scambio-tocca": toccaScambio,
   "scambio-azzera": () => { scambio = { ...scambio, dai: [], ricevi: [], crDai: "", crRicevi: "" }; caricaScambio(); },
+  "scambio-ripristina": () => { riempiScambio(partenzaScambio); caricaScambio(); },
   "scambio-togli": togliDaScambio,
+  "scambio-crediti": passoCrediti,
+  controproponi,
   "scambio-lato": (el) => { latoScambio = el.dataset.lato; ridisegnaScambio(); },
   "scambio-ruolo": (el) => { ruoloScambio = el.dataset.ruolo; ridisegnaScambio(); },
   "scambio-proteggi": proteggiScelta,

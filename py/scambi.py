@@ -96,7 +96,7 @@ class Crediti:
     def __init__(self, importo):
         self.importo = round(float(importo), 2)
         self.id = f"CR{self.importo:g}"
-        self.nome = f"{self.importo:g} crediti".replace(".", ",")
+        self.nome = f"{self.importo:g} {'credito' if self.importo == 1 else 'crediti'}".replace(".", ",")
 
 
 @dataclass
@@ -167,6 +167,11 @@ def con_crediti(cede, importo):
 
 def arrotonda_su(x, passo=PASSO_CREDITI):
     return math.ceil(x / passo - EPS) * passo
+
+
+def crediti_massimi(s):
+    """DEC78: quanti crediti il club può mettere in uno scambio, a passi di 0,5: il disponibile arrotondato in giù."""
+    return math.floor(cs.disponibile(s) / PASSO_CREDITI + EPS) * PASSO_CREDITI
 
 
 def stipendi(cede):
@@ -607,7 +612,7 @@ def ostacoli(q, a, b, cede_a, cede_b, nome=None):
     for s, cede in ((a, cede_a), (b, cede_b)):
         importo = crediti(cede)
         if importo < 0 or importo > cs.disponibile(s) + EPS:
-            problemi.append(f"{nome(s)} non ha {importo:g} crediti disponibili".replace(".", ","))
+            problemi.append(f"{nome(s)} non ha {Crediti(importo).nome} disponibil{'e' if importo == 1 else 'i'}")
         for x in cede:
             if not isinstance(x, Crediti):
                 problemi += problemi_elemento(q, s, b if s is a else a, x, nome)
@@ -987,9 +992,25 @@ def proposte_all_utente(q, u, squadre, finestra, quante=RICEVUTE_MASSIME, tentat
 
 # ---------------------------------------------------------------- l'utente (LEG095)
 
+def ricevuta_da(finestra, s):
+    """La proposta aperta che l'utente ha ricevuto dal club s, o None (al massimo una per club)."""
+    return next((p for p in finestra.ricevute if p["club"] == s.numero), None)
+
+
+def chiudi_ricevuta(finestra, s):
+    """LEG179: concluso uno scambio con il club s, la proposta che aveva fatto all'utente non vale più."""
+    finestra.ricevute = [p for p in finestra.ricevute if p["club"] != s.numero]
+
+
+def stessi_elementi(p, cede_u, cede_s):
+    """Se lo scambio è proprio quello della proposta ricevuta p, crediti compresi."""
+    return all({x.id for x in p[lato]} == {x.id for x in cede} for lato, cede in (("cede_u", cede_u), ("cede_s", cede_s)))
+
+
 def proponi(q, u, s, cede_u, cede_s, finestra):
-    """Proposta dell'utente u al club del computer s. Solleva ValueError se non si può fare; altrimenti conta la
-    proposta, la esegue se accettata e restituisce (accettata, motivo, controproposta o None)."""
+    """Proposta dell'utente u al club del computer s, anche come controproposta a quella ricevuta da lui (LEG179: se è
+    uguale il club dice sì; se dice no, la sua resta aperta). Solleva ValueError se non si può fare; altrimenti conta
+    la proposta, la esegue se accettata e restituisce (accettata, motivo, controproposta o None)."""
     if not finestra.aperta:
         raise ValueError("La finestra degli scambi è chiusa")
     if s.utente or s is u:
@@ -1000,10 +1021,14 @@ def proponi(q, u, s, cede_u, cede_s, finestra):
     finestra.proposte[s.numero] = finestra.proposte.get(s.numero, 0) + 1
     rifiuti = finestra.rifiuti.get(s.numero, 0)
     accetta, motivo, mio, suo = valuta(q, s, u, cede_s, cede_u, rifiuti)
+    ricevuta = ricevuta_da(finestra, s)
+    if not accetta and ricevuta is not None and stessi_elementi(ricevuta, cede_u, cede_s):
+        accetta, motivo = True, "Affare fatto."
     contro = None
     finestra.contro.pop(s.numero, None)
     if accetta:
         esegui(u, s, cede_u, cede_s, q)
+        chiudi_ricevuta(finestra, s)
     else:
         contro = controproposta(q, s, u, cede_u, cede_s, rifiuti + 1)
         finestra.rifiuti[s.numero] = rifiuti + 1
@@ -1055,6 +1080,7 @@ def accetta_controproposta(q, u, s, finestra):
     if problemi:
         raise ValueError("La controproposta non è più valida: " + "; ".join(problemi))
     esegui(u, s, cede_u, cede_s, q)
+    chiudi_ricevuta(finestra, s)
     finestra.esiti.append({"club": s.numero, "cede": [x.id for x in cede_u], "riceve": [x.id for x in cede_s],
                            "accettato": True, "motivo": "Controproposta accettata."})
     return cede_u, cede_s
@@ -1088,7 +1114,7 @@ def problemi_pacchetto(q, u, pacchetto, nome=None):
         problemi.append(f"da 1 a {MASSIMO_PER_PARTE} giocatori e fino a {MASSIMO_SCELTE} scelte")
     importo = crediti(pacchetto)
     if importo < 0 or importo > cs.disponibile(u) + EPS:
-        problemi.append(f"non hai {importo:g} crediti disponibili".replace(".", ","))
+        problemi.append(f"non hai {Crediti(importo).nome} disponibil{'e' if importo == 1 else 'i'}")
     for x in pacchetto:
         if isinstance(x, club.Diritto):
             problemi.append("il diritto di scambio si dà a un club preciso")

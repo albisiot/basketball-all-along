@@ -400,6 +400,8 @@ button.risultato { cursor: pointer; border-color: var(--bordo-forte); }
 
 /* scambi e lotteria */
 .proposta { border: 1px solid var(--bordo); border-radius: var(--raggio); padding: 10px; margin-top: 10px; }
+.proposta .due { align-items: start; }
+.nota-proposte { margin: 14px 0 0; }
 .proposta .nome { display: flex; align-items: center; gap: 6px; font-weight: 700; margin-bottom: 6px; }
 .proposta .due > div > div { margin: 2px 0; font-size: 14px; overflow-wrap: anywhere; }
 .palline { display: flex; flex-direction: column; gap: 8px; margin: 10px 0; }
@@ -517,6 +519,10 @@ button.voce[disabled] { opacity: 0.5; cursor: default; }
   background: var(--carta); border-top: 1px solid var(--bordo); box-shadow: 0 -6px 18px rgba(11, 18, 32, 0.08);
 }
 .barra-scambio p { margin: 6px 0 0; }
+/* DEC78: i crediti con − e + accanto al campo */
+.passo-crediti { gap: 8px; }
+.passo-crediti button { flex: none; width: 44px; height: 44px; }
+.campo .passo-crediti input { flex: 1; text-align: center; font-weight: 700; }
 .riga-scambio { display: grid; grid-template-columns: 52px 1fr; gap: 6px; align-items: center; margin-bottom: 4px; }
 .riga-scambio > div { display: flex; flex-wrap: wrap; gap: 4px; }
 .pillola-scambio {
