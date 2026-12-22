@@ -312,11 +312,19 @@ def nel_draft(car, g):
     return car.fase in FASI_INIZIALI and any(x.id == g.id for x in L.inizio.get("bacino", ()))
 
 
-def richiesta(car, g, valore, rif=None):
+def richiesta(car, g, valore, rif=None, tetto=None):
     """LEG097: lo stipendio che lo svincolato chiede, come lo stima il club dell'utente: lo stipendio di mercato
-    (LEG083) con la sua stima al posto del valore vero; rif None = il riferimento di oggi."""
-    rif = car.lega.contesto.riferimento if rif is None else rif
-    return ct.stipendio_mercato(valore + mc.valore_atteso(g) - g.valore, rif)
+    (LEG083) con la sua stima al posto del valore vero, mai sopra il massimo per la sua età (LEG180); rif e tetto None
+    = quelli di oggi."""
+    cx = car.lega.contesto
+    rif = cx.riferimento if rif is None else rif
+    tetto = cx.tetto if tetto is None else tetto
+    return min(ct.stipendio_mercato(valore + mc.valore_atteso(g) - g.valore, rif), ct.massimo(g.eta, tetto))
+
+
+def durata_mercato(g, chiede):
+    """LEG083, LEG181: le stagioni del contratto di mercato per uno stipendio «chiede»: al minimo al massimo 2."""
+    return ct.durata_firmata(ct.durata(g.eta_effettiva), chiede, chiede)
 
 
 def mercato_aperto(car):
@@ -333,7 +341,8 @@ def rifiuti_stagione(car, g):
 
 def richiesta_offerta(car, g, valore):
     """La richiesta stimata (LEG097), in stagione con il 5% in più per ogni offerta già rifiutata (LEG160)."""
-    return round(richiesta(car, g, valore) * (1 + mc.RIALZO_SVINCOLATO * rifiuti_stagione(car, g)), 2)
+    chiede = round(richiesta(car, g, valore) * (1 + mc.RIALZO_SVINCOLATO * rifiuti_stagione(car, g)), 2)
+    return min(chiede, ct.massimo(g.eta, car.lega.contesto.tetto))
 
 
 def svincolato(car, g, valore):
@@ -341,8 +350,10 @@ def svincolato(car, g, valore):
     offerta già rifiutata, LEG160), durata di mercato e massima (DEC41), l'offerta fatta, i diritti Bird e cosa
     permettono (vincolo, DEC53), se l'utente è il suo club di prima e, in quel caso, se è scontento (LEG153)."""
     u = car.u
-    d = {"richiesta": richiesta_offerta(car, g, valore), "rifiuti": rifiuti_stagione(car, g),
-         "stagione": car.fase in FASI_STAGIONE, "durata": ct.durata(g.eta_effettiva),
+    chiede, piu_alto = richiesta_offerta(car, g, valore), ct.massimo(g.eta, car.lega.contesto.tetto)
+    d = {"richiesta": chiede, "rifiuti": rifiuti_stagione(car, g),
+         "stagione": car.fase in FASI_STAGIONE, "durata": durata_mercato(g, chiede),
+         "stipendio_massimo": piu_alto if math.isfinite(piu_alto) else None,   # LEG180
          "massimo": ct.durata_massima(g.eta_effettiva), "offerta": u.offerte.get(g.id),
          "anni_offerta": u.durate.get(g.id), "bird": mc.bird(g, u), "vincolo": vincolo(car, g),
          "ex": g.ex_squadra == u.numero}
@@ -401,15 +412,15 @@ def vincolo(car, g):
     return "tetto"
 
 
-def scadenza(car, g, rif):
+def scadenza(car, g, rif, tetto):
     """DEC53: chi scade, secondo le stime dell'utente. Cosa costa tenerlo con l'opzione o la prelazione (LEG084) e,
     se diventa svincolato, cosa chiederà con il riferimento della nuova estate (LEG097), per quante stagioni, se i
     diritti Bird gli fanno superare il tetto e se è scontento del club (LEG153)."""
     u = car.u
     tipo = car.tenibile(g)
-    chiede = round(richiesta(car, g, stima(car, g)[0], rif), 2)
+    chiede = round(richiesta(car, g, stima(car, g)[0], rif, tetto), 2)
     eta = g.eta_effettiva
-    mercato = {"richiesta": chiede, "durata": ct.durata(eta), "massimo": ct.durata_massima(eta),
+    mercato = {"richiesta": chiede, "durata": durata_mercato(g, chiede), "massimo": ct.durata_massima(eta),
                "vincolo": vincolo(car, g)}
     if um.fedelta(g.umore) != 1.0:
         mercato["scontento"] = "rifiuta" if um.rifiuta(g.umore) else "freddo"
@@ -417,7 +428,7 @@ def scadenza(car, g, rif):
     if tipo == "opzione":
         d["opzione"] = {"stipendio": round(g.contratto.stipendio * ct.AUMENTO_OPZIONE, 2), "anni": ct.OPZIONE}
     elif tipo == "prelazione":
-        d["prelazione"] = {"stipendio": chiede, "anni": ct.durata(eta)}
+        d["prelazione"] = {"stipendio": chiede, "anni": durata_mercato(g, chiede)}
     return d
 
 
@@ -428,7 +439,7 @@ def rinnovi(car):
     rif = mc.riferimento(L.squadre)
     tetto = mc.calcola_tetto(L.squadre, L.regole.tetto)
     firmati = sum(g.contratto.stipendio for g in u.rosa if g.contratto is not None and g.contratto.anni > 1)
-    return {"in_scadenza": [{**breve(car, g), **scadenza(car, g, rif)} for g in car.in_scadenza()],
+    return {"in_scadenza": [{**breve(car, g), **scadenza(car, g, rif, tetto)} for g in car.in_scadenza()],
             "prossima_stagione": {"tetto": round(tetto, 2) if math.isfinite(tetto) else None,
                                   "firmati": round(firmati, 2)}}
 
@@ -1723,7 +1734,7 @@ def elenco(car, pos=None, ruolo=None, testo=None, ordine="stima"):
         if tipo == "draft":
             r.update(prospetto(car, g, s, indice))
         if tipo == "svincolati":
-            r.update(richiesta=prezzi[g.id], durata=ct.durata(g.eta_effettiva), offerta=u.offerte.get(g.id),
+            r.update(richiesta=prezzi[g.id], durata=durata_mercato(g, prezzi[g.id]), offerta=u.offerte.get(g.id),
                      anni_offerta=u.durate.get(g.id),
                      bird=mc.bird(g, u), ex=g.ex_squadra == u.numero)
         if turno:

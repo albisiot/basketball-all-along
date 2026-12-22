@@ -340,8 +340,7 @@ def contratti_iniziali(lega):
     lega.inizio["prime_scelte"] = [x[3] for x in d.fatte if x[0] == 1]
     draft.nuove_scelte(lega.squadre, lega.regole.giri_annuali, lega.contesto.stagione)
     lega.contesto.riferimento = mc.riferimento(lega.squadre)
-    mc.contratti_iniziali(lega.squadre, lega.contesto.riferimento, lega.rnd)
-    lega.contesto.tetto = mc.calcola_tetto(lega.squadre, lega.regole.tetto)
+    lega.contesto.tetto = mc.contratti_iniziali(lega.squadre, lega.regole.tetto, lega.contesto.riferimento, lega.rnd)
 
 
 PASSI_INIZIALI = (

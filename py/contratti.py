@@ -21,6 +21,12 @@ DURATE = ((26, 4), (29, 3), (32, 2))   # fino a quell'età effettiva tante stagi
 DURATA_INIZIALE = (1, 4)      # draft iniziale: scadenze sfalsate
 # DEC41: nelle sue offerte agli svincolati e nei rinnovi anticipati l'utente sceglie la durata, fino a un massimo
 DURATE_MASSIME = ((24, 5), (26, 4), (29, 3), (32, 2))   # fino a quell'età effettiva al massimo tante; oltre 1
+# LEG180 (DEC79): stipendio massimo, quota del tetto secondo l'età (nella NBA secondo gli anni nella lega: 25, 30, 35%)
+QUOTE_MASSIMO = ((25, 0.25), (28, 0.30))   # fino a quell'età; oltre QUOTA_MASSIMO
+QUOTA_MASSIMO = 0.35
+# LEG181 (DEC79): chi firma sotto l'85% della sua richiesta lo fa per una stagione sola; al minimo al massimo per 2
+QUOTA_RICHIESTA = 0.85
+DURATA_MINIMO = 2
 # LEG084: esordienti del draft annuale, opzione del club, prelazione
 DURATA_ESORDIENTE = 3
 ESORDIENTE_MASSIMO = 1.5      # la prima scelta; l'ultima prende il minimo
@@ -69,6 +75,23 @@ def stipendio_mercato(atteso, riferimento):
     """LEG083: stipendio che il mercato chiede per un valore atteso, rispetto al riferimento RIF (la forza media delle
     rotazioni): raddoppia ogni 6 punti, mai sotto il minimo."""
     return round(max(MINIMO, 2 ** ((atteso - riferimento) / RADDOPPIO)), 2)
+
+
+def massimo(eta, valore_tetto):
+    """LEG180: lo stipendio più alto che un giocatore può firmare: 25% del tetto fino a 25 anni, 30% fino a 28, poi
+    35%. Senza tetto non c'è massimo."""
+    if math.isinf(valore_tetto):
+        return math.inf
+    quota = next((q for limite, q in QUOTE_MASSIMO if eta <= limite), QUOTA_MASSIMO)
+    return max(MINIMO, round(quota * valore_tetto, 2))
+
+
+def durata_firmata(anni, stipendio, richiesta):
+    """LEG181: le stagioni che il giocatore firma davvero, se gliene offrono «anni»: una sola se lo stipendio è sotto
+    l'85% della sua richiesta (l'estate dopo torna sul mercato), al massimo 2 al minimo."""
+    if stipendio < QUOTA_RICHIESTA * richiesta - EPS:
+        return 1
+    return min(anni, DURATA_MINIMO) if stipendio <= MINIMO + EPS else anni
 
 
 def durata(eta_effettiva):

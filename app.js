@@ -542,7 +542,7 @@ const AVVISO_IOS = `<div class="carta avvertenza"><h3>Aggiungi l'app alla scherm
 
 // Testi delle scelte: le regole stanno nel motore, qui solo la spiegazione per chi sceglie
 const TESTI_TETTO = {
-  "NBA leggero": "Tetto morbido: lo si supera solo per rinnovare un proprio giocatore con i diritti Bird, firmare al minimo, firmare le proprie scelte del draft, completare la rosa e fare scambi entro il 125% degli stipendi ceduti (per 60 giorni chi è arrivato con uno scambio non si somma agli altri). Sopra la soglia si paga la tassa di lusso.",
+  "NBA leggero": "Tetto morbido: lo si supera solo per rinnovare un proprio giocatore con i diritti Bird, firmare al minimo, firmare le proprie scelte del draft, completare la rosa e fare scambi entro il 125% degli stipendi ceduti (per 60 giorni chi è arrivato con uno scambio non si somma agli altri). Sopra la soglia si paga la tassa di lusso. Nessuno firma per più del 25, 30 o 35% del tetto, secondo l'età.",
   Stretto: "Tetto rigido pari al monte medio della lega.",
   Normale: "Tetto rigido, un po' sopra il monte medio della lega.",
   Largo: "Tetto rigido, ben sopra il monte medio della lega.",
@@ -1672,7 +1672,8 @@ function azioniGiocatore(g) {
         <input id="offerta" inputmode="decimal" autocomplete="off" value="${cr(v.offerta ?? v.richiesta)}"></div>
       <div class="campo"><label for="offerta-anni">Durata</label><select id="offerta-anni">${Array.from({ length: v.massimo }, (_, i) => i + 1)
         .map((n) => `<option value="${n}" ${n === anniOfferta ? "selected" : ""}>${stagioni(n)}</option>`).join("")}</select></div></div>
-      <p class="tenue piccolo">Secondo te chiede circa ${cr(v.richiesta)} a stagione per ${stagioni(v.durata)}; alla sua età puoi offrire fino a ${stagioni(v.massimo)}.
+      <p class="tenue piccolo">Secondo te chiede circa ${cr(v.richiesta)} a stagione per ${stagioni(v.durata)}; alla sua età puoi offrire fino a ${v.stipendio_massimo != null ? `${cr(v.stipendio_massimo)} e ` : ""}${stagioni(v.massimo)}.
+        ${v.stagione ? "Al minimo firma al massimo per 2 stagioni." : "Sotto l'85% di quello che chiede firma per una stagione sola, al minimo al massimo per 2."}
         ${v.stagione ? `In stagione risponde subito: se l'offerta basta firma, altrimenti dice no e diventa un po' più esigente${v.rifiuti ? ` (ti ha già detto no ${v.rifiuti === 1 ? "una volta" : `${v.rifiuti} volte`})` : ""}. Il contratto comincia da questa stagione.` : ""}</p>
       <div class="bottoni"><button class="bottone" data-azione="offri" data-id="${esc(g.id)}">${v.stagione ? "Offri" : v.offerta != null ? "Cambia l'offerta" : "Fai l'offerta"}</button>
       ${v.offerta != null ? `<button class="bottone secondario" data-azione="ritira-offerta" data-id="${esc(g.id)}">Ritira l'offerta</button>` : ""}</div>`);

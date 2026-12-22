@@ -471,7 +471,8 @@ def umore_giornata(lega):
                                        campo.dissonanza)
             k = g.contratto
             cause = (per_minuti, um.per_risultati(vinte, fatte, g.eta, posti[g.id] < um.STELLE),
-                     um.per_contratto(k.stipendio, mc.richiesta(g, rif), k.esordiente) if k is not None else 0.0,
+                     um.per_contratto(k.stipendio, mc.richiesta(g, rif, lega.contesto.tetto), k.esordiente)
+                     if k is not None else 0.0,
                      um.per_tecnico(adesione))
             esito = um.settimana(g, cause)
             if esito is not None:
@@ -1001,6 +1002,13 @@ def scegli_rinnovi(lega, s, ids):
     s.rinnovi = {i: True for i in ids}
 
 
+def controlla_massimo(lega, g, stipendio):
+    """LEG180: l'offerta dell'utente non supera lo stipendio massimo per l'età del giocatore."""
+    massimo = ct.massimo(g.eta, lega.contesto.tetto)
+    if stipendio > massimo + 1e-9:
+        raise ValueError(f"alla sua età lo stipendio massimo è {cifra(massimo)}")
+
+
 def offri(lega, s, gid, stipendio, anni=None):
     """LEG088, DEC41: offerta dell'utente a uno svincolato per la sessione del mercato (passo 18), per anni stagioni:
     da 1 al massimo per la sua età (None = la durata di mercato)."""
@@ -1011,6 +1019,7 @@ def offri(lega, s, gid, stipendio, anni=None):
         raise ValueError(f"lo stipendio minimo è {ct.MINIMO:g}".replace(".", ","))
     if g.ex_squadra == s.numero and um.rifiuta(g.umore):   # DEC45, LEG153
         raise ValueError("è troppo scontento per tornare da voi")
+    controlla_massimo(lega, g, stipendio)
     massimo = ct.durata_massima(g.eta_effettiva)
     anni = ct.durata(g.eta_effettiva) if anni is None else int(anni)
     if not 1 <= anni <= massimo:
@@ -1064,6 +1073,7 @@ def firma_in_stagione(lega, s, gid, stipendio, anni=None):
         raise ValueError(f"lo stipendio minimo è {ct.MINIMO:g}".replace(".", ","))
     if g.ex_squadra == s.numero and um.rifiuta(g.umore):
         raise ValueError("è troppo scontento per tornare da voi")
+    controlla_massimo(lega, g, stipendio)
     massimo = ct.durata_massima(g.eta_effettiva)
     anni = ct.durata(g.eta_effettiva) if anni is None else int(anni)
     if not 1 <= anni <= massimo:
