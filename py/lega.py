@@ -134,6 +134,11 @@ class Stagione:
     forze_gare: dict = field(default_factory=dict)    # numero → [somma delle forze delle formazioni, gare], in
                                                       #  regular season e solo con il motore (DEC27)
     forze_disponibili: dict = field(default_factory=dict)   # numero → [somma delle migliori rotazioni, gare]
+    promesse: list = field(default_factory=list)      # spogliatoio.Promessa dell'utente nella stagione (LEG190)
+    conferenze: list = field(default_factory=list)    # (giornata, tono) dell'utente (LEG191)
+    storie: list = field(default_factory=list)        # (giornata, club, tipo, ids) dello spogliatoio (DEC82)
+    amici: dict = field(default_factory=dict)         # id → (club, amici) dopo l'ultima giornata (LEG189)
+    attriti: set = field(default_factory=set)         # coppie che non si sopportano già raccontate (LEG189)
     infortuni: list = field(default_factory=list)     # (competizione, squadra, id, causa, gravità, tipo, descrizione,
                                                       #  durata)
     squalifiche: list = field(default_factory=list)   # (competizione, squadra, id, giornate)

@@ -41,8 +41,10 @@ import inventati as inv
 import lega as lg
 import mercato as mc
 import scambi as sc
+import spogliatoio as sp
 import staff as sf
 import stagione as sg
+import statistiche as sts
 import tattica as tt
 import tecnici as tc
 import umore as um
@@ -528,6 +530,20 @@ class Carriera:
                              "playoff")
         return {"discorso": round(delta, 1)}
 
+    def prometti(self, id, tipo):
+        """DEC83, LEG190: una promessa a un giocatore della rosa."""
+        self.in_fase("stagione", "final_eight", "meta")
+        g = self.lega.giocatori[id]
+        p = sg.prometti(self.lega, self.u, g, tipo)
+        testo = vs.testo_promessa(p)
+        self.notizia(f"Hai promesso a {g.nome}: {testo[0].lower()}{testo[1:]}.", "utente")
+
+    def conferenza(self, tono):
+        """DEC83, LEG191: l'utente parla ai giornalisti."""
+        self.in_fase("stagione", "final_eight", "meta")
+        prima, dopo = sg.conferenza(self.lega, self.u, tono)
+        return {"conferenza": [round(prima), round(dopo)]}
+
     def scegli_intensita(self, intensita):
         self.in_fase(*FASI_STAGIONE)
         sg.scegli_intensita(self.u, intensita)
@@ -576,8 +592,11 @@ class Carriera:
             obiettivo = st.giornata + 1 if fino == "giornata" else fine
         self.fase = "stagione"
         while st.giornata < min(obiettivo, fine):
+            storie = len(st.storie)
             sg.gioca_giornate(L, st.giornata + 1)
             self.notizie_umore()
+            self.notizie_spogliatoio(storie)
+            self.notizie_triple()
             self.notizie_premi()
             self.notizie_mercato()
             if avanzamento is not None:
@@ -603,6 +622,47 @@ class Carriera:
                              if esito == "chiede" else f"{g.nome} non chiede più la cessione.", "utente")
             elif esito == "chiede":
                 self.notizia(f"{g.nome} chiede a {self.nome(numero)} di essere ceduto.", "lega")
+
+    def notizie_spogliatoio(self, da):
+        """DEC82, DEC83: le storie nuove (da Stagione.storie, dalla posizione «da») del club dell'utente; degli altri
+        club solo la pressione dei media molto alta."""
+        L, st = self.lega, self.lega.stagione
+        nome = lambda i: L.giocatori[i].nome    # noqa: E731
+        for _, numero, tipo, ids in st.storie[da:]:
+            if numero != self.numero:
+                if tipo == "pressione":
+                    self.notizia(f"{self.nome(numero)}: i giornalisti non danno tregua alla squadra.", "lega")
+                continue
+            if tipo == "leader":
+                testo = f"{nome(ids[0])} è il leader dello spogliatoio."
+            elif tipo == "attrito":
+                testo = f"{nome(ids[0])} e {nome(ids[1])} non vanno d'accordo."
+            elif tipo == "amico_partito":
+                testo = f"{nome(ids[0])} ci è rimasto male: {nome(ids[1])}, suo amico, non è più nella squadra."
+            elif tipo == "pressione":
+                testo = "La pressione dei media è molto alta: puoi parlare ai giornalisti dall'Ufficio."
+            else:
+                cosa = sp.PROMESSE[ids[1]].lower()
+                testo = (f"Promessa mantenuta a {nome(ids[0])} ({cosa})." if tipo == "promessa_mantenuta"
+                         else f"Promessa mancata a {nome(ids[0])} ({cosa}): non si fida più di te, e i compagni l'hanno "
+                              "notato.")
+            self.notizia(testo, "utente")
+
+    def notizie_triple(self):
+        """DEC81: le triple doppie dei giocatori dell'utente nella giornata appena giocata."""
+        st = self.lega.stagione
+        for chiave, d in st.dettagli.items():
+            if not d["utente"] or d["competizione"] != sg.REGULAR or not chiave.startswith(f"r{st.giornata}-"):
+                continue
+            lato = 0 if d["casa"] == self.numero else 1
+            for gid, _, *voci, _, _ in d["tabellino"][lato]:
+                x = dict(zip(sg.VOCI_TABELLINO, voci))
+                if sts.doppie(x) >= 3:
+                    cifre = [f"{n} {nome}" for nome, n in (
+                        ("punti", x["punti"]), ("rimbalzi", x["rimbalzi_offensivi"] + x["rimbalzi_difensivi"]),
+                        ("assist", x["assist"]), ("recuperi", x["recuperi"]), ("stoppate", x["stoppate"]))
+                        if nome == "punti" or n >= sts.SOGLIA_DOPPIA]
+                    self.notizia(f"Tripla doppia di {self.lega.giocatori[gid].nome}: {', '.join(cifre)}.", "utente")
 
     def notizie_premi(self):
         """DEC76, LEG178: i premi assegnati dopo l'ultima giornata: sempre il giocatore del mese, quello della settimana
@@ -692,7 +752,9 @@ class Carriera:
 
     def fine_regular(self):
         L = self.lega
+        storie = len(L.stagione.storie)
         sg.esegui(L, "ritorno")
+        self.notizie_spogliatoio(storie)
         posizione = L.stagione.classifica.index(self.numero) + 1
         self.notizia(f"Fine della regular season: chiudi al {posizione}° posto.", "utente")
         self.fase = "playoff"
@@ -826,8 +888,8 @@ class Carriera:
         for gid, x in (regular.giocatori.items() if regular is not None else ()):
             p = playoff.giocatori.get(gid) if playoff is not None else None
             self.carriere.setdefault(gid, []).append(
-                (st.numero, x["squadra"], tuple(x[v] for v in vs.VOCI_CARRIERA),
-                 tuple(p[v] for v in vs.VOCI_CARRIERA) if p else None))
+                (st.numero, x["squadra"], tuple(x.get(v, 0) for v in vs.VOCI_CARRIERA),
+                 tuple(p.get(v, 0) for v in vs.VOCI_CARRIERA) if p else None))
         for x in st.infortuni:
             self.infortuni.setdefault(x[2], []).append((st.numero, x[6] or x[5], x[4], x[7]))
 
@@ -1245,7 +1307,7 @@ class Carriera:
                                                                  "tipo": p.tipo} for gid, p in u.piani.items()]},
             "incarichi": list(u.incarichi), "rosa": len(u.rosa), "ruoli": {r: u.conta(r) for r in c.RUOLI},
             "notizie": self.notizie[-NOTIZIE_STATO:][::-1],
-            "umore": vs.umore_squadra(self),
+            "umore": vs.umore_squadra(self), "spogliatoio": vs.spogliatoio(self),
         }
         if st is not None and self.fase in FASI_STAGIONE:
             esito.update({"giornata": st.giornata, "giornate": len(st.calendario), "morale": round(u.morale, 1),
@@ -1530,6 +1592,9 @@ class Carriera:
             st.massimi = {}
         if st is not None and "cessioni" not in st.__dict__:   # DEC45
             st.cessioni = []
+        if st is not None:   # DEC82, DEC83: spogliatoio, promesse e media
+            for nome, vuoto in (("promesse", []), ("conferenze", []), ("storie", []), ("amici", {}), ("attriti", set())):
+                st.__dict__.setdefault(nome, vuoto)
         if st is not None and "importanze" not in st.__dict__:   # DEC74
             st.importanze = []
         if st is not None:   # DEC76: a stagione cominciata i premi partono dalla prossima giornata
@@ -1621,7 +1686,8 @@ def opzioni():
                        "competenze_staff": dict(sf.NOMI_COMPETENZE), "anni": list(sg.DURATE_UTENTE),
                        "anni_predefiniti": ct.DURATA_PROPOSTA, "gioca": list(GIOCA),
                        "gioca_playoff": list(GIOCA_PLAYOFF), "ordini": list(vs.ORDINI), "premi": dict(vs.NOMI_PREMI),
-                       "fasi_anticipato": list(FASI_ANTICIPATO), "leader": list(vs.VOCI_LEADER),
+                       "fasi_anticipato": list(FASI_ANTICIPATO), "leader": list(vs.VOCI_CLASSIFICHE),
+                       "conferenze": {k: [v[0], v[1]] for k, v in sp.TONI.items()},
                        "competizioni": list(vs.COMPETIZIONI)}}
 
 
@@ -1652,7 +1718,7 @@ AZIONI = {
     "scegli_tecnico", "rinnova_contratto", "tieni_tecnico", "scegli_staff", "conferma_staff",
     "avvia_draft", "avanza_draft", "scegli_giocatore", "scelta_automatica", "completa_draft", "osserva",
     "estrai_lotteria", "mandato", "gioca", "gioca_final_eight", "continua_meta", "gioca_playoff", "priorita",
-    "scegli_rotazione", "togli_rotazione", "discorso", "scegli_intensita", "assegna_piano", "togli_piano",
+    "scegli_rotazione", "togli_rotazione", "discorso", "prometti", "conferenza", "scegli_intensita", "assegna_piano", "togli_piano",
     "piani_automatici", "continua", "nuovo_club",
     "rinnova", "conferma_rinnovi", "taglia", "rinnova_anticipato", "proponi_scambio", "cerca_offerte",
     "accetta_controproposta", "rifiuta_controproposta", "accetta_proposta", "rifiuta_proposta", "chiudi_scambi", "offri",

@@ -40,6 +40,7 @@ import mercato as mc
 import partita as pt
 import salute as sl
 import scambi as sc
+import spogliatoio as sp
 import staff as sf
 import statistiche as sts
 import tattica as tt
@@ -449,9 +450,12 @@ def settimana(lega):
 def umore_giornata(lega):
     """DEC45, LEG150-LEG152: dopo ogni giornata di regular season l'umore di chi è nelle rose si sposta verso il
     bersaglio delle sue cause. I minuti sono quelli dell'ultima formazione del club: chi non c'era (infortunato,
-    squalificato, a riposo) tiene la causa dei minuti di prima. Le richieste di cessione vanno in Stagione.cessioni."""
+    squalificato, a riposo) tiene la causa dei minuti di prima. Le richieste di cessione vanno in Stagione.cessioni.
+    Leader, rapporti, promesse e media (DEC82, DEC83) sono tre cause in più; il carattere pesa tutte (LEG187)."""
     st = lega.stagione
     rif = lega.contesto.riferimento
+    amici_partiti(lega)
+    strisce = strisce_di(lega)
     for s in lega.squadre:
         f = st.formazioni.get(s.numero)
         minuti = {x.id: x.minuti for x in f.giocatori} if f is not None else {}
@@ -459,6 +463,12 @@ def umore_giornata(lega):
         campo = in_campo(lega, s)
         posti = {g.id: i for i, g in enumerate(sorted(s.rosa, key=lambda g: (-g.valore, g.id)))}
         vinte, fatte = st.record[s.numero][0], giocate(lega, s.numero)
+        if s.utente:
+            controlla_promesse(lega, s, minuti)
+        promesse = punti_promesse(st) if s.utente else {}
+        pressione_media(lega, s, strisce.get(s.numero, 0))
+        comunicazione = campo.tecnico.competenze.get("comunicazione", 50.0)
+        leader, amici, attriti = spogliatoio_giornata(lega, s, posti)
         for g in s.rosa:
             if g.id in minuti:
                 per_minuti = um.per_minuti(minuti[g.id], um.minuti_attesi(g.valore - rif), g.eta)
@@ -473,8 +483,13 @@ def umore_giornata(lega):
             cause = (per_minuti, um.per_risultati(vinte, fatte, g.eta, posti[g.id] < um.STELLE),
                      um.per_contratto(k.stipendio, mc.richiesta(g, rif, lega.contesto.tetto), k.esordiente)
                      if k is not None else 0.0,
-                     um.per_tecnico(adesione))
-            esito = um.settimana(g, cause)
+                     um.per_tecnico(adesione),
+                     sp.per_spogliatoio(0.0 if g.id == s.leader else leader, len(amici[g.id]), len(attriti[g.id])),
+                     promesse.get(g.id, 0.0),
+                     sp.per_media(s.pressione, comunicazione, posti[g.id] < um.STELLE))
+            quale = sp.carattere(lega.seme, g.id)
+            esito = um.settimana(g, (cause[0], *sp.pesa(quale, cause)[1:]) if g.id not in minuti else
+                                 sp.pesa(quale, cause))   # chi era fuori tiene la causa dei minuti, già pesata
             if esito is not None:
                 st.cessioni.append((st.giornata, s.numero, g.id, esito))
                 if esito == "chiede":
@@ -482,6 +497,179 @@ def umore_giornata(lega):
             if g.umore < um.SCONTENTO:
                 st.conteggi["giornate_scontente"] = st.conteggi.get("giornate_scontente", 0) + 1
             st.conteggi["giornate_umore"] = st.conteggi.get("giornate_umore", 0) + 1
+
+
+# ---------------------------------------------------------------- spogliatoio, promesse e media (DEC82, DEC83)
+
+def strisce_di(lega):
+    """Numero del club → vittorie (+) o sconfitte (−) di fila in regular season."""
+    esito, chiuse = {}, set()
+    for r in reversed(lega.stagione.risultati):
+        for k, vinta in ((r.casa, r.punti_casa > r.punti_ospite), (r.ospite, r.punti_ospite > r.punti_casa)):
+            if k in chiuse:
+                continue
+            x = esito.get(k, 0)
+            if x and (x > 0) != vinta:
+                chiuse.add(k)
+            else:
+                esito[k] = x + (1 if vinta else -1)
+        if len(chiuse) == len(lega.squadre):
+            break
+    return esito
+
+
+def amici_partiti(lega):
+    """LEG189: chi dopo l'ultima giornata aveva un amico che nel frattempo ha lasciato il club ci resta male subito."""
+    st = lega.stagione
+    for gid, (numero, amici) in st.amici.items():
+        g = lega.giocatori[gid]
+        if g.squadra != numero:
+            continue
+        for x in sorted(amici):
+            if lega.giocatori[x].squadra != numero:
+                g.umore = um.limita(g.umore + sp.AMICO_PARTITO)
+                st.storie.append((st.giornata, numero, "amico_partito", (gid, x)))
+
+
+def spogliatoio_giornata(lega, s, posti):
+    """LEG188, LEG189: il leader di oggi e i rapporti nella rosa. Restituisce (punti del leader per i compagni, amici,
+    attriti)."""
+    st = lega.stagione
+    nuovo = sp.scegli_leader(lega.seme, s.rosa, posti, s.leader)
+    if nuovo != s.leader:
+        s.leader = nuovo
+        if nuovo is not None:
+            st.storie.append((st.giornata, s.numero, "leader", (nuovo,)))
+    amici, attriti = sp.rapporti(lega.seme, [g.id for g in s.rosa], lega.intesa.coppie)
+    for g in s.rosa:
+        st.amici[g.id] = (s.numero, frozenset(amici[g.id]))
+        for x in attriti[g.id]:
+            k = it.chiave(g.id, x)
+            if k not in st.attriti:
+                st.attriti.add(k)
+                st.storie.append((st.giornata, s.numero, "attrito", k))
+    return (sp.punti_leader(lega.giocatori[nuovo].umore) if nuovo is not None else 0.0), amici, attriti
+
+
+def pressione_media(lega, s, striscia):
+    """LEG191: la pressione dei media sul club si sposta di un quarto verso il suo bersaglio."""
+    st = lega.stagione
+    mancate = sum(p.stato == sp.MANCATA for p in st.promesse) if s.utente else 0
+    obiettivo = sp.bersaglio_pressione(dr.distanza(s.direttore, st.provvisoria[s.numero]), striscia,
+                                       sum(g.cessione for g in s.rosa), mancate, st.giornata)
+    prima = s.pressione
+    s.pressione += sp.PASSO_PRESSIONE * (obiettivo - s.pressione)
+    if prima < sp.ALLARME <= s.pressione:
+        st.storie.append((st.giornata, s.numero, "pressione", ()))
+
+
+def punti_promesse(st):
+    """LEG190: id → la causa «promesse»: conta l'ultima fatta, ma una mancata resta per tutta la stagione."""
+    esito = {}
+    for p in st.promesse:
+        if esito.get(p.id) != sp.PUNTI_PROMESSA[sp.MANCATA]:
+            esito[p.id] = sp.PUNTI_PROMESSA[p.stato]
+    return esito
+
+
+def promesse_possibili(lega, s, g):
+    """LEG190: i tipi di promessa che oggi l'utente può fare a un suo giocatore; elenco vuoto se non può."""
+    st = lega.stagione
+    if (not lega.regole.motore or st is None or not st.calendario or st.classifica or g.squadra != s.numero
+            or not st.giornata or not g.cause or sum(p.stato == sp.APERTA for p in st.promesse) >= sp.MASSIMO_APERTE
+            or any(p.id == g.id and p.stato in (sp.APERTA, sp.MANCATA) for p in st.promesse)):
+        return []
+    fatte = {p.tipo for p in st.promesse if p.id == g.id}
+    resta, esito = len(st.calendario) - st.giornata, []
+    if g.cause[0] < 0 and resta >= sp.GARE_MINUTI and g.salute.fuori == 0:
+        esito.append(sp.MINUTI)
+    if g.cessione and st.giornata < meta(lega):
+        esito.append(sp.CESSIONE)
+    if g.cause[1] < 0:
+        if st.giornata < meta(lega):
+            esito.append(sp.RINFORZO)
+        if resta >= sp.GARE_MINUTI:
+            esito.append(sp.PLAYOFF)
+    return [t for t in esito if t not in fatte]
+
+
+def prometti(lega, s, g, tipo):
+    """LEG190: l'utente fa una promessa a un suo giocatore. Restituisce la promessa."""
+    if tipo not in sp.PROMESSE:
+        raise ValueError(f"Promessa sconosciuta: {tipo}")
+    if tipo not in promesse_possibili(lega, s, g):
+        raise ValueError("Questa promessa ora non si può fare")
+    st = lega.stagione
+    fine = len(st.calendario)
+    p = sp.Promessa(g.id, tipo, st.giornata, {sp.CESSIONE: min(st.giornata + sp.GIORNATE_CESSIONE, meta(lega)),
+                                              sp.RINFORZO: meta(lega)}.get(tipo, fine))
+    if tipo == sp.MINUTI:
+        p.minuti = sp.minuti_da_promettere(um.minuti_attesi(g.valore - lega.contesto.riferimento))
+    if tipo == sp.RINFORZO:
+        p.presenti = frozenset(x.id for x in s.rosa)
+    st.promesse.append(p)
+    return p
+
+
+def controlla_promesse(lega, s, minuti=None, fine=False):
+    """LEG190: dopo ogni giornata (minuti: quelli della formazione, per id) e a fine regular season: le promesse
+    mantenute, mancate o cadute perché il giocatore non è più nel club."""
+    st = lega.stagione
+    in_rosa = {g.id: g for g in s.rosa}
+
+    def chiudi(p, esito):
+        if esito is None:
+            p.stato = sp.ANNULLATA
+        else:
+            sp.decidi(p, esito, in_rosa.get(p.id), s.rosa)
+            st.storie.append((st.giornata, s.numero, "promessa_" + p.stato, (p.id, p.tipo)))
+    for p in st.promesse:
+        if p.stato != sp.APERTA:
+            continue
+        if p.id not in in_rosa:
+            ceduto = lega.giocatori[p.id].squadra is not None
+            chiudi(p, True if p.tipo == sp.CESSIONE and ceduto else None)
+        elif p.tipo == sp.MINUTI:
+            if minuti and p.id in minuti:
+                p.somma += minuti[p.id]
+                p.gare += 1
+            if p.gare >= sp.GARE_MINUTI or fine:
+                chiudi(p, p.somma / p.gare >= p.minuti - 0.5 if p.gare >= sp.GARE_MINUTI_MINIME else None)
+        elif p.tipo == sp.RINFORZO:
+            migliori = sorted(s.rosa, key=lambda g: (-g.valore, g.id))[:sp.ROTAZIONE_RINFORZO]
+            if any(g.id not in p.presenti for g in migliori):
+                chiudi(p, True)
+            elif st.giornata > p.scadenza or fine:
+                chiudi(p, False)
+        elif p.tipo == sp.CESSIONE and (st.giornata > p.scadenza or fine):
+            chiudi(p, False)
+        elif p.tipo == sp.PLAYOFF and fine:
+            chiudi(p, st.classifica.index(s.numero) < formato(lega).play_in)
+
+
+def puo_conferenza(lega):
+    """LEG191: tra quante giornate l'utente può parlare ai giornalisti (0 = ora), o None se non può."""
+    st = lega.stagione
+    if not lega.regole.motore or st is None or not st.calendario or not st.giornata or st.classifica:
+        return None
+    return max(0, st.conferenze[-1][0] + sp.ATTESA_CONFERENZA - st.giornata) if st.conferenze else 0
+
+
+def conferenza(lega, s, tono):
+    """LEG191: l'utente parla ai giornalisti. Restituisce (pressione prima, dopo)."""
+    if tono not in sp.TONI:
+        raise ValueError(f"Tono sconosciuto: {tono}")
+    if puo_conferenza(lega) != 0:
+        raise ValueError(f"Con i giornalisti parli una volta ogni {sp.ATTESA_CONFERENZA} giornate di regular season")
+    _, _, pressione, fiducia, umore = sp.TONI[tono]
+    prima = s.pressione
+    s.pressione = max(0.0, s.pressione + pressione)
+    s.direttore.fiducia = max(1.0, s.direttore.fiducia + fiducia) if fiducia else s.direttore.fiducia
+    for g in s.rosa:
+        punti = umore + (sp.EFFETTO_STIMOLO.get(sp.carattere(lega.seme, g.id), 0.0) if tono == sp.STIMOLA else 0.0)
+        g.umore = um.limita(g.umore + punti)
+    lega.stagione.conferenze.append((lega.stagione.giornata, tono))
+    return prima, s.pressione
 
 
 def valore_formazione(lega, s, campo):
@@ -1387,6 +1575,8 @@ def ritorno(lega):
     gioca_giornate(lega, len(st.calendario))
     st.classifica, st.tabella = cal.classifica(numeri(lega), st.risultati, lega.rnd)
     st.provvisoria = {k: i for i, k in enumerate(st.classifica, start=1)}
+    if lega.regole.motore and lega.utente is not None:
+        controlla_promesse(lega, lega.utente, fine=True)   # LEG190
     st.problemi += cal.controlla_regular(numeri(lega), st.risultati, gironi(lega))
     st.conteggi["morale_fine_regular"] = statistics.fmean(s.morale for s in lega.squadre)
 

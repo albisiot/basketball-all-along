@@ -37,6 +37,7 @@ import salute as sl
 import scambi as sc
 import staff as sf
 import stagione as sg
+import spogliatoio as sp
 import statistiche as sts
 import tattica as tt
 import tecnici as tc
@@ -54,6 +55,12 @@ SIMILI_VICINI = 40            # LEG099: «Simile a» sceglie tra i 40 giocatori 
 PREFISSO_NBA = "N-"           # DEC67: «Simile a» solo tra chi ha giocato nella NBA (id N-<ID NBA>, SPECIFICA, sezione 1)
 VOCI_LEADER = {"punti": ("punti",), "rimbalzi": ("rimbalzi_offensivi", "rimbalzi_difensivi"), "assist": ("assist",),
                "recuperi": ("recuperi",), "stoppate": ("stoppate",), "valutazione": ("valutazione",)}
+# DEC81, LEG185: percentuali: (segnati, tentati, quanti segnati servono per ogni gara della squadra). Nella NBA servono
+# 300 canestri, 82 triple o 125 liberi segnati in 82 partite
+PERCENTUALI = {"tiri_pct": (("t2f", "t3f"), ("t2t", "t3t"), 300 / 82), "3p": (("t3f",), ("t3t",), 1.0),
+               "tl": (("tlf",), ("tlt",), 125 / 82), "ts": (("t2f", "t3f"), ("t2t", "t3t"), 300 / 82)}
+VOCI_CLASSIFICHE = ("punti", "rimbalzi", "assist", "recuperi", "stoppate", "valutazione", "triple", *PERCENTUALI,
+                    *sts.CONTEGGI)
 # LEG171: statistiche avanzate. Un tiro libero vale 0,44 possessi, come nelle statistiche NBA
 PESO_LIBERI = 0.44
 VOCI_PER36 = ("punti", "rimbalzi", "assist")
@@ -69,8 +76,9 @@ TIPI_MOVIMENTO = ("draft", "firma", "rinnovo", "scambio", "taglio", "scadenza", 
 FASI_DRAFT = ("draft_iniziale", "draft")
 FASI_INIZIALI = ("tecnico_iniziale", "staff_iniziale", "draft_iniziale")   # prima del draft iniziale: il bacino
 FASI_MERCATO = ("svincolati", "completamento")
+FASI_PROMESSE = ("stagione", "final_eight", "meta")   # promesse e giornalisti (LEG190, LEG191)
 FASI_STAGIONE = ("prestagione", "stagione", "final_eight", "meta", "playoff")   # come gioco.FASI_STAGIONE
-VOCI_CARRIERA = ("partite", "partenze") + sts.VOCI   # righe delle stagioni passate (gioco.Carriera.carriere)
+VOCI_CARRIERA = ("partite", "partenze") + sts.VOCI + sts.CONTEGGI   # righe delle stagioni passate (gioco.Carriera.carriere)
 NOMI_PREMI = {"mvp": "MVP", "marcatore": "Miglior marcatore", "difensore": "Difensore dell'anno",
               "matricola": "Matricola dell'anno", "sesto_uomo": "Sesto uomo", "migliorato": "Giocatore più migliorato",
               "quintetto": "Quintetto ideale", "quintetto_2": "Secondo quintetto",
@@ -732,6 +740,8 @@ def scheda(car, id):
               "andamento": andamento_giocatore(car, g), "palmares": palmares_giocatore(car, g.id)})
     if mio:
         d["umore_dettaglio"] = umore_giocatore(g)
+    if L.regole.motore and not g.ritirato:
+        d["personalita"] = personalita(car, g)
     hall = next((x for x in car.hall if x[0] == g.id), None)   # DEC43
     if hall is not None:
         d["hall"] = hall[1]
@@ -804,6 +814,7 @@ def riga_statistiche(x, squadra=None):
             "tl": quota(x["tlf"], x["tlt"]),
             "efg": quota(fatti + 0.5 * x["t3f"], tentati),
             "ts": quota(x["punti"], 2 * (tentati + PESO_LIBERI * x["tlt"])),
+            **{k: x.get(k, 0) for k in sts.CONTEGGI},
             "usg": quota(possessi_usati(x) * minuti_squadra, minuti * c.IN_CAMPO * usati_squadra),
             "assist_palle_perse": round(x["assist"] / x["palle_perse"], 1) if x["palle_perse"] else None,
             "per36": {k: round(36.0 * sum(x[v] for v in VOCI_LEADER[k]) / minuti, 1) if minuti else None
@@ -860,6 +871,66 @@ def umore_giocatore(g):
             "cause": [[k, v] for k, v in zip(um.CAUSE, g.cause)], "causa": um.causa(g.cause),
             "effetto": round(um.effetto(g.umore), 2), "rincaro": round(100 * (um.rincaro(g.umore) - 1)),
             "rifiuta": um.rifiuta(g.umore)}
+
+
+def testo_promessa(p):
+    """LEG190: che cosa è stato promesso, e fino a quando."""
+    if p.tipo == sp.MINUTI:
+        return f"Almeno {p.minuti} minuti a partita nelle prossime {sp.GARE_MINUTI} gare in cui è disponibile"
+    if p.tipo == sp.CESSIONE:
+        return f"Una nuova squadra entro la giornata {p.scadenza}"
+    if p.tipo == sp.RINFORZO:
+        return (f"Un nuovo compagno tra i primi {sp.ROTAZIONE_RINFORZO} della rosa entro metà stagione "
+                f"(giornata {p.scadenza})")
+    return "Playoff o play-in in questa stagione"
+
+
+def promessa(car, p):
+    return {"id": p.id, "nome": car.lega.giocatori[p.id].nome, "tipo": p.tipo, "testo": testo_promessa(p),
+            "stato": p.stato, "gare": p.gare, "media": round(p.somma / p.gare, 1) if p.gare else None,
+            "minuti": p.minuti or None}
+
+
+def personalita(car, g):
+    """DEC82, DEC83: il carattere (LEG187), se è il leader del suo club (LEG188) e, per i giocatori dell'utente, gli
+    amici e chi non sopporta (LEG189), le promesse fatte e quelle che oggi si possono fare (LEG190)."""
+    L, st = car.lega, car.lega.stagione
+    nome, testo, *_ = sp.CARATTERI[sp.carattere(L.seme, g.id)]
+    s = L.per_numero.get(g.squadra)
+    d = {"carattere": nome, "testo": testo, "leader": s is not None and s.leader == g.id}
+    if s is car.u:
+        amici, attriti = sp.rapporti(L.seme, [x.id for x in s.rosa], L.intesa.coppie)
+        for chiave, ids in (("amici", amici[g.id]), ("attriti", attriti[g.id])):
+            d[chiave] = [{"id": i, "nome": L.giocatori[i].nome} for i in sorted(ids)]
+        d["promesse"] = [promessa(car, p) for p in st.promesse if p.id == g.id] if st is not None else []
+        d["promettere"] = ([[t, sp.PROMESSE[t], minuti_promessi(car, g) if t == sp.MINUTI else None]
+                            for t in sg.promesse_possibili(L, s, g)] if car.fase in FASI_PROMESSE else [])
+    return d
+
+
+def minuti_promessi(car, g):
+    return sp.minuti_da_promettere(um.minuti_attesi(g.valore - car.lega.contesto.riferimento))
+
+
+def spogliatoio(car):
+    """DEC82, DEC83: lo spogliatoio dell'utente per l'Ufficio: leader, amici e attriti, promesse, pressione dei media e
+    tra quante giornate può parlare ai giornalisti. None senza motore."""
+    L, u, st = car.lega, car.u, car.lega.stagione
+    if not L.regole.motore or st is None or not u.rosa:
+        return None
+    amici, attriti = sp.rapporti(L.seme, [g.id for g in u.rosa], L.intesa.coppie)
+    nome = lambda i: L.giocatori[i].nome    # noqa: E731
+    coppie = lambda d: [[{"id": a, "nome": nome(a)}, {"id": b, "nome": nome(b)}]    # noqa: E731
+                        for a in d for b in sorted(d[a]) if a < b]
+    g = L.giocatori.get(u.leader) if u.leader else None
+    if g is not None and g.squadra != u.numero:
+        g = None
+    return {"leader": {"id": g.id, "nome": g.nome, "umore": round(g.umore), "effetto": sp.punti_leader(g.umore)}
+            if g is not None else None,
+            "amici": coppie(amici), "attriti": coppie(attriti),
+            "promesse": [promessa(car, p) for p in st.promesse], "massimo_promesse": sp.MASSIMO_APERTE,
+            "pressione": round(u.pressione), "livello": sp.livello_pressione(u.pressione),
+            "conferenza": sg.puo_conferenza(L) if car.fase in FASI_PROMESSE else None}
 
 
 def umore_squadra(car):
@@ -1423,23 +1494,75 @@ def partita(car, chiave):
                         for p, t, lato, tipo, testo in cronaca] if cronaca is not None else None}
 
 
+def leader_percentuale(statistica, stat):
+    """LEG185: [(valore, id, segnati, tentati)] di chi ha segnato abbastanza: il minimo cresce con le gare della sua
+    squadra. Per la TS% il minimo è quello del tiro."""
+    voci, tentati, minimo = PERCENTUALI[statistica]
+    esito = []
+    for gid, x in stat.giocatori.items():
+        f, t = sum(x[k] for k in voci), sum(x[k] for k in tentati)
+        if not t or f < minimo * stat.squadre[x["squadra"]]["giocate"]:
+            continue
+        v = x["punti"] / (2 * (t + PESO_LIBERI * x["tlt"])) if statistica == "ts" else f / t
+        esito.append((round(100.0 * v, 1), gid, f, t))
+    return sorted(esito, key=lambda r: (-r[0], -r[3], r[1]))
+
+
 def leader(car, statistica="punti", competizione="regular"):
-    """I 15 migliori a partita per una voce (punti, rimbalzi, assist, recuperi, stoppate, valutazione), tra chi ha
-    giocato almeno il 60% delle gare della sua squadra nella competizione."""
-    if statistica not in VOCI_LEADER:
+    """I 15 migliori per una voce. Medie a partita (punti, rimbalzi, assist, recuperi, stoppate, valutazione, triple),
+    tra chi ha giocato almeno il 60% delle gare della sua squadra nella competizione; percentuali di tiro, da tre, ai
+    liberi e TS% tra chi ha segnato abbastanza (LEG185); quante doppie doppie e triple doppie (DEC81)."""
+    if statistica not in VOCI_CLASSIFICHE:
         raise ValueError(f"Statistica sconosciuta: {statistica}")
     if competizione not in COMPETIZIONI:
         raise ValueError(f"Competizione sconosciuta: {competizione}")
     stat = statistiche(car, COMPETIZIONI[competizione])
     righe = []
-    if stat is not None:
-        voci = VOCI_LEADER[statistica]
+    tipo = "percentuale" if statistica in PERCENTUALI else "conteggio" if statistica in sts.CONTEGGI else "media"
+
+    def riga(gid, valore, totale, **altro):
+        x = stat.giocatori[gid]
+        return {"id": gid, "nome": car.lega.giocatori[gid].nome, "club": club(car, x["squadra"]),
+                "partite": x["partite"], "valore": valore, "totale": totale, **altro}
+    if stat is not None and tipo == "percentuale":
+        righe = [riga(gid, v, f, tentati=t) for v, gid, f, t in leader_percentuale(statistica, stat)[:LEADER]]
+    elif stat is not None and tipo == "conteggio":
+        conti = sorted(((x.get(statistica, 0), gid) for gid, x in stat.giocatori.items() if x.get(statistica, 0)),
+                       key=lambda t: (-t[0], t[1]))
+        righe = [riga(gid, v, v) for v, gid in conti[:LEADER]]
+    elif stat is not None:
+        voci = VOCI_LEADER.get(statistica, ("t3f",))
         ammessi = [(per_partita(x, voci), gid, x) for gid, x in stat.giocatori.items()
                    if x["partite"] >= sts.QUOTA_PREMI * stat.squadre[x["squadra"]]["giocate"]]
         for v, gid, x in sorted(ammessi, key=lambda t: (-t[0], t[1]))[:LEADER]:
-            righe.append({"id": gid, "nome": car.lega.giocatori[gid].nome, "club": club(car, x["squadra"]),
-                          "partite": x["partite"], "valore": v, "totale": round(sum(x[k] for k in voci))})
-    return {"statistica": statistica, "competizione": competizione, "righe": righe}
+            righe.append(riga(gid, v, round(sum(x[k] for k in voci))))
+    return {"statistica": statistica, "tipo": tipo, "competizione": competizione, "righe": righe}
+
+
+def statistiche_squadre(car, competizione="regular"):
+    """DEC81, LEG186: le statistiche di squadra: rating offensivo e difensivo (punti segnati e subiti ogni 100
+    possessi), la differenza, il ritmo (possessi ogni 48 minuti), percentuali e medie a partita; e le medie della
+    lega. Solo con il motore e dalle gare giocate da quando si contano i possessi."""
+    if competizione not in COMPETIZIONI:
+        raise ValueError(f"Competizione sconosciuta: {competizione}")
+    stat = statistiche(car, COMPETIZIONI[competizione])
+    dati = {k: s["rating"] for k, s in stat.squadre.items() if s.get("rating")} if stat is not None else {}
+
+    def cifre(r):
+        tiri, segnati = r["t2t"] + r["t3t"], r["t2f"] + r["t3f"]
+        off, dif = 100.0 * r["punti"] / r["possessi"], 100.0 * r["subiti"] / r["possessi_subiti"]
+        return {"offensivo": round(off, 1), "difensivo": round(dif, 1), "netto": round(off - dif, 1),
+                "ritmo": round(c.MINUTI_PARTITA * (r["possessi"] + r["possessi_subiti"]) / 2 / r["minuti"], 1),
+                "punti": round(r["punti"] / r["gare"], 1), "subiti": round(r["subiti"] / r["gare"], 1),
+                "tiri_pct": round(100.0 * segnati / max(1, tiri), 1),
+                "3p": round(100.0 * r["t3f"] / max(1, r["t3t"]), 1), "tl": round(100.0 * r["tlf"] / max(1, r["tlt"]), 1),
+                "efg": round(100.0 * (segnati + 0.5 * r["t3f"]) / max(1, tiri), 1),
+                "rimbalzi": round((r["rimbalzi_offensivi"] + r["rimbalzi_difensivi"]) / r["gare"], 1),
+                "assist": round(r["assist"] / r["gare"], 1), "palle_perse": round(r["palle_perse"] / r["gare"], 1)}
+    righe = [{"club": club(car, k), "partite": r["gare"], **cifre(r)} for k, r in dati.items()]
+    righe.sort(key=lambda r: (-r["netto"], r["club"]["numero"]))
+    lega = cifre({v: sum(r[v] for r in dati.values()) for v in next(iter(dati.values()))}) if dati else None
+    return {"competizione": competizione, "righe": righe, "lega": lega}
 
 
 # ---------------------------------------------------------------- premi, storia, notizie
@@ -2168,7 +2291,7 @@ LETTURE = {
     "premi": premi, "elenco": elenco, "anteprima_scambio": anteprima_scambio, "storia": storia, "notizie": notizie,
     "tabellone_draft": tabellone_draft, "prossima_classe": prossima_classe, "lotteria": lotteria,
     "mercato_cerca": mercato_cerca, "movimenti": movimenti, "contratti": contratti, "stipendi": stipendi,
-    "rapporto": rapporto,
+    "rapporto": rapporto, "statistiche_squadre": statistiche_squadre,
     "albo": albo_lega, "confronto": confronto, "cerca_giocatori": cerca_giocatori, "rotazione": rotazione,
     "all_star": all_star,
 }

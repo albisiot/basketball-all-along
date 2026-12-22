@@ -145,6 +145,8 @@ class Squadra:
     rinnovi: dict = field(default_factory=dict)  # id → True: scadenze che l'utente vuole tenere (LEG084)
     offerte: dict = field(default_factory=dict)  # id → stipendio offerto dall'utente a uno svincolato (LEG088)
     durate: dict = field(default_factory=dict)   # id → stagioni di quell'offerta, scelte dall'utente (DEC41)
+    leader: str | None = None                    # id del leader dello spogliatoio (LEG188)
+    pressione: float = 25.0                      # dei media, da 0 a 100 (LEG191)
     rotazioni: dict = field(default_factory=dict)   # «tutte» e «importanti» → tattica.Indicazioni (LEG174)
 
     def conta(self, ruolo):

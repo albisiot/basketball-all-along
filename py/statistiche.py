@@ -17,6 +17,14 @@ import costanti as c
 VOCI = ("minuti", "punti", "t2f", "t2t", "t3f", "t3t", "tlf", "tlt", "rimbalzi_offensivi", "rimbalzi_difensivi",
         "assist", "recuperi", "stoppate", "palle_perse", "falli", "falli_subiti", "stoppate_subite", "piu_meno",
         "valutazione")
+# DEC81: quante doppie doppie e triple doppie (almeno 10 in due o tre di queste voci). Stanno dopo VOCI, così le righe
+# salvate prima restano leggibili
+CONTEGGI = ("doppie_doppie", "triple_doppie")
+SOGLIA_DOPPIA = 10
+VOCI_DOPPIE = (("punti",), ("rimbalzi_offensivi", "rimbalzi_difensivi"), ("assist",), ("recuperi",), ("stoppate",))
+# DEC81, LEG186: somme di squadra per i rating, solo delle gare registrate da quando ci sono
+VOCI_RATING = ("punti", "possessi", "t2f", "t2t", "t3f", "t3t", "tlf", "tlt", "rimbalzi_offensivi",
+               "rimbalzi_difensivi", "assist", "palle_perse")
 
 # LEG017: rendimento dal motore
 MINUTI_RENDIMENTO = 500
@@ -34,31 +42,53 @@ VOCI_PREMIO = ("punti", "rimbalzi", "assist", "recuperi", "stoppate", "valutazio
 class Statistiche:
     """Somme di una competizione: per giocatore (id → voci, partite, partenze, squadra) e per squadra."""
     giocatori: dict = field(default_factory=dict)
-    squadre: dict = field(default_factory=dict)    # numero → {giocate, vinte, fatti, subiti}
+    squadre: dict = field(default_factory=dict)    # numero → {giocate, vinte, fatti, subiti, rating: {...}}
     partite: int = 0
+
+
+def doppie(riga):
+    """In quante voci (punti, rimbalzi, assist, recuperi, stoppate) una riga del tabellino arriva a 10."""
+    return sum(sum(riga[v] for v in voci) >= SOGLIA_DOPPIA for voci in VOCI_DOPPIE)
+
+
+def registra_rating(s, sua, altra, minuti):
+    """LEG186: somma alla squadra le sue cifre della gara, i punti e i possessi dell'avversaria e i minuti giocati."""
+    r = s.setdefault("rating", dict.fromkeys(VOCI_RATING + ("subiti", "possessi_subiti", "minuti", "gare"), 0))
+    for v in VOCI_RATING:
+        r[v] += sua[v]
+    r["subiti"] += altra["punti"]
+    r["possessi_subiti"] += altra["possessi"]
+    r["minuti"] += minuti
+    r["gare"] += 1
 
 
 def registra(stat, esito, casa, ospite):
     """Aggiunge una partita (esito di partita.gioca_partita tra le squadre casa e ospite)."""
     stat.partite += 1
-    for numero, tabellino, fatti, subiti in ((casa, esito.tabellino[0], *esito.punti),
-                                             (ospite, esito.tabellino[1], *reversed(esito.punti))):
+    minuti = c.MINUTI_PARTITA + c.MINUTI_SUPPLEMENTARE * esito.supplementari
+    for lato, (numero, tabellino, fatti, subiti) in enumerate(((casa, esito.tabellino[0], *esito.punti),
+                                                               (ospite, esito.tabellino[1], *reversed(esito.punti)))):
         s = stat.squadre.setdefault(numero, {"giocate": 0, "vinte": 0, "fatti": 0, "subiti": 0})
         s["giocate"] += 1
         s["vinte"] += fatti > subiti
         s["fatti"] += fatti
         s["subiti"] += subiti
+        registra_rating(s, esito.squadre[lato], esito.squadre[1 - lato], minuti)
         for i, riga in tabellino.items():
             if riga["minuti"] <= 0:
                 continue
             g = stat.giocatori.get(i)
             if g is None:
-                g = stat.giocatori[i] = dict.fromkeys(VOCI, 0) | {"partite": 0, "partenze": 0, "squadra": numero}
+                g = stat.giocatori[i] = dict.fromkeys(VOCI + CONTEGGI, 0) | {"partite": 0, "partenze": 0, "squadra": numero}
             g["partite"] += 1
             g["partenze"] += riga["titolare"]
             g["squadra"] = numero
             for v in VOCI:
                 g[v] += riga[v]
+            n = doppie(riga)
+            for v, quante in zip(CONTEGGI, (2, 3)):
+                if n >= quante:
+                    g[v] = g.get(v, 0) + 1
 
 
 def percentuale(stat, numero):

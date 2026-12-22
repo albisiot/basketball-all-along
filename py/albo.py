@@ -18,7 +18,7 @@ VOCI_GARA = ("punti", "rimbalzi", "assist", "recuperi", "stoppate", "t3f", "valu
 VOCI_SQUADRA = ("punti_squadra", "scarto")
 VOCI_MEDIE = ("punti", "rimbalzi", "assist", "recuperi", "stoppate", "valutazione")
 VOCI_TOTALI = ("partite", "punti", "rimbalzi", "assist", "recuperi", "stoppate", "valutazione")
-VOCI_CARRIERA = ("partite", "partenze") + sts.VOCI     # come viste.VOCI_CARRIERA
+VOCI_CARRIERA = ("partite", "partenze") + sts.VOCI + sts.CONTEGGI     # come viste.VOCI_CARRIERA
 QUOTA_STAGIONE = 0.6          # medie di una stagione: almeno il 60% delle partite di chi ne ha giocate di più
 
 # LEG154: Hall of Fame della lega. Punteggio di carriera nella lega = premi + titoli + valutazione totale/1000
