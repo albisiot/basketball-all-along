@@ -1022,7 +1022,9 @@ class Carriera:
         for x in f.computer:
             if x.get("giornata", st.giornata) == st.giornata:
                 self.notizia(f"Scambio: {self.nome(x['da'])} cede {self.elenco_elementi(x['cede_da'])} a "
-                             f"{self.nome(x['a'])} per {self.elenco_elementi(x['cede_a'])}.", "mercato")
+                             f"{self.nome(x['a'])} per {self.elenco_elementi(x['cede_a'])}."
+                             + "".join(f" {self.lega.giocatori[i].nome} aveva chiesto la cessione."   # LEG184
+                                       for i in x.get("scontenti", ())), "mercato")
         if f.meta and st.giornata < sg.meta(self.lega):
             for p in f.ricevute:
                 if p.get("giornata") == st.giornata:

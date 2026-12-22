@@ -14,6 +14,9 @@ lotteria nel valore delle scelte.
   altro club vale un po' meno, secondo l'incertezza (DEC30). Accetta se guadagna almeno la soglia (più il rialzo per
   ogni rifiuto già dato all'utente nella finestra, DEC55) e se, secondo lui, l'altro non guadagna di più. Le stime sono
   fisse per club e giocatore: la stessa proposta riceve la stessa risposta.
+- DEC80: ogni club del computer punta al titolo, è in equilibrio o ricostruisce, e da questo dipende il suo orizzonte
+  (LEG182); aggiunge un giocatore per far quadrare gli stipendi (LEG183) e cerca una squadra a chi chiede la cessione
+  (LEG184).
 - Tutto quello che serve alle valutazioni (modo e valore del tetto, RIF, cassa, scelte previste, inserimento,
   assenze, caso) sta in un Quadro, preparato da stagione.py per ogni finestra.
 - Ricerca di scambi (LEG168, DEC65): l'utente mette sul mercato giocatori e scelte e ogni club del computer
@@ -43,13 +46,21 @@ TENTATIVI_ESTATE = 3       # proposte che ogni club del computer prova agli altr
 TENTATIVI_META = 2         # e nell'ultimo giro di metà stagione
 RICEVUTE_MASSIME = 3       # proposte del computer all'utente aperte in una finestra, una per club
 # DEC54: in stagione, dopo ogni giornata fino a metà campionato
-TENTATIVO_GIORNATA = 0.05  # probabilità che un club del computer provi uno scambio con gli altri
+TENTATIVO_GIORNATA = 0.1  # probabilità che un club del computer provi uno scambio con gli altri
+SCAMBI_PER_CLUB = 3        # DEC80, LEG183: scambi tra loro che un club del computer conclude al massimo in una finestra
+PROVA_CESSIONE = 0.25      # LEG184: probabilità, dopo una giornata, che un club cerchi una squadra a chi ha chiesto la cessione
 PROVE_UTENTE_GIORNATA = 1  # club del computer, a caso, che dopo ogni giornata provano una proposta all'utente
 RICEVUTE_GIORNATE = 3      # in stagione una proposta ricevuta vale per 3 giornate
 PASSO_CREDITI = 0.5        # i crediti si arrotondano a questo passo
+# LEG182 (DEC80): progetto di ogni club del computer, dal posto atteso in classifica finale
+CONTENDE, EQUILIBRIO, RICOSTRUISCE = "contende", "equilibrio", "ricostruisce"
+QUOTA_PROGETTO = 0.25      # il primo quarto punta al titolo, l'ultimo ricostruisce
+ORIZZONTE_CONTENDE = 2     # negli scambi chi punta al titolo guarda al massimo così lontano, scelte comprese
+ORIZZONTE_RICOSTRUISCE = 4 # chi ricostruisce almeno così
 # LEG093: valutazione
 SOGLIA = 0.2               # punti di forza che il club del computer vuole guadagnare
 RIALZO = 0.05              # DEC55: in più per ogni rifiuto già dato all'utente da quel club nella finestra
+SOGLIA_CESSIONE = 0.0      # LEG184: gli basta non perderci se dà via chi ha chiesto la cessione
 PESO_PANCHINA = 0.1
 PANCHINA = 4               # i migliori fuori dalla rotazione che contano
 RIMPIAZZO = 10.0           # una riserva vale per quanto supera RIF meno questi punti
@@ -75,6 +86,7 @@ BERSAGLI_TITOLARI = 1      # per club: giocatori della rotazione dell'altro tra 
 MARGINE_BERSAGLIO = 1.0    # un bersaglio vale almeno tanto più del giocatore più debole del suo ruolo in rotazione
 CEDIBILI_IA = 4            # riserve del proponente tra cui sceglie che cosa offrire
 SCELTE_IA = 4              # scelte del proponente tra cui sceglie che cosa offrire: quelle che valgono di più per lui
+ZAVORRE = 3                # LEG183: giocatori diversi con cui prova a far quadrare gli stipendi di un'offerta
 AGGIUNTE = 2               # offerte quasi buone che il proponente prova a migliorare
 SOGLIA_UTENTE = 0.0        # proposte all'utente: quanto l'utente ci guadagna secondo la stima pubblica
 # LEG168, DEC65: ricerca di scambi
@@ -376,8 +388,32 @@ def atteso(k):
     return SCELTA_VALORE[0] - SCELTA_VALORE[1] * math.log(max(1.0, k)), SCELTA_DEFICIT
 
 
-def orizzonte(s):
-    return s.direttore.orizzonte if s.direttore is not None else 3
+def progetto(q, s):
+    """LEG182, DEC80: che cosa cerca il club s, dal posto atteso in classifica finale (Quadro.posti): il primo quarto
+    della lega punta al titolo, l'ultimo ricostruisce, gli altri restano in equilibrio. Il club dell'utente non ha
+    un progetto: decide lui."""
+    posto = q.posti.get(s.numero)
+    if posto is None or s.utente or s.direttore is None:
+        return EQUILIBRIO
+    quanti = max(1, round(QUOTA_PROGETTO * q.squadre))
+    return CONTENDE if posto <= quanti else RICOSTRUISCE if posto > q.squadre - quanti else EQUILIBRIO
+
+
+def orizzonte(q, s):
+    """LEG182: le stagioni su cui il club giudica uno scambio: quelle del suo direttore, ma al massimo 2 se punta al
+    titolo e almeno 4 se ricostruisce."""
+    stagioni = s.direttore.orizzonte if s.direttore is not None else 3
+    p = progetto(q, s)
+    return (min(stagioni, ORIZZONTE_CONTENDE) if p == CONTENDE
+            else max(stagioni, ORIZZONTE_RICOSTRUISCE) if p == RICOSTRUISCE else stagioni)
+
+
+def orizzonte_scelte(q, s):
+    """LEG094, LEG182: per le scelte un club guarda almeno 3 stagioni; chi punta al titolo no, chi ricostruisce le
+    vale per intero."""
+    p = progetto(q, s)
+    return (ORIZZONTE_CONTENDE if p == CONTENDE else ORIZZONTE_PIENO if p == RICOSTRUISCE
+            else max(orizzonte(q, s), ORIZZONTE_SCELTE))
 
 
 def contributi(q, stagioni, t):
@@ -403,7 +439,7 @@ def valore_scelta(q, s, x):
     migliore o la peggiore tra due) o un diritto di scambio: la media sul numero di scelta. La protetta vale per chi
     la riceve quello che vale fuori dalle protette, più, con la probabilità di cadere tra le protette, quello che
     riceve in cambio; il diritto quanto la migliore delle due vale più della scelta di chi lo riceve."""
-    stagioni = max(orizzonte(s), ORIZZONTE_SCELTE)
+    stagioni = orizzonte_scelte(q, s)
     chiave = ("valore", stagioni, x)
     if chiave in q.cache:
         return q.cache[chiave]
@@ -443,22 +479,22 @@ def valore_scelte(q, s, elementi):
     return sum(valore_scelta(q, s, x) for x in scelte_in(elementi))
 
 
-def propria(s, g):
+def propria(q, s, g):
     """DEC34: i propri giocatori il club li vede ogni giorno e negli scambi li valuta senza errori, con la sola
-    proiezione sull'orizzonte del direttore. Con le stime sbagliate si terrebbe stretti proprio quelli che ha preso
+    proiezione sul suo orizzonte (LEG182). Con le stime sbagliate si terrebbe stretti proprio quelli che ha preso
     perché li sopravvalutava (maledizione del vincitore dalla parte di chi cede)."""
-    return g.proiezione(s.direttore.orizzonte) if s.direttore is not None else g.valore
+    return g.proiezione(orizzonte(q, s)) if s.direttore is not None else g.valore
 
 
 def valore_di(q, s, x):
     """Valore per il club s di un giocatore: i propri senza errori (DEC34), gli altri con la stima del club. A metà stagione un infortunato vale meno per la parte di stagione che salterà, spalmata sull'orizzonte
     del direttore. Un proprio giocatore che ha chiesto la cessione vale 3 punti in meno (LEG152)."""
-    v = propria(s, x) if x.squadra == s.numero else club.stima(s, x, q.rnd)
+    v = propria(q, s, x) if x.squadra == s.numero else club.stima(s, x, q.rnd, orizzonte(q, s))
     if x.squadra == s.numero and x.cessione:
         v -= um.SCONTO_CESSIONE   # DEC45, LEG152: chi ha chiesto la cessione il suo club lo lascia andare più volentieri
     assenza = q.assenze.get(x.id, 0.0)
     if assenza:
-        v -= assenza * max(0.0, v - (q.rif - RIMPIAZZO)) / orizzonte(s)
+        v -= assenza * max(0.0, v - (q.rif - RIMPIAZZO)) / orizzonte(q, s)
     return v
 
 
@@ -576,19 +612,21 @@ def regge(q, s, cede, riceve):
 def valuta(q, s, altro, cede, riceve, rifiuti=0):
     """LEG093: risposta del club del computer s allo scambio in cui cede «cede» e riceve «riceve» da «altro».
     Restituisce (accetta, motivo, guadagno proprio, guadagno dell'altro) secondo le stime di s. Il club rifiuta anche
-    se poi la tassa di lusso costerebbe più di quello che ha in cassa (LEG086)."""
+    se poi la tassa di lusso costerebbe più di quello che ha in cassa (LEG086). Per dare via chi ha chiesto la
+    cessione gli basta non perderci, anche se l'altro ci guadagna di più (LEG184)."""
+    via = any(g.cessione for g in giocatori(cede))
     valori = valori_di(q, s, valutata(s) + valutata(altro))
     propri = prudenti(q, s, valori, valutata(altro))
     mio, r0, r1 = guadagno(Rosa(q, s, propri), cede, riceve)
     suo, _, _ = guadagno(Rosa(q, altro, valori), riceve, cede)
     if not regge(q, s, cede, riceve):
         return False, TASSA_TROPPO_ALTA, mio, suo
-    if mio < SOGLIA + RIALZO * rifiuti:
+    if mio < (SOGLIA_CESSIONE if via else SOGLIA) + RIALZO * rifiuti:
         ruolo, calo = calo_reparto(r0, r1, valori)
         if r1.forza < r0.forza and calo > CALO_REPARTO:
             return False, f"Ci indebolisce {REPARTI[ruolo]}.", mio, suo
         return False, "Non ci migliora abbastanza.", mio, suo
-    if suo > mio:
+    if suo > mio and not via:
         return False, "Vi rafforza più di quanto rafforza noi.", mio, suo
     return True, "Affare fatto.", mio, suo
 
@@ -826,12 +864,51 @@ def esegui(a, b, cede_a, cede_b, q=None):
 
 # ---------------------------------------------------------------- proposte del computer (LEG095)
 
-def proposta_del_computer(q, s, altri, esclusi=(), stima_altro=None, soglia_altro=None):
+def pareggia(q, s, o, cede, riceve, valori):
+    """LEG183: le varianti dell'offerta di s a o che rispettano le regole del tetto e delle rose. Se uno dei due
+    riceverebbe troppi stipendi, dà anche un suo giocatore che fa quadrare i conti (fino a 3 prove, dal meno prezioso);
+    se una rosa supererebbe i 15, quel club dà anche il suo meno prezioso. Se l'offerta va già bene resta com'è."""
+    def ammessi(a, b):
+        ca, cb = stipendi(a), stipendi(b)
+        return (ct.scambio_ammesso(q.modo, q.tetto, monte_s, ca, cb),
+                ct.scambio_ammesso(q.modo, q.tetto, monte_o, cb, ca))
+
+    def altri_di(x, presi):
+        return sorted((g for g in x.rosa if g.contratto is not None and g not in presi),
+                      key=lambda g: (valori[g.id], g.id)) if len(giocatori(presi)) < MASSIMO_PER_PARTE else []
+
+    monte_s, monte_o = s.monte(), o.monte()
+    si_s, si_o = ammessi(cede, riceve)
+    if si_s and si_o:
+        coppie = [(cede, riceve)]
+    elif si_s == si_o:
+        return []
+    elif si_o:
+        coppie = [(cede + [g], riceve) for g in altri_di(s, cede)]
+    else:
+        coppie = [(cede, riceve + [g]) for g in altri_di(o, riceve)]
+    esito = []
+    for a, b in coppie:
+        if not all(ammessi(a, b)):
+            continue
+        arrivi = len(giocatori(a)) - len(giocatori(b))
+        if len(o.rosa) + arrivi > c.ROSA_MASSIMA:
+            b = b + altri_di(o, b)[:1]
+        elif len(s.rosa) - arrivi > c.ROSA_MASSIMA:
+            a = a + altri_di(s, a)[:1]
+        esito.append((a, b))
+        if len(esito) == ZAVORRE:
+            break
+    return esito
+
+
+def proposta_del_computer(q, s, altri, esclusi=(), stima_altro=None, soglia_altro=None, solo=None):
     """Lo scambio migliore per il club s con uno degli altri club, secondo le stime di s: ci guadagna almeno la
     soglia; secondo lui anche l'altro ci guadagna almeno la soglia, ma non più di lui. Bersagli: i giocatori degli
     altri che migliorerebbero di più la sua rotazione. stima_altro(o, x): come s immagina che l'altro valuti x (tra
     club del computer la stima dell'altro, come in una trattativa; con l'utente la stima pubblica). soglia_altro:
-    con l'utente, quanto deve guadagnare secondo stima_altro. Restituisce (altro, cede_s, cede_altro, mio, suo) o
+    con l'utente, quanto deve guadagnare secondo stima_altro. solo: il solo giocatore da cercare (LEG184). Chi ha
+    chiesto la cessione è sempre tra i bersagli, e al suo club basta non perderci. Restituisce (altro, cede_s, cede_altro, mio, suo) o
     None."""
     elementi_s = valutata(s)
     valori = valori_di(q, s, elementi_s)
@@ -853,18 +930,21 @@ def proposta_del_computer(q, s, altri, esclusi=(), stima_altro=None, soglia_altr
         suoi = {g.id for g, _ in rot_o.quintetto} | {g.id for g in rot_o.riserve}
         validi = sorted(((propri[g.id] - peggiore[g.ruolo], g.id, g) for g in o.rosa
                          if not (g.contratto is None or g.id in esclusi or g.ruolo not in peggiore)
+                         and (solo is None or g is solo)
                          and propri[g.id] - peggiore[g.ruolo] >= MARGINE_BERSAGLIO), key=lambda x: (-x[0], x[1]))
         riserve_o = [x for x in validi if x[2].id not in suoi][:BERSAGLI_RISERVE]
         titolari_o = [x for x in validi if x[2].id in suoi][:BERSAGLI_TITOLARI]
-        bersagli += [(d, gid, g, o) for d, gid, g in riserve_o + titolari_o]
+        scontenti_o = [x for x in validi if x[2].cessione and x not in riserve_o + titolari_o]
+        bersagli += [(d, gid, g, o) for d, gid, g in riserve_o + titolari_o + scontenti_o]
     bersagli.sort(key=lambda x: (-x[0], x[1]))
-    cedibili = [g for g in s.rosa if g.contratto is not None]
+    bersagli = bersagli[:BERSAGLI] + [x for x in bersagli[BERSAGLI:] if x[2].cessione]
+    cedibili = [g for g in s.rosa if g.contratto is not None and g.id not in esclusi]
     riserve = sorted((g for g in cedibili if g.id not in in_rot), key=lambda g: (-valori[g.id], g.id))[:CEDIBILI_IA]
     cassa_s = cs.disponibile(s)
     scelte_s = scelte_da_offrire(q, s)
     migliore = None
     lettura = {}   # numero di o → (Rosa di o, Rosa di s) secondo stima_altro
-    for _, _, t, o in bersagli[:BERSAGLI]:
+    for _, _, t, o in bersagli:
         if stima_altro is not None and o.numero not in lettura:
             valori_o = {x.id: stima_altro(o, x) for x in valutata(o) + elementi_s}
             propri_o = valori_o if soglia_altro is not None else prudenti(q, o, valori_o, elementi_s)
@@ -872,7 +952,7 @@ def proposta_del_computer(q, s, altri, esclusi=(), stima_altro=None, soglia_altr
         stesso = [g for g in cedibili if g.id in in_rot and g.ruolo == t.ruolo]
         sostituito = [min(stesso, key=lambda g: (valori[g.id], g.id))] if stesso else []
         aggiunte = riserve[:2] + scelte_s
-        soglia_o = SOGLIA if soglia_altro is None else soglia_altro
+        soglia_o = soglia_altro if soglia_altro is not None else SOGLIA_CESSIONE if t.cessione else SOGLIA
         vc_o = cs.valore_credito(o, q.par) or cs.VALORE_CREDITO
         solo_crediti = []
         perdita = guadagno(basi[o.numero], [t], [])[0]
@@ -887,47 +967,88 @@ def proposta_del_computer(q, s, altri, esclusi=(), stima_altro=None, soglia_altr
                 offerte = [[x] for x in riserve + sostituito + scelte_s] + solo_crediti
             else:
                 vicine = sorted(da_migliorare, key=lambda z: -z[0])[:AGGIUNTE]
-                offerte = [cede + [x] for _, cede in vicine for x in aggiunte if x is not cede[0]]
+                offerte = [cede + [x] for _, cede in vicine for x in aggiunte if x not in cede]
                 for vicino, cede in vicine:
                     importo = arrotonda_su((soglia_o - vicino) / vc_o) + crediti(cede)
                     if 0 < importo <= cassa_s:
                         offerte.append(con_crediti(cede, importo))
-            for cede in offerte:
-                mio = guadagno(rosa_s, cede, [t])[0]
+            for cede, riceve in [z for a in offerte for z in pareggia(q, s, o, a, [t], valori)]:
+                mio = guadagno(rosa_s, cede, riceve)[0]
                 if mio < SOGLIA or (migliore is not None and mio <= migliore[3]):
                     continue
-                suo = guadagno(basi[o.numero], [t], cede)[0]
-                if suo > mio:
+                suo = guadagno(basi[o.numero], riceve, cede)[0]
+                if suo > mio and not t.cessione:
                     continue
                 suo_o = suo
-                if stima_altro is not None and (soglia_altro is not None or suo >= SOGLIA):
+                if stima_altro is not None and (soglia_altro is not None or suo >= soglia_o):
                     rosa_o, rosa_s_o = lettura[o.numero]
-                    suo_o = guadagno(rosa_o, [t], cede)[0]
-                    if (soglia_altro is None and suo_o >= SOGLIA
-                            and guadagno(rosa_s_o, cede, [t])[0] > suo_o):
+                    suo_o = guadagno(rosa_o, riceve, cede)[0]
+                    if (soglia_altro is None and suo_o >= soglia_o and not t.cessione
+                            and guadagno(rosa_s_o, cede, riceve)[0] > suo_o):
                         continue
                 vicino = min(suo, suo_o) if soglia_altro is None else suo_o
                 if vicino < soglia_o:
                     da_migliorare.append((vicino, cede))
                     continue
-                if ostacoli(q, s, o, cede, [t]) or not regge(q, s, cede, [t]) or (
-                        not o.utente and not regge(q, o, [t], cede)):
+                if ostacoli(q, s, o, cede, riceve) or not regge(q, s, cede, riceve) or (
+                        not o.utente and not regge(q, o, riceve, cede)):
                     continue
-                migliore = (o, cede, [t], mio, suo)
+                migliore = (o, cede, riceve, mio, suo)
     return migliore
 
 
 def guadagno_vero(q, s, o, cede_s, cede_o):
     """Per i controlli (non è una regola): il guadagno di s secondo i valori veri, cioè la proiezione sul suo
     orizzonte senza errori di giudizio e di conoscenza; le scelte con il loro valore atteso."""
-    veri = {x.id: x.proiezione(orizzonte(s)) for x in valutata(s) + valutata(o)}
+    veri = {x.id: x.proiezione(orizzonte(q, s)) for x in valutata(s) + valutata(o)}
     return guadagno(Rosa(q, s, veri), cede_s, cede_o)[0]
 
 
-def tra_computer(q, squadre, massimo, conclusi=None, chi=None):
+def concludi(q, s, o, cede_s, cede_o, mio, mio_o):
+    """Esegue uno scambio tra due club del computer e lo descrive, con i dati per i controlli."""
+    prima = s.forza(), o.forza()
+    vero = guadagno_vero(q, s, o, cede_s, cede_o), guadagno_vero(q, o, s, cede_o, cede_s)
+    scontenti = [x.id for x in giocatori(cede_s + cede_o) if x.cessione]
+    esegui(s, o, cede_s, cede_o, q)
+    return {"da": s.numero, "a": o.numero, "cede_da": [x.id for x in cede_s], "cede_a": [x.id for x in cede_o],
+            "crediti": crediti(cede_s) + crediti(cede_o), "scelte": len(scelte_in(cede_s + cede_o)),
+            "future": sum(1 for x in scelte_in(cede_s + cede_o) if x.anno > q.prossimo), "scontenti": scontenti,
+            "stima_da": mio, "stima_a": mio_o, "vero_da": vero[0], "vero_a": vero[1],
+            "forza_da": s.forza() - prima[0], "forza_a": o.forza() - prima[1]}
+
+
+def gia_mossi(fatti):
+    """Gli elementi già passati di mano negli scambi «fatti» tra club del computer: nella finestra non si rimuovono."""
+    return {i for x in fatti for i in x["cede_da"] + x["cede_a"]}
+
+
+def cerca_squadra(q, s, g, squadre, fatti=()):
+    """LEG184, DEC80: il club del computer s cerca una squadra a g, che ha chiesto la cessione: ogni altro club del
+    computer dice che cosa darebbe per lui e s sceglie l'offerta che gli rende di più. Non conta per il limite di
+    scambi della finestra. Restituisce lo scambio fatto o None."""
+    mossi = gia_mossi(fatti)
+    migliore = None
+    for b in squadre:
+        if b is s or b.utente:
+            continue
+        p = proposta_del_computer(q, b, [s], mossi, lambda o, x: valore_di(q, o, x), solo=g)
+        if p is None:
+            continue
+        _, cede_b, cede_s, mio_b, _ = p
+        accetta, _, mio, _ = valuta(q, s, b, cede_s, cede_b)
+        if accetta and (migliore is None or mio > migliore[0]):
+            migliore = mio, b, cede_b, cede_s, mio_b
+    if migliore is None:
+        return None
+    mio, b, cede_b, cede_s, mio_b = migliore
+    return concludi(q, b, s, cede_b, cede_s, mio_b, mio)
+
+
+def tra_computer(q, squadre, massimo, conclusi=None, chi=None, fatti_prima=()):
     """LEG095: ogni club del computer (o solo quelli in «chi»), in ordine casuale, propone fino a «massimo» scambi
-    agli altri club del computer; al massimo uno scambio concluso per club nella finestra («conclusi», che si
-    aggiorna, DEC54). Restituisce gli scambi fatti con, per i controlli, il guadagno di ognuno secondo le proprie
+    agli altri club del computer; al massimo 3 scambi conclusi per club nella finestra (LEG183; «conclusi», che si
+    aggiorna, sono i club che ci sono arrivati e «fatti_prima» gli scambi già fatti). Chi è già passato di mano nella
+    finestra tra loro non si muove di nuovo. Restituisce gli scambi fatti con, per i controlli, il guadagno di ognuno secondo le proprie
     stime e secondo i valori veri (niente scambi a senso unico) e il cambio della forza vera delle due rotazioni."""
     club_ia = [s for s in squadre if not s.utente]
     ordine = list(club_ia) if chi is None else [s for s in club_ia if s in chi]
@@ -937,8 +1058,10 @@ def tra_computer(q, squadre, massimo, conclusi=None, chi=None):
     for s in ordine:
         if s.numero in conclusi:
             continue
-        provati = set()
+        provati = gia_mossi(list(fatti_prima) + fatti)
         for _ in range(massimo):
+            if s.numero in conclusi:
+                break
             altri = [o for o in club_ia if o is not s and o.numero not in conclusi]
             p = proposta_del_computer(q, s, altri, provati, lambda o, x: valore_di(q, o, x))
             if p is None:
@@ -947,17 +1070,11 @@ def tra_computer(q, squadre, massimo, conclusi=None, chi=None):
             provati.update(x.id for x in cede_o)
             accetta, _, mio_o, _ = valuta(q, o, s, cede_o, cede_s)
             if accetta:
-                prima = s.forza(), o.forza()
-                vero = guadagno_vero(q, s, o, cede_s, cede_o), guadagno_vero(q, o, s, cede_o, cede_s)
-                esegui(s, o, cede_s, cede_o, q)
-                conclusi.update((s.numero, o.numero))
-                fatti.append({"da": s.numero, "a": o.numero, "cede_da": [x.id for x in cede_s],
-                              "cede_a": [x.id for x in cede_o], "crediti": crediti(cede_s) + crediti(cede_o),
-                              "scelte": len(scelte_in(cede_s + cede_o)),
-                              "future": sum(1 for x in scelte_in(cede_s + cede_o) if x.anno > q.prossimo),
-                              "stima_da": mio, "stima_a": mio_o, "vero_da": vero[0], "vero_a": vero[1],
-                              "forza_da": s.forza() - prima[0], "forza_a": o.forza() - prima[1]})
-                break
+                fatti.append(concludi(q, s, o, cede_s, cede_o, mio, mio_o))
+                provati.update(x.id for x in cede_s)
+                for n in (s.numero, o.numero):
+                    if sum(n in (x["da"], x["a"]) for x in [*fatti_prima, *fatti]) >= SCAMBI_PER_CLUB:
+                        conclusi.add(n)
     return fatti
 
 

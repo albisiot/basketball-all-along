@@ -2582,6 +2582,7 @@ async function vistaRosa(v, mio) {
   v.innerHTML = `<div class="carta ${tuo ? "in-evidenza" : ""}"><div class="voce">${stemma(k.colori, k.sigla)}
       <div class="corpo"><div class="nome">${esc(k.nome)}</div><div class="dett">${giocatori(r.giocatori.length)}${record} · monte ${cr(r.monte)}${r.tetto != null ? ` su ${cr(r.tetto)}` : ""}</div></div></div>
       <select id="rosa-club" aria-label="Guarda la rosa di un club">${opzioniSelect(club, k.numero)}</select>
+      ${testoProgetto(r.progetto)}
       ${!tuo && stato.scambi ? `<div class="bottoni"><button class="bottone" data-azione="scambio" data-club="${k.numero}">Proponi uno scambio</button></div>` : ""}
       ${!tuo ? `<div class="bottoni"><button class="bottone secondario piccolo" data-azione="rosa-mia">Torna alla tua rosa</button></div>` : ""}</div>
     ${cartaFormazione(r)}
@@ -2590,6 +2591,14 @@ async function vistaRosa(v, mio) {
       <div class="lista">${r.giocatori.map((g) => voceGiocatore(g, null, nota(g))).join("")}</div>${scelte}</div>
     ${cartaStaffDi(r)}`;
 }
+
+// DEC80: che cosa cerca negli scambi un club del computer
+const PROGETTI = {
+  contende: ["Punta al titolo", "cerca chi serve subito e valuta meno giovani e scelte"],
+  ricostruisce: ["Ricostruisce", "cerca giovani e scelte e cede più volentieri i veterani"],
+  equilibrio: ["In equilibrio", "pesa insieme il presente e il futuro"],
+};
+const testoProgetto = (p) => (PROGETTI[p] ? `<p class="tenue piccolo"><b>${PROGETTI[p][0]}</b>: negli scambi ${PROGETTI[p][1]}.</p>` : "");
 
 // ------------------------------------------------------------ scambi: il foglio della proposta
 // DEC52: in alto la risposta del club, se ha detto no, e cosa cambia con lo scambio; sotto, a schede, chi dai e chi
@@ -2965,6 +2974,7 @@ function schedaScambio(a) {
   const forme = ruoloScambio === "scelte" ? altreFormeScelte(latoScambio) : "";
   const filtri = [["", "Tutti"], ...Object.keys(NOMI_RUOLI).map((r) => [r, maiuscola(NOMI_RUOLI[r][1])]), ["scelte", "Scelte"]];
   return `<div class="chips filtri-scambio">${filtri.map(([k, n]) => `<button class="chip ${ruoloScambio === k ? "attiva" : ""}" data-azione="scambio-ruolo" data-ruolo="${k}">${n}</button>`).join("")}</div>
+      ${testoProgetto(loro.progetto)}
       ${campoCrediti(latoScambio, nome)}
       <div class="lista">${[...giocatori, ...scelte].join("") || '<p class="tenue piccolo">Nessuno.</p>'}</div>${forme}`;
 }

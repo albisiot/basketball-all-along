@@ -680,8 +680,10 @@ def quadro_scambi(lega, meta):
         classifica = [lega.per_numero[k] for k in ordine] if ordine else None
     else:
         rimaste, frazione, pausa = gare, 1.0, sl.PAUSA_ESTIVA
+    base = quadro_scelte(lega, classifica, frazione)
+    orizzonti = {s.numero: sc.orizzonte(base, s) for s in lega.squadre}
     inserimento = {s.numero: sc.INSERIMENTO * max(0.0, affiatamento(lega, s) - sc.AFFIATAMENTO_RIF) * frazione
-                   / sc.orizzonte(s) for s in lega.squadre}
+                   / orizzonti[s.numero] for s in lega.squadre}
     assenze = {g.id: min(1.0, (g.salute.fuori - pausa) / rimaste) for s in lega.squadre for g in s.rosa
                if g.salute.fuori > pausa}
     return quadro_scelte(lega, classifica, frazione, inserimento=inserimento, assenze=assenze, meta=meta)
@@ -786,14 +788,20 @@ def apri_finestra_stagione(lega):
 
 def giro_computer(lega, massimo, chi, momento):
     """LEG095, DEC54: un giro di scambi tra club del computer (tutti o solo quelli in «chi») nella finestra aperta,
-    al massimo uno scambio concluso per club nella finestra; li conta per momento: «estate», «meta» (l'ultimo giro di
+    al massimo 3 scambi conclusi per club nella finestra (LEG183); poi i club cercano una squadra a chi ha chiesto la
+    cessione (LEG184: sempre in estate e a metà stagione, dopo una giornata con probabilità 0,25); li conta per momento: «estate», «meta» (l'ultimo giro di
     metà stagione) o «stagione» (dopo una giornata). Restituisce gli scambi fatti."""
     st = lega.stagione
     f = st.finestra
-    scontenti = {g.id for s in lega.squadre for g in s.rosa if g.cessione}
-    fatti = sc.tra_computer(quadro_di(lega), lega.squadre, massimo, f.conclusi, chi)
-    st.conteggi["ceduti_scontenti"] = st.conteggi.get("ceduti_scontenti", 0) + sum(   # DEC45: per i controlli
-        1 for x in fatti for i in x["cede_da"] + x["cede_a"] if i in scontenti)
+    fatti = sc.tra_computer(quadro_di(lega), lega.squadre, massimo, f.conclusi, chi, f.computer)
+    for s, g in [(s, g) for s in lega.squadre if not s.utente for g in s.rosa if g.cessione]:
+        if g.squadra == s.numero and g.contratto is not None and (
+                momento != "stagione" or lega.rnd.random() < sc.PROVA_CESSIONE):
+            x = sc.cerca_squadra(quadro_di(lega), s, g, lega.squadre, f.computer + fatti)
+            if x is not None:
+                fatti.append(x)
+    st.conteggi["ceduti_scontenti"] = (st.conteggi.get("ceduti_scontenti", 0)   # DEC45: per i controlli
+                                       + sum(len(x["scontenti"]) for x in fatti))
     for x in fatti:
         x["giornata"] = st.giornata
     st.scambi += [(momento, x) for x in fatti]
@@ -804,7 +812,7 @@ def giro_computer(lega, massimo, chi, momento):
 
 def mercato_giornata(lega):
     """DEC54: dopo ogni giornata del girone d'andata, con la finestra della stagione aperta, le controproposte
-    scadono e le proposte ricevute dopo 3 giornate; ogni club del computer con probabilità 5% (×2/incontri, DEC60)
+    scadono e le proposte ricevute dopo 3 giornate; ogni club del computer con probabilità 10% (×2/incontri, DEC60)
     prova uno scambio con gli altri e un club del computer a caso prova una proposta all'utente. Poi, finché mancano
     almeno 10 giornate, le firme del computer per gli infortuni lunghi (LEG161)."""
     st = lega.stagione
@@ -815,7 +823,7 @@ def mercato_giornata(lega):
                       if p.get("giornata") is None or st.giornata - p["giornata"] < sc.RICEVUTE_GIORNATE]
         prova = sc.TENTATIVO_GIORNATA * 2 / gironi(lega)     # DEC60: con più giornate, tante prove a stagione
         chi = [s for s in lega.squadre if not s.utente and lega.rnd.random() < prova]
-        if chi and giro_computer(lega, 1, chi, "stagione"):
+        if giro_computer(lega, 1, chi, "stagione"):
             dopo_scambi(lega, estate=False)
         for u in [s for s in lega.squadre if s.utente]:
             sc.proposte_all_utente(quadro_di(lega), u, lega.squadre, f, tentativi=sc.PROVE_UTENTE_GIORNATA,

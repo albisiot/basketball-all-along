@@ -194,14 +194,15 @@ def stima_pubblica(g):
     return cn.chiave_pubblica(g)
 
 
-def stima(s, g, rnd):
+def stima(s, g, rnd, stagioni=None):
     """LEG023, LEG079: valore visto dal club (errore di conoscenza e errore di giudizio del direttore) più la
-    proiezione sugli anni del suo orizzonte e quello che si aspetta ancora dal potenziale (LEG028)."""
+    proiezione sugli anni del suo orizzonte (o su «stagioni», negli scambi: LEG182) e quello che si aspetta ancora dal
+    potenziale (LEG028)."""
     d = s.direttore
     if d is None:
         return g.valore + s.conoscenza.errore(g, rnd)
     giudizio = d.errore_giudizio(g.id, rnd)
-    return g.proiezione(d.orizzonte) + giudizio + s.conoscenza.errore(g, rnd) + potenziale_atteso(s, g)
+    return g.proiezione(d.orizzonte if stagioni is None else stagioni) + giudizio + s.conoscenza.errore(g, rnd) + potenziale_atteso(s, g)
 
 
 def potenziale_atteso(s, g):

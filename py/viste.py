@@ -681,7 +681,7 @@ def intesa(car, g):
 def rosa(car, club=None):
     """Rosa di un club (dell'utente se manca): tecnico, staff, formazione prevista per ogni livello di importanza
     della partita (DEC74), conteggi per ruolo, giocatori e
-    scelte dei prossimi 7 draft (per gli scambi, DEC57); in regular season anche vinte e perse e il posto in
+    scelte dei prossimi 7 draft (per gli scambi, DEC57), il progetto del club del computer (LEG182); in regular season anche vinte e perse e il posto in
     classifica."""
     L = car.lega
     s = L.per_numero[numero(club, "Club")] if club is not None else car.u
@@ -695,7 +695,8 @@ def rosa(car, club=None):
              "rosa_minima": c.ROSA_MINIMA, "rosa_massima": c.ROSA_MASSIMA, 
              "formazioni": {k: formazione(car, s, k) for k in tt.IMPORTANZE},
              "giocatori": giocatori,
-             "scelte": scelte_club(car, s)}
+             "scelte": scelte_club(car, s),
+             "progetto": None if s.utente else sc.progetto(sg.quadro_lettura(L), s)}   # DEC80
     if st is not None and st.record:
         giocate = sum(s.numero in (r.casa, r.ospite) for r in st.risultati)
         esito["record"] = [st.record[s.numero][0], giocate - st.record[s.numero][0]]
