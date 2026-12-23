@@ -186,6 +186,7 @@ class Stagione:
     scelte: list = field(default_factory=list)
     draft: object = None                              # draft.Draft annuale in corso o finito (DEC31)
     summer: object = None                             # DEC86: summer.SummerLeague dell'estate
+    mercato: object = None                            # DEC90: mercato.Mercato, le giornate degli svincolati
     esonero_utente: int | None = None                 # club che l'utente ha lasciato perché esonerato (LEG042)
     giorno: int = 0                                   # giornate giocate in tutte le competizioni (DEC32)
     dettagli: dict = field(default_factory=dict)      # chiave della gara → dettaglio, solo con l'utente (DEC32)

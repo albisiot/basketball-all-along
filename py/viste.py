@@ -368,7 +368,67 @@ def svincolato(car, g, valore):
          "ex": g.ex_squadra == u.numero}
     if g.ex_squadra == u.numero and um.fedelta(g.umore) != 1.0:   # DEC45, LEG153
         d["scontento"] = "rifiuta" if um.rifiuta(g.umore) else "freddo"
+    if car.fase == "svincolati":   # LEG207, LEG208
+        m = sg.mercato(car.lega)
+        d["interesse"] = m.interesse.get(g.id)
+        if g.id in u.offerte:   # che cosa le impedisce di valere adesso
+            d["ostacolo"] = mc.ostacolo_offerta(g, u, u.offerte[g.id], car.lega.regole.tetto, car.lega.contesto.tetto)
+        r = m.risposte.get(g.id)
+        if r is not None and g.id in u.offerte:   # con l'offerta e il posto di adesso
+            r = {**r, "ostacolo": d["ostacolo"], "basta": d["ostacolo"] is None and r["chiede"] is not None
+                 and r["chiede"] <= u.offerte[g.id] + 1e-9, "troppo": troppo(car, g, r["chiede"])}
+            d["risposta"] = {**r, "testo": testo_svincolato(car, "", r),
+                             "vicino": car.club(car.lega.per_numero[r["vicino"]]) if r["vicino"] is not None else None}
     return d
+
+
+def offerta_fatta(car, g):
+    """Uno svincolato a cui l'utente ha fatto un'offerta, con la sua risposta (LEG208)."""
+    s, u = stima(car, g), car.u
+    return {**breve(car, g, s=s), "offerta": u.offerte[g.id], "anni_offerta": u.durate.get(g.id),
+            "svincolato": svincolato(car, g, s[0])}
+
+
+def troppo(car, g, chiede):
+    """Quello che lo svincolato chiede per firmare non entra nelle regole del tetto dell'utente."""
+    return chiede is not None and mc.ostacolo_offerta(g, car.u, chiede, car.lega.regole.tetto,
+                                                      car.lega.contesto.tetto) == "tetto"
+
+
+def testo_svincolato(car, nome, r):
+    """LEG208: la risposta di uno svincolato all'offerta dell'utente, in parole."""
+    chiede = r["chiede"] is not None and f"{sg.cifra(r['chiede'])} crediti" + (
+        ", ma adesso non entrano nel tetto" if r.get("troppo") else "")
+    if r["ostacolo"] is not None:
+        frase = "non può firmare per te: " + ("hai la rosa piena" if r["ostacolo"] == "rosa"
+                                              else "la tua offerta non entra nel tetto")
+        if r["vicino"] is not None:
+            frase += f". Intanto sta per firmare con {car.nome(r['vicino'])}"
+    elif r["basta"]:
+        frase = "ci pensa: la tua offerta gli va bene, se domani non ne arriva una migliore"
+    elif r["vicino"] is not None:
+        frase = f"sta per firmare con {car.nome(r['vicino'])}: " + (
+            "i soldi non bastano a fargli cambiare idea" if r["chiede"] is None
+            else f"per convincerlo servono {chiede}")
+    elif r["chiede"] is None:
+        frase = "aspetta: i soldi non bastano, cerca un posto più importante o una squadra più forte"
+    else:
+        frase = f"aspetta: per firmare chiede {chiede}"
+    return (f"{nome} {frase}" if nome else frase[0].upper() + frase[1:]) + "."
+
+
+def giornate_mercato(car):
+    """LEG207: a che giornata è il mercato degli svincolati e le firme più ricche dell'ultima giornata."""
+    L = car.lega
+    m = sg.mercato(L)
+    ieri = sorted((f for f in m.firme if f[0] == m.giorno), key=lambda f: (-f[3], f[1]))
+    return {"giorno": min(m.giorno + 1, mc.GIORNI_MERCATO), "giorni": mc.GIORNI_MERCATO, "firmati": len(m.firme),
+            "ieri": len(ieri), "firme": [{"id": gid, "nome": L.giocatori[gid].nome, "pos": L.giocatori[gid].posizione,
+                                          "club": car.club(L.per_numero[numero]), "stipendio": round(stipendio, 2),
+                                          "anni": anni} for _, gid, numero, stipendio, anni in ieri[:FIRME_MERCATO]]}
+
+
+FIRME_MERCATO = 8
 
 
 @contextlib.contextmanager
@@ -389,15 +449,15 @@ def stime_da_parte(squadre):
 
 
 def offerte_oggi(car, g):
-    """LEG169 (DEC68): nel mercato d'estate, le offerte che lo svincolato avrebbe se la sessione si chiudesse adesso,
-    dalla preferita (senza la parte di caso), con la tua se gliene hai fatta una, e il suo posto nella sessione (None
-    se i club del computer non lo guardano: guardano i 150 migliori per stima pubblica, chi ha un'offerta tua e gli invitati alla Summer League, LEG202). Gli
+    """LEG169 (DEC68): nel mercato d'estate, le offerte che lo svincolato ha adesso, dalla preferita (con i suoi gusti,
+    LEG208), con la tua se gliene hai fatta una, e il suo posto in fila (None se i club del computer non lo guardano:
+    guardano i 150 migliori per stima pubblica, chi ha un'offerta tua e gli invitati alla Summer League, LEG202). Gli
     errori di stima che un club non ha ancora vengono da un caso a parte (seme della carriera, stagione, giocatore)."""
     L, u = car.lega, car.u
     cx = L.contesto
     rnd = random.Random(f"{L.seme}|offerte|{L.stagione.numero}|{g.id}")
     with stime_da_parte(L.squadre):
-        offerte = mc.offerte_di_oggi(L.squadre, g, L.regole.tetto, cx.tetto, cx.riferimento, rnd)
+        offerte = mc.offerte_di_oggi(L.squadre, g, L.regole.tetto, cx.tetto, cx.riferimento, rnd, sg.mercato(L))
     righe = [{"club": car.club(x["squadra"]), "stipendio": round(x["stipendio"], 2), "anni": x["anni"],
               "ruolo": x["ruolo"], "tua": x["squadra"].utente, "ex": x["ex"], "prelazione": x["prelazione"],
               "taglio": x["taglio"].nome if x["taglio"] is not None else None} for x in offerte]
@@ -421,10 +481,34 @@ def vincolo(car, g):
     return "tetto"
 
 
-def scadenza(car, g, rif, tetto):
-    """DEC53: chi scade, secondo le stime dell'utente. Cosa costa tenerlo con l'opzione o la prelazione (LEG084) e,
-    se diventa svincolato, cosa chiederà con il riferimento della nuova estate (LEG097), per quante stagioni, se i
-    diritti Bird gli fanno superare il tetto e se è scontento del club (LEG153)."""
+PERCHE_TRATTATIVA = {"rifiuta": "è troppo scontento per restare", "mercato": "vuole provare il mercato",
+                     "tetto": "lo stipendio che chiede non entra nelle regole del tetto"}
+
+
+def frasi_motivi(motivi):
+    """LEG205: perché chiede di più o non resta, in parole."""
+    return [mc.MOTIVI[k] for k in motivi[:2]]
+
+
+def in_piu(volte):
+    """Quanto chiede sopra il mercato, in percentuale."""
+    return round(100 * (volte - 1))
+
+
+def trattativa(x):
+    """LEG206: la trattativa prima del mercato, per l'app."""
+    d = {"perche": x["perche"], "motivi": frasi_motivi(x["motivi"])}
+    if "stipendio" in x:
+        d.update({"stipendio": round(x["stipendio"], 2), "anni": x["anni"], "minimo": x["minimo"],
+                  "massimo": x["massimo"], "bird": x["bird"], "in_piu": in_piu(x["volte"])})
+    return d
+
+
+def scadenza(car, g, rif, tetto, accordo):
+    """DEC53: chi scade, secondo le stime dell'utente. Cosa costa tenerlo con l'opzione o la prelazione (LEG084), che
+    cosa chiede per restare prima che il mercato apra (accordo, LEG206) e, se diventa svincolato, cosa chiederà con il
+    riferimento della nuova estate (LEG097), per quante stagioni, se i diritti Bird gli fanno superare il tetto e se è
+    scontento del club (LEG153)."""
     u = car.u
     tipo = car.tenibile(g)
     chiede = round(richiesta(car, g, stima(car, g)[0], rif, tetto), 2)
@@ -433,7 +517,9 @@ def scadenza(car, g, rif, tetto):
                "vincolo": vincolo(car, g)}
     if um.fedelta(g.umore) != 1.0:
         mercato["scontento"] = "rifiuta" if um.rifiuta(g.umore) else "freddo"
-    d = {"tieni": g.id in u.rinnovi, "tenibile": tipo, "mercato": mercato}
+    scelta = u.rinnovi.get(g.id)
+    d = {"tieni": scelta is True, "tratta": None if scelta is True else scelta, "tenibile": tipo, "mercato": mercato,
+         "trattativa": trattativa(accordo)}
     if tipo == "opzione":
         d["opzione"] = {"stipendio": round(g.contratto.stipendio * ct.AUMENTO_OPZIONE, 2), "anni": ct.OPZIONE}
     elif tipo == "prelazione":
@@ -448,9 +534,13 @@ def rinnovi(car):
     rif = mc.riferimento(L.squadre)
     tetto = mc.calcola_tetto(L.squadre, L.regole.tetto)
     firmati = sum(g.contratto.stipendio for g in u.rosa if g.contratto is not None and g.contratto.anni > 1)
-    return {"in_scadenza": [{**breve(car, g), **scadenza(car, g, rif, tetto)} for g in car.in_scadenza()],
+    accordi = sg.trattative_rinnovi(L, u)
+    righe = [{**breve(car, g), **scadenza(car, g, rif, tetto, accordi[g.id])} for g in car.in_scadenza()]
+    scelti = sum(d[d["tenibile"]]["stipendio"] if d["tieni"] else d["trattativa"].get("stipendio", 0.0) for d in righe
+                 if d["tieni"] or (d["tratta"] is not None and d["trattativa"]["perche"] is None))
+    return {"in_scadenza": righe,
             "prossima_stagione": {"tetto": round(tetto, 2) if math.isfinite(tetto) else None,
-                                  "firmati": round(firmati, 2)}}
+                                  "firmati": round(firmati, 2), "scelti": round(scelti, 2)}}
 
 
 def invitati_summer(car):
@@ -477,20 +567,28 @@ def tuoi_scaduti(car):
     return sorted(righe, key=lambda d: (-d["stima"], d["id"]))
 
 
+def nuovo_contratto(nuovo, g):
+    """Il rinnovo anticipato che il giocatore accetta (LEG205). Chi resta allo stipendio di oggi non chiede di più."""
+    di_piu = nuovo["stipendio"] > g.contratto.stipendio + 0.005
+    return {"stipendio": round(nuovo["stipendio"], 2), "anni": nuovo["anni"], "minimo": nuovo["minimo"],
+            "massimo": nuovo["massimo"], "in_piu": in_piu(nuovo["volte"]) if di_piu else 0,
+            "motivi": frasi_motivi(nuovo["motivi"]) if di_piu else []}
+
+
 def anticipati(car):
-    """DEC53: i giocatori dell'utente che ora si possono rinnovare in anticipo (LEG087), da chi ha meno stagioni di
-    contratto; per ognuno il contratto di oggi e quello nuovo."""
+    """DEC53: i giocatori dell'utente che ora si possono rinnovare in anticipo (LEG087, LEG205), da chi ha meno stagioni
+    di contratto; per ognuno il contratto di oggi, quello nuovo e quanto chiede sopra il mercato, con il perché."""
     righe = []
+    q = sg.clima_rinnovi(car.lega, {car.numero})
     for g in car.u.rosa:
         try:
-            nuovo = sg.rinnovo_anticipato(car.lega, car.u, g.id, conferma=False)
+            nuovo = sg.rinnovo_anticipato(car.lega, car.u, g.id, conferma=False, q=q)
         except ValueError:
             continue
         k = g.contratto
         righe.append({"id": g.id, "nome": g.nome, "pos": g.posizione, "stipendio": round(k.stipendio, 2),
                       "anni": k.anni, "perde": k.esordiente and (k.opzione or k.prelazione),
-                      "nuovo": {"stipendio": round(nuovo["stipendio"], 2), "anni": nuovo["anni"],
-                                "minimo": nuovo["minimo"], "massimo": nuovo["massimo"]}})
+                      "nuovo": nuovo_contratto(nuovo, g)})
     return sorted(righe, key=lambda d: (d["anni"], -d["stipendio"], d["id"]))
 
 
@@ -930,8 +1028,7 @@ def contratto_giocatore(car, g):
     if g.squadra == car.numero:
         try:
             nuovo = sg.rinnovo_anticipato(car.lega, car.u, g.id, conferma=False)
-            d["anticipato"] = {"stipendio": round(nuovo["stipendio"], 2), "anni": nuovo["anni"],
-                               "minimo": nuovo["minimo"], "massimo": nuovo["massimo"]}
+            d["anticipato"] = nuovo_contratto(nuovo, g)
         except ValueError as e:
             d["anticipato"] = {"motivo": str(e)}
     return d
@@ -2134,6 +2231,7 @@ def elenco(car, pos=None, ruolo=None, testo=None, ordine="stima"):
     ordina(scelti, ordine, prezzi)
     turno = d is not None and not d.finito and car.tocca_utente(d)
     indice = indice_simili(car) if tipo == "draft" else None
+    interesse = sg.mercato(L).interesse if car.fase == "svincolati" else {}
     righe = []
     for g, s in scelti[:RIGHE]:
         r = breve(car, g, s=s)
@@ -2142,7 +2240,7 @@ def elenco(car, pos=None, ruolo=None, testo=None, ordine="stima"):
         if tipo == "svincolati":
             r.update(richiesta=prezzi[g.id], durata=durata_mercato(g, prezzi[g.id]), offerta=u.offerte.get(g.id),
                      anni_offerta=u.durate.get(g.id),
-                     bird=mc.bird(g, u), ex=g.ex_squadra == u.numero)
+                     bird=mc.bird(g, u), ex=g.ex_squadra == u.numero, interesse=interesse.get(g.id))
         if turno:
             r["ammesso"] = draft.perche_no(d, u, g) is None
         righe.append(r)
@@ -2174,6 +2272,8 @@ def mercato_cerca(car, ruolo=None, pos=None, eta_max=None, stima_min=None, club=
     for g, s in scelti[:RIGHE]:
         r = breve(car, g, s=s)
         r["prezzo"] = prezzi[g.id]
+        if g.squadra is None and car.fase == "svincolati":
+            r["interesse"] = sg.mercato(L).interesse.get(g.id)   # LEG207
         righe.append(r)
     return {"giocatori": righe, "totale": len(scelti), "finestra": finestra}
 

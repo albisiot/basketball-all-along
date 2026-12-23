@@ -71,7 +71,7 @@ FASI = {
 }
 FASI_STAGIONE = ("prestagione", "stagione", "final_eight", "meta", "playoff")
 FASI_TAGLI = ("rinnovi", "lotteria", "draft", "scambi", "svincolati", "completamento")
-FASI_ANTICIPATO = ("meta", "lotteria", "draft", "scambi", "svincolati", "completamento")
+FASI_ANTICIPATO = FASI_STAGIONE + ("lotteria", "draft", "scambi", "svincolati", "completamento")   # LEG205
 FASI_SCAMBI = ("prestagione", "stagione", "final_eight", "meta", "scambi")   # DEC54: in stagione fino a metà
 FASI_DISCORSO = ("prestagione", "stagione", "meta", "playoff")
 GIOCA = ("giornata", "meta", "fine_regular", "tutto")
@@ -1083,9 +1083,10 @@ class Carriera:
         """I giocatori dell'utente all'ultima stagione di contratto."""
         return [g for g in self.u.rosa if g.contratto is not None and g.contratto.anni <= 1]
 
-    def rinnova(self, id, tipo="tieni"):
-        """LEG084: tra chi scade, l'utente tiene gli esordienti con l'opzione o la prelazione; gli altri diventano
-        svincolati e si possono rifirmare sul mercato, con i diritti Bird."""
+    def rinnova(self, id, tipo="tieni", anni=None):
+        """LEG084: tra chi scade, l'utente tiene gli esordienti con l'opzione o la prelazione («tieni»); con tutti può
+        accordarsi prima che il mercato apra («tratta», LEG206), a quello che il giocatore chiede e per le stagioni che
+        sceglie. Gli altri diventano svincolati e si possono rifirmare sul mercato, con i diritti Bird."""
         self.in_fase("rinnovi")
         u = self.u
         g = self.lega.giocatori[id]
@@ -1094,12 +1095,41 @@ class Carriera:
         if tipo == "libera":
             u.rinnovi.pop(id, None)
             return
+        if tipo == "tratta":
+            x = sg.trattative_rinnovi(self.lega, u)[id]
+            if x["perche"] is not None:
+                raise ValueError(f"{g.nome}: {vs.PERCHE_TRATTATIVA[x['perche']]}")
+            try:
+                anni = x["anni"] if anni in (None, "") else int(anni)
+            except ValueError:
+                raise ValueError("Durata non valida") from None
+            if not x["minimo"] <= anni <= x["massimo"]:
+                raise ValueError(f"Il nuovo contratto dura da {x['minimo']} a {x['massimo']} stagioni")
+            self.scegli_rinnovo(g, anni)
+            return
         if tipo != "tieni":
-            raise ValueError("Tipo sconosciuto: tieni o libera")
+            raise ValueError("Tipo sconosciuto: tieni, tratta o libera")
         if self.tenibile(g) is None:
-            raise ValueError(f"{g.nome} non ha opzione né prelazione: puoi fargli un'offerta sul mercato degli "
-                             "svincolati, con i diritti Bird")
-        u.rinnovi[id] = True
+            raise ValueError(f"{g.nome} non ha opzione né prelazione: puoi trattare con lui ora o fargli un'offerta "
+                             "sul mercato degli svincolati, con i diritti Bird")
+        self.scegli_rinnovo(g, True)
+
+    def scegli_rinnovo(self, g, scelta):
+        """LEG206: segna la scelta, se nel tetto resta posto anche per gli accordi già presi."""
+        u = self.u
+        prima = u.rinnovi.get(g.id)
+        u.rinnovi[g.id] = scelta
+        accordi = sg.trattative_rinnovi(self.lega, u)
+        saltano = [self.lega.giocatori[i].nome for i, x in u.rinnovi.items()
+                   if x is not True and accordi[i]["perche"] is not None]
+        if saltano:
+            if prima is None:
+                del u.rinnovi[g.id]
+            else:
+                u.rinnovi[g.id] = prima
+            raise ValueError(f"Con {g.nome} nel tetto non c'è più posto per {', '.join(saltano)}: lasciane andare uno"
+                             if g.nome not in saltano else f"Con gli accordi già presi {g.nome} non entra nel tetto: "
+                             "lascia andare qualcuno")
 
     def tenibile(self, g):
         """LEG084: come l'utente può tenere un esordiente in scadenza: «opzione», «prelazione» o None."""
@@ -1113,16 +1143,18 @@ class Carriera:
     def conferma_rinnovi(self):
         self.in_fase("rinnovi")
         L, u = self.lega, self.u
-        tenuti = set(u.rinnovi)
+        scelte = dict(u.rinnovi)
         scadono = [g for g in self.in_scadenza()]
         sg.esegui(L, "contratti")
         for g in scadono:
             if g.squadra == u.numero:
-                self.notizia(f"{g.nome} resta: {g.contratto.anni} stagioni a {cifra(g.contratto.stipendio)} crediti.",
-                             "utente")
+                n = g.contratto.anni
+                self.notizia(f"{g.nome} resta: {n} {'stagione' if n == 1 else 'stagioni'} a "
+                             f"{cifra(g.contratto.stipendio)} crediti.", "utente")
             else:
-                self.notizia(f"{g.nome} è svincolato" + (" (con la prelazione il nuovo stipendio non entra nelle "
-                                                          "regole del tetto)" if g.id in tenuti else "")
+                come = "con la prelazione" if scelte.get(g.id) is True else "con l'accordo"
+                self.notizia(f"{g.nome} è svincolato" + (f" ({come} il nuovo stipendio non entra nelle regole del "
+                                                          "tetto)" if g.id in scelte else "")
                              + ": puoi fargli un'offerta sul mercato.", "utente")
         if L.regole.lotteria != draft.NESSUNA:
             self.fase = "lotteria"
@@ -1303,12 +1335,14 @@ class Carriera:
     def chiudi_scambi(self):
         self.in_fase("scambi")
         self.chiudi_finestra()
+        sg.apri_mercato(self.lega)
         self.fase = "svincolati"
 
     # ------------------------------------------------------------ svincolati e completamento
 
     def offri(self, id, stipendio, anni=None):
-        """D'estate l'offerta vale per la sessione del mercato; in stagione (DEC54) il giocatore risponde subito."""
+        """D'estate l'offerta vale finché non la ritiri o il mercato finisce, e il giocatore risponde alla fine di ogni
+        giornata (LEG207); in stagione (DEC54) risponde subito."""
         if self.fase in FASI_STAGIONE:
             self.mercato_stagione()
         else:
@@ -1337,21 +1371,43 @@ class Carriera:
         if self.u.offerte.pop(id, None) is None:
             raise ValueError("Nessuna offerta per questo giocatore")
 
-    def chiudi_mercato(self):
+    def giornata_mercato(self):
+        """LEG207: una giornata del mercato degli svincolati; l'ultima lo chiude."""
         self.in_fase("svincolati")
+        L = self.lega
+        if sg.mercato(L).giorno >= mc.GIORNI_MERCATO - 1:
+            self.chiudi_mercato()
+            return
+        offerte, prima = dict(self.u.offerte), sg.mercato(L).risposte
+        sg.giornata_mercato(L)
+        self.notizie_offerte(offerte, prima)
+
+    def chiudi_mercato(self):
+        """LEG207: tutte le giornate che restano, con le offerte di adesso."""
+        self.in_fase("svincolati")
+        offerte = dict(self.u.offerte)
+        sg.esegui(self.lega, "svincolati")
+        self.notizie_offerte(offerte)
+        self.fase = "completamento"
+
+    def notizie_offerte(self, offerte, prima=None):
+        """LEG208: le risposte a chi l'utente aveva fatto un'offerta: firma, sceglie un altro club, aspetta. prima: le
+        risposte della giornata precedente; quelle uguali non si ripetono."""
+        gia = {gid: vs.testo_svincolato(self, "", r) for gid, r in (prima or {}).items()}
         L, u = self.lega, self.u
-        offerte = dict(u.offerte)
-        sg.esegui(L, "svincolati")
+        risposte = L.stagione.mercato.risposte
         for gid in offerte:
             g = L.giocatori[gid]
             if g.squadra == u.numero:
-                self.notizia(f"{g.nome} firma per te: {g.contratto.anni} stagioni a {cifra(g.contratto.stipendio)} "
-                             "crediti.", "utente")
+                n = g.contratto.anni
+                self.notizia(f"{g.nome} firma per te: {n} {'stagione' if n == 1 else 'stagioni'} a "
+                             f"{cifra(g.contratto.stipendio)} crediti.", "utente")
             elif g.squadra is not None:
                 self.notizia(f"{g.nome} sceglie {self.nome(g.squadra)}.", "utente")
-            else:
+            elif gid not in risposte:
                 self.notizia(f"{g.nome} resta svincolato.", "utente")
-        self.fase = "completamento"
+            elif vs.testo_svincolato(self, "", risposte[gid]) != gia.get(gid):
+                self.notizia(vs.testo_svincolato(self, g.nome, risposte[gid]), "utente")
 
     def firma_minimo(self, id):
         self.in_fase("completamento")
@@ -1468,10 +1524,10 @@ class Carriera:
         if st is not None and st.summer is not None:   # DEC87
             esito["summer"] = vs.summer_breve(self)
         if self.fase == "svincolati":
+            esito["mercato"] = vs.giornate_mercato(self)
             esito["invitati_summer"] = vs.invitati_summer(self)
             esito["offerte"] = dict(u.offerte)
-            esito["trattative"] = [{**vs.breve(self, L.giocatori[gid]), "offerta": x, "anni_offerta": u.durate.get(gid)}
-                                   for gid, x in u.offerte.items()]
+            esito["trattative"] = [vs.offerta_fatta(self, L.giocatori[gid]) for gid in u.offerte]
             esito["tuoi_scaduti"] = vs.tuoi_scaduti(self)   # DEC53
         if self.fase == "completamento":
             esito["mancanti"] = {r: max(0, c.MINIMI[r] - u.conta(r)) for r in c.RUOLI}
@@ -1594,7 +1650,7 @@ class Carriera:
         nuovi = self.registra_movimenti(prima, fase, stagione)
         if st is not None:
             self.notizie_salute(st, *conti)
-        self.notizie_movimenti(nuovi, fase == "svincolati" and self.fase == "completamento")
+        self.notizie_movimenti(nuovi, fase == "svincolati")
         return extra
 
     def fotografia(self):
@@ -1848,7 +1904,7 @@ AZIONI = {
     "piani_automatici", "continua", "nuovo_club",
     "rinnova", "conferma_rinnovi", "taglia", "rinnova_anticipato", "proponi_scambio", "cerca_offerte",
     "accetta_controproposta", "rifiuta_controproposta", "accetta_proposta", "rifiuta_proposta", "chiudi_scambi", "offri",
-    "ritira_offerta", "chiudi_mercato", "firma_minimo", "completa_minimi", "inizia_stagione", "ritira_maglia",
+    "ritira_offerta", "giornata_mercato", "chiudi_mercato", "firma_minimo", "completa_minimi", "inizia_stagione", "ritira_maglia",
 }
 CON_AVANZAMENTO = {"gioca", "gioca_final_eight", "gioca_playoff", "gioca_summer"}
 

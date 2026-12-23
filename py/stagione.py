@@ -1175,21 +1175,38 @@ def accetta_proposta(lega, u, indice):
     return fatto
 
 
-def rinnovo_anticipato(lega, s, gid, conferma=True, anni=None):
-    """LEG087: rinnovo anticipato dell'utente, in estate dopo le scadenze o a metà stagione, per anni stagioni (DEC41;
-    None = la durata proposta). Con conferma=False restituisce solo le condizioni. Solleva ValueError se non si
-    può."""
-    quando = momento_mercato(lega)
-    if quando is None:
-        raise ValueError("I rinnovi anticipati si fanno in estate, dopo le scadenze, o a metà stagione")
+def clima_rinnovi(lega, quali=None):
+    """LEG205: quello che i giocatori guardano per decidere se restare; il loro caso è lo stesso per tutta la stagione
+    (dal seme della carriera), così chiedere di nuovo non cambia la risposta."""
+    return mc.clima(lega.squadre, f"{lega.seme}|rinnovi|{lega.contesto.stagione}", quali)
+
+
+def rinnovo_anticipato(lega, s, gid, conferma=True, anni=None, q=None):
+    """LEG087, LEG205: rinnovo anticipato dell'utente, per anni stagioni (DEC41; None = la durata proposta): in estate
+    dopo le scadenze o a metà stagione con tutti, nel resto della stagione solo con chi è in scadenza. Con
+    conferma=False restituisce solo le condizioni. q: il clima, se è già calcolato. Solleva ValueError se non si può."""
+    prossimo = NOMI_PASSI[lega.contesto.passo]
+    in_stagione = prossimo in PASSI_STAGIONE and lega.stagione is not None and bool(lega.stagione.calendario)
+    if not in_stagione and momento_mercato(lega) != "estate":
+        raise ValueError("I rinnovi anticipati si fanno durante la stagione o in estate, dopo le scadenze")
     g = lega.giocatori[gid]
-    nuovo, motivo = mc.anticipato(g, s, 2 if quando == "meta" else 1, lega.contesto.stagione, lega.regole.tetto,
-                                  lega.contesto.tetto, lega.contesto.riferimento, anni)
+    nuovo, motivo = mc.anticipato(g, s, in_stagione, lega.contesto.stagione, lega.regole.tetto, lega.contesto.tetto,
+                                  lega.contesto.riferimento, anni, q or clima_rinnovi(lega, {s.numero}))
     if nuovo is None:
         raise ValueError(motivo)
+    if in_stagione and g.contratto.anni > 1 and momento_mercato(lega) != "meta":
+        raise ValueError(f"Ha ancora {g.contratto.anni} stagioni di contratto: si rinnova a metà stagione o in estate")
     if conferma:
         mc.rinnova_anticipato(g, nuovo, lega.contesto.stagione)
     return nuovo
+
+
+def trattative_rinnovi(lega, s):
+    """LEG206: per ogni giocatore del club s in scadenza, che cosa chiede per restare prima che il mercato apra, con il
+    tetto e il riferimento che il passo dei contratti sta per calcolare. Solo una lettura."""
+    modo = lega.regole.tetto
+    return mc.prospetto_scadenze(s, clima_rinnovi(lega, {s.numero}), modo, mc.calcola_tetto(lega.squadre, modo),
+                                 mc.riferimento(lega.squadre))
 
 
 def scegli_rinnovi(lega, s, ids):
@@ -2153,15 +2170,21 @@ def staff(lega):
 
 def contratti(lega):
     """15. Tetto della stagione dalla media dei monti della stagione finita (LEG085), riferimento degli stipendi
-    (LEG083), contratti con una stagione in meno, scadenze (LEG084) e rinnovi anticipati del computer (LEG087).
+    (LEG083), contratti con una stagione in meno, scadenze (LEG084) con la trattativa prima del mercato (LEG206) e
+    rinnovi anticipati del computer (LEG087).
     Ogni passo estivo che sposta giocatori riallinea l'intesa alle rose (LEG062)."""
     st, cx, modo = lega.stagione, lega.contesto, lega.regole.tetto
     cx.tetto = mc.calcola_tetto(lega.squadre, modo)
     cx.riferimento = mc.riferimento(lega.squadre)
     st.conteggi["monte_finito"] = statistics.fmean(s.monte() for s in lega.squadre)
+    q = clima_rinnovi(lega)
     mc.inizio_estate(lega.squadre, lega.liberi)
-    mc.scadenze(lega.squadre, lega.liberi, modo, cx.tetto, cx.riferimento, st.conteggi)
-    mc.rinnovi_anticipati(lega.squadre, modo, cx.tetto, cx.riferimento, lega.rnd, st.conteggi)
+    accordi = [] if lega.utente is None else [gid for gid, x in lega.utente.rinnovi.items() if x is not True]
+    mc.scadenze(lega.squadre, lega.liberi, modo, cx.tetto, cx.riferimento, st.conteggi, lega.rnd, q)
+    for gid in accordi:   # LEG206: un accordo vale come il rinnovo di questa stagione (LEG087)
+        if lega.giocatori[gid].squadra == lega.utente.numero:
+            lega.giocatori[gid].rinnovo_stagione = st.numero
+    mc.rinnovi_anticipati(lega.squadre, modo, cx.tetto, cx.riferimento, lega.rnd, st.conteggi, q)
     allinea_intesa(lega, estate=True)
 
 
@@ -2337,14 +2360,62 @@ def scambi(lega):
     apri_finestra(lega, meta=False)
 
 
-def svincolati(lega):
-    """19. Chiusura della finestra di scambi, mercato degli svincolati con le offerte dell'utente e i tagli del
-    computer (LEG088-LEG089)."""
+def mercato(lega):
+    """LEG207: il mercato degli svincolati di quest'estate; se non è ancora aperto, uno nuovo (non salvato). Il caso dei
+    giocatori viene dal seme della carriera e dalla stagione."""
+    st = lega.stagione
+    return st.mercato or mc.Mercato(f"{lega.seme}|mercato|{st.numero}")
+
+
+def apri_mercato(lega):
+    """LEG207: apre il mercato dell'utente, contando quanti club cercano ogni svincolato."""
+    st, cx = lega.stagione, lega.contesto
     chiudi_finestra(lega)
-    cx = lega.contesto
-    lega.liberi = mc.svincolati(lega.squadre, lega.liberi, lega.regole.tetto, cx.tetto, cx.riferimento, lega.rnd,
-                                lega.stagione.conteggi)
-    for g in lega.giocatori.values():   # LEG202: la prelazione vale solo in questa sessione
+    st.mercato = mercato(lega)
+    mc.sondaggio(st.mercato, lega.squadre, lega.liberi, lega.regole.tetto, cx.tetto, cx.riferimento, lega.rnd)
+
+
+def giornata_mercato(lega):
+    """LEG207: la prossima giornata del mercato degli svincolati, con le offerte dell'utente e i tagli del computer
+    (LEG088-LEG089), poi le risposte a chi aspetta."""
+    st, cx = lega.stagione, lega.contesto
+    chiudi_finestra(lega)
+    m = st.mercato = mercato(lega)
+    lega.liberi = mc.giornata_mercato(m, lega.squadre, lega.liberi, lega.regole.tetto, cx.tetto, cx.riferimento,
+                                      lega.rnd, st.conteggi)
+    m.risposte = risposte_mercato(lega, m)
+
+
+def risposte_mercato(lega, m):
+    """LEG208: che cosa risponde chi ha un'offerta dell'utente e non ha ancora firmato: quanto chiede per firmare
+    domani (None se i soldi non bastano), che cosa impedisce la firma (ostacolo: «rosa» piena, «tetto» o None), se
+    quello che chiede non entra nel tetto (troppo) e il club con cui sta per firmare, se l'offerta dell'utente non basta."""
+    u, cx, modo = lega.utente, lega.contesto, lega.regole.tetto
+    if u is None or m.finito or not u.offerte:
+        return {}
+    quadro = mc.stati_club(lega.squadre, lega.rnd)
+    risposte = {}
+    for gid in sorted(u.offerte):
+        g = lega.giocatori[gid]
+        offerte = mc.offerte_di_oggi(lega.squadre, g, modo, cx.tetto, cx.riferimento, lega.rnd, m, quadro)
+        altre = [x for x in offerte if x["squadra"] is not u]
+        soglia = mc.soglia_firma(m, m.giorno + 1, mc.caso_giocatore(m, g, lega.squadre)[0])
+        chiede = mc.per_firmare(m, g, u, lega.squadre, offerte, modo, cx.tetto, cx.riferimento, lega.rnd, quadro)
+        ostacolo = mc.ostacolo_offerta(g, u, u.offerte[gid], modo, cx.tetto)
+        basta = ostacolo is None and chiede is not None and chiede <= u.offerte[gid] + 1e-9
+        vicino = altre[0]["squadra"].numero if altre and altre[0]["utilita"] >= soglia and not basta else None
+        risposte[gid] = {"giorno": m.giorno, "vicino": vicino, "chiede": chiede,
+                         "ostacolo": ostacolo, "basta": basta, "troppo": chiede is not None
+                         and mc.ostacolo_offerta(g, u, chiede, modo, cx.tetto) == "tetto"}
+    return risposte
+
+
+def svincolati(lega):
+    """19. Le giornate del mercato degli svincolati che restano (LEG207), poi la prelazione della Summer League
+    finisce."""
+    while not mercato(lega).finito:
+        giornata_mercato(lega)
+    for g in lega.giocatori.values():   # LEG202: la prelazione vale solo in questo mercato
         g.prelazione = None
     allinea_intesa(lega, estate=True)
 
@@ -2391,6 +2462,7 @@ PASSI = (
     ("completamento", completamento),
 )
 NOMI_PASSI = tuple(nome for nome, _ in PASSI)
+PASSI_STAGIONE = ("andata", "final_eight", "meta_stagione", "ritorno", "playoff")   # LEG205: si rinnova chi scade
 
 
 def esegui(lega, fino=None):
