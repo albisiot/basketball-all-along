@@ -423,7 +423,7 @@ def svincolati(squadre, liberi, modo, valore_tetto, rif, rnd, conteggi):
     ordine = sorted(liberi, key=lambda g: (-club.stima_pubblica(g), g.id))
     candidati = ordine[:CONSIDERATI]
     scelti = {gid for s in squadre if s.utente for gid in s.offerte}
-    candidati += [g for g in ordine[CONSIDERATI:] if g.id in scelti]
+    candidati += [g for g in ordine[CONSIDERATI:] if g.id in scelti or g.prelazione is not None]
     stati = {s.numero: _Club(s, rnd) for s in squadre}
     media = statistics.fmean(x.forza for x in stati.values())
     senza_tetto = math.isinf(valore_tetto)
@@ -447,7 +447,12 @@ def svincolati(squadre, liberi, modo, valore_tetto, rif, rnd, conteggi):
             offerte.append((utilita, s.numero, s, offerta, taglio, ecc))
         if not offerte:
             continue
-        _, _, s, offerta, taglio, ecc = max(offerte, key=lambda x: (x[0], -x[1]))
+        scelta = max(offerte, key=lambda x: (x[0], -x[1]))
+        pari = pareggia(g, offerte, scelta, modo, valore_tetto)
+        if pari is not None:
+            scelta = pari
+            conteggi["prelazioni_summer"] = conteggi.get("prelazioni_summer", 0) + 1
+        _, _, s, offerta, taglio, ecc = scelta
         if taglio is not None:
             tagliati.append(club.taglia(s, taglio))
             tagli[s.numero] = tagli.get(s.numero, 0) + 1
@@ -471,18 +476,39 @@ def svincolati(squadre, liberi, modo, valore_tetto, rif, rnd, conteggi):
     return [g for g in liberi if g.id not in firmati] + tagliati
 
 
+def pareggia(g, offerte, scelta, modo, valore_tetto):
+    """LEG202: la prelazione del club che ha invitato lo svincolato alla Summer League: se gli ha fatto un'offerta e il
+    giocatore ne ha scelta un'altra, il club del computer la pareggia quando entra nelle regole del tetto e nella tassa;
+    quella dell'utente vince se lo stipendio è almeno lo stesso. offerte e scelta: (utilità, numero, club, stipendio,
+    tagliato, eccezione). Restituisce l'offerta che vince al suo posto, o None."""
+    sua = next((x for x in offerte if x[1] == g.prelazione), None)
+    if sua is None or sua is scelta:
+        return None
+    utilita, numero, s, offerta, taglio, ecc = sua
+    if offerta >= scelta[3] - EPS:
+        return sua
+    if s.utente:
+        return None
+    monte = s.monte() - (taglio.contratto.stipendio / 2 if taglio is not None else 0.0)
+    if not (ct.firma_ammessa(modo, valore_tetto, monte, scelta[3], ecc)
+            and regge_tassa(s, modo, valore_tetto, monte, monte + scelta[3])):
+        return None
+    return utilita, numero, s, scelta[3], taglio, ecc
+
+
 def posto_in_coda(liberi, g, offerte_utente):
     """LEG088, LEG169: il posto di g nella sessione degli svincolati (da 1): prima i 150 migliori per stima pubblica,
-    poi, nello stesso ordine, quelli più in basso a cui l'utente ha fatto un'offerta; None se la sessione non lo
-    guarda."""
+    poi, nello stesso ordine, quelli più in basso a cui l'utente ha fatto un'offerta o che un club ha invitato alla
+    Summer League (LEG202); None se la sessione non lo guarda."""
+    guardato = lambda x: x.id in offerte_utente or x.prelazione is not None
     chiave = (-club.stima_pubblica(g), g.id)
     prima = [x for x in liberi if (-club.stima_pubblica(x), x.id) < chiave]
     if len(prima) < CONSIDERATI:
         return len(prima) + 1
-    if g.id not in offerte_utente:
+    if not guardato(g):
         return None
     ordine = sorted(prima, key=lambda x: (-club.stima_pubblica(x), x.id))
-    return CONSIDERATI + sum(1 for x in ordine[CONSIDERATI:] if x.id in offerte_utente) + 1
+    return CONSIDERATI + sum(1 for x in ordine[CONSIDERATI:] if guardato(x)) + 1
 
 
 def offerte_di_oggi(squadre, g, modo, valore_tetto, rif, rnd):
@@ -490,7 +516,7 @@ def offerte_di_oggi(squadre, g, modo, valore_tetto, rif, rnd):
     toccasse a lui, con le rose e il monte di oggi: per ogni club che gliela fa (quella del computer, o quella che
     l'utente gli ha fatto se è ancora possibile) stipendio, stagioni, il ruolo che avrebbe secondo le stime del club
     (titolare, in rotazione o riserva), se il club taglierebbe qualcuno per fargli posto e quanto gli piace, senza la
-    parte di caso; dalla preferita. Non firma e non taglia nessuno; le stime che i club estraggono qui per la prima
+    parte di caso; dalla preferita, o da quella di chi ha la prelazione se la pareggia (LEG202). Non firma e non taglia nessuno; le stime che i club estraggono qui per la prima
     volta le tiene da parte chi chiama (le letture non cambiano la carriera, DEC32)."""
     stati = {s.numero: _Club(s, rnd) for s in squadre}
     media = statistics.fmean(x.forza for x in stati.values())
@@ -503,7 +529,7 @@ def offerte_di_oggi(squadre, g, modo, valore_tetto, rif, rnd):
              else offerta_computer(stato, g, rich, modo, valore_tetto, {}))
         if o is None:
             continue
-        offerta, titolare, margine, taglio, _ = o
+        offerta, titolare, margine, taglio, ecc = o
         fedele = um.fedelta(g.umore) if g.ex_squadra == s.numero else 0.0   # DEC45, LEG153
         if fedele is None:
             continue
@@ -512,11 +538,18 @@ def offerte_di_oggi(squadre, g, modo, valore_tetto, rif, rnd):
                       "anni": ct.durata_firmata(s.durate.get(g.id, ct.durata(g.eta_effettiva)) if s.utente
                                                 else ct.durata(g.eta_effettiva), offerta, rich),
                       "ruolo": "titolare" if titolare else "rotazione" if entra else "riserva",
-                      "taglio": taglio, "ex": g.ex_squadra == s.numero,
+                      "taglio": taglio, "ecc": ecc, "ex": g.ex_squadra == s.numero, "prelazione": False,
                       "utilita": preferenza(offerta, rich, titolare, margine, fedele, stato.forza - media, 0.0,
                                             senza_tetto)})
     # a parità di utilità vince il club con il numero più basso, come nella sessione
     esito.sort(key=lambda x: (-x["utilita"], x["squadra"].numero))
+    terne = [(x["utilita"], x["squadra"].numero, x["squadra"], x["stipendio"], x["taglio"], x["ecc"]) for x in esito]
+    pari = pareggia(g, terne, terne[0], modo, valore_tetto) if terne else None
+    if pari is not None:
+        k = next(k for k, x in enumerate(esito) if x["squadra"] is pari[2])
+        x = esito.pop(k)
+        anni = x["anni"] if x["squadra"].utente else ct.durata_firmata(ct.durata(g.eta_effettiva), pari[3], rich)
+        esito.insert(0, {**x, "stipendio": pari[3], "anni": anni, "prelazione": True})
     return esito
 
 

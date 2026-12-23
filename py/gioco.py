@@ -28,6 +28,7 @@ from datetime import date
 
 import albo
 import all_star as asg
+import summer as sm
 import allenamento as al
 import calendario as cal
 import cassa as cs
@@ -66,7 +67,7 @@ FASI = {
     "prestagione": "Pre-stagione", "stagione": "Regular season", "final_eight": "Final Eight",
     "meta": "Metà stagione", "playoff": "Playoff", "fine_stagione": "Fine stagione", "esonerato": "Esonero",
     "fine_carriera": "Fine carriera", "tecnico": "Tecnico e staff", "rinnovi": "Rinnovi", "lotteria": "Lotteria",
-    "draft": "Draft", "scambi": "Scambi", "svincolati": "Svincolati", "completamento": "Completamento",
+    "draft": "Draft", "summer": "Summer League", "scambi": "Scambi", "svincolati": "Svincolati", "completamento": "Completamento",
 }
 FASI_STAGIONE = ("prestagione", "stagione", "final_eight", "meta", "playoff")
 FASI_TAGLI = ("rinnovi", "lotteria", "draft", "scambi", "svincolati", "completamento")
@@ -75,6 +76,7 @@ FASI_SCAMBI = ("prestagione", "stagione", "final_eight", "meta", "scambi")   # D
 FASI_DISCORSO = ("prestagione", "stagione", "meta", "playoff")
 GIOCA = ("giornata", "meta", "fine_regular", "tutto")
 GIOCA_PLAYOFF = ("gara", "serie", "turno", "tutto")
+GIOCA_SUMMER = ("giornata", "tutto")
 
 # colori dei club (primo e secondo), per lo stemma; il club dell'utente sceglie i suoi
 COLORI_CLUB = {
@@ -437,9 +439,75 @@ class Carriera:
         mie = [L.giocatori[x[3]].nome for x in d.fatte if x[2] == self.numero and x[3]]
         self.notizia("Draft finito" + (": prendi " + ", ".join(mie) if mie else ", senza scelte per te") + ".",
                      "utente")
-        sg.esegui(L, "scambi")
+        if L.regole.motore:
+            sg.apri_summer(L)
+            self.fase = "summer"
+        else:   # senza partite non c'è niente da scegliere
+            self.apri_scambi()
+
+    # ------------------------------------------------------------ Summer League (DEC86, DEC87)
+
+    def convoca_summer(self, propri=None, invitati=()):
+        """LEG203: conferma i convocati: chi mandi tra i tuoi e gli svincolati che vuoi, dal preferito; i posti che
+        restano li riempie lo staff. Senza niente sceglie tutto lo staff."""
+        self.in_fase("summer")
+        for elenco in (propri, invitati):
+            if elenco is not None and not isinstance(elenco, (list, tuple)):
+                raise ValueError("Elenco dei convocati non valido")
+        sg.convoca_summer(self.lega, propri, invitati)
+
+    def gioca_summer(self, fino="giornata", avanzamento=None):
+        """Una giornata della Summer League o tutto quello che resta; dopo la finale assegna i premi."""
+        self.in_fase("summer")
+        if fino not in GIOCA_SUMMER:
+            raise ValueError(f"Fino a dove? {', '.join(GIOCA_SUMMER)}")
+        L = self.lega
+        t = sg.apri_summer(L)
+        if t.finita:
+            raise ValueError("La Summer League è finita")
+        while sm.prossimo_turno(t) is not None:
+            sg.turno_summer(L)
+            fatte, totale = t.partite[-1]["giornata"], len(t.turni) + len(sm.ULTIMI_TURNI)
+            if avanzamento is not None:
+                avanzamento(fatte, totale, f"Summer League · giornata {fatte} di {totale}")
+            if fino == "giornata":
+                break
+        if sm.prossimo_turno(t) is None:
+            sg.chiudi_summer(L)
+            self.notizie_summer()
+
+    def chiudi_summer(self):
+        """Finita la Summer League si apre la finestra estiva degli scambi."""
+        self.in_fase("summer")
+        if not self.lega.stagione.summer.finita:
+            raise ValueError("La Summer League non è finita")
+        self.apri_scambi()
+
+    def apri_scambi(self):
+        L = self.lega
+        sg.esegui(L, "scambi")   # senza motore gioca prima la Summer League, che dà solo i premi
+        if not L.regole.motore:
+            self.notizie_summer()
         self.notizie_finestra()
         self.fase = "scambi"
+
+    def notizie_summer(self):
+        """DEC86: campione, MVP, premi rari della lega e, per i convocati dell'utente, premi e infortuni."""
+        L, t = self.lega, self.lega.stagione.summer
+        nome = lambda i: L.giocatori[i].nome
+        if t.campione is not None:
+            self.notizia(f"Summer League: vince {self.nome(t.campione)}"
+                         + (f", MVP {nome(t.mvp)}" if t.mvp else "") + ".", "lega")
+        for n, i, _, _, descrizione, durata in t.infortuni:
+            if n == self.numero and durata >= PARTITE_NOTIZIA:
+                self.notizia(f"Infortunio a {nome(i)} in Summer League: {descrizione}.", "utente")
+        for p in t.premi:
+            mio = p["club"] == self.numero
+            if mio or p["livello"] == sm.RARO:
+                self.notizia(f"Summer League: {nome(p['id'])} ha giocato molto bene, +{p['punti']} al {p['tipo']}"
+                             + ("" if mio else f" ({self.nome(p['club'])})")
+                             + (". È svincolato: su di lui hai la prelazione" if mio and p["id"] in t.invitati else "")
+                             + ".", "utente" if mio else "lega")
 
     def osserva(self, id):
         """Aggiunge (o toglie, se c'è già) un giocatore agli incarichi del capo osservatore (LEG081): nel draft iniziale
@@ -513,7 +581,12 @@ class Carriera:
     def scegli_rotazione(self, quale=tt.TUTTE, uomini=None, ruoli=None, minuti=None):
         """DEC75, LEG174: la rotazione decisa dall'utente, tutta in una volta: quanti uomini, i ruoli (id → titolare,
         panchina o fuori) e i minuti fissati (id → minuti). quale: sempre («tutte») o nelle gare importanti e decisive
-        («importanti»). Quello che manca lo decide il tecnico; senza niente decide tutto lui."""
+        («importanti»). Quello che manca lo decide il tecnico; senza niente decide tutto lui. Con «summer» quella della
+        Summer League (LEG203)."""
+        if quale == sm.SUMMER:
+            self.in_fase("summer")
+            sg.scegli_rotazione_summer(self.lega, vs.leggi_indicazioni(uomini, ruoli, minuti))
+            return
         self.in_fase(*FASI_STAGIONE)
         sg.scegli_rotazione(self.u, quale, vs.leggi_indicazioni(uomini, ruoli, minuti))
 
@@ -1392,7 +1465,10 @@ class Carriera:
         if self.fase in FASI_STAGIONE and st is not None and st.calendario:   # DEC54: svincolati in stagione
             esito["mercato_stagione"] = {"aperto": sg.svincolati_aperti(L),
                                          "fino_giornata": len(st.calendario) - mc.MANCANO_FIRME}
+        if st is not None and st.summer is not None:   # DEC87
+            esito["summer"] = vs.summer_breve(self)
         if self.fase == "svincolati":
+            esito["invitati_summer"] = vs.invitati_summer(self)
             esito["offerte"] = dict(u.offerte)
             esito["trattative"] = [{**vs.breve(self, L.giocatori[gid]), "offerta": x, "anni_offerta": u.durate.get(gid)}
                                    for gid, x in u.offerte.items()]
@@ -1623,6 +1699,10 @@ class Carriera:
         # salvataggi di prima dei formati della lotteria (DEC56): vero vale moderna, falso nessuna
         self.lega.regole.__dict__["lotteria"] = draft.modo_lotteria(self.lega.regole.lotteria)
         self.lega.dati = inv.dati_carriera(SESSIONE.dati, self.lega.inventati)
+        cx = self.lega.contesto
+        if "con_summer" not in cx.__dict__:   # DEC86: il passo della Summer League sta prima degli scambi estivi
+            cx.con_summer = True
+            cx.passo += cx.passo > sg.NOMI_PASSI.index("summer_league")
         # salvataggi del blocco 1 della fase 10
         for nome, vuoto in (("carriere", {}), ("infortuni", {}), ("movimenti", []), ("albo", {}), ("hall", []),
                             ("valutati", set()), ("maglie", {}), ("valori", {}), ("presentato", None)):
@@ -1638,6 +1718,8 @@ class Carriera:
             for nome, vuoto in (("promesse", []), ("conferenze", []), ("storie", []), ("amici", {}), ("attriti", set()),
                                 ("presidenza", [])):
                 st.__dict__.setdefault(nome, vuoto)
+        if st is not None:   # DEC86
+            st.__dict__.setdefault("summer", None)
         if st is not None and "importanze" not in st.__dict__:   # DEC74
             st.importanze = []
         if st is not None:   # DEC76: a stagione cominciata i premi partono dalla prossima giornata
@@ -1761,14 +1843,14 @@ assert not set(LETTURE) & set(vs.LETTURE)
 AZIONI = {
     "scegli_tecnico", "rinnova_contratto", "tieni_tecnico", "scegli_staff", "conferma_staff",
     "avvia_draft", "avanza_draft", "scegli_giocatore", "scelta_automatica", "completa_draft", "osserva",
-    "estrai_lotteria", "mandato", "gioca", "gioca_final_eight", "continua_meta", "gioca_playoff", "priorita",
+    "estrai_lotteria", "convoca_summer", "gioca_summer", "chiudi_summer", "mandato", "gioca", "gioca_final_eight", "continua_meta", "gioca_playoff", "priorita",
     "scegli_rotazione", "togli_rotazione", "discorso", "prometti", "conferenza", "rispondi", "scegli_intensita", "assegna_piano", "togli_piano",
     "piani_automatici", "continua", "nuovo_club",
     "rinnova", "conferma_rinnovi", "taglia", "rinnova_anticipato", "proponi_scambio", "cerca_offerte",
     "accetta_controproposta", "rifiuta_controproposta", "accetta_proposta", "rifiuta_proposta", "chiudi_scambi", "offri",
     "ritira_offerta", "chiudi_mercato", "firma_minimo", "completa_minimi", "inizia_stagione", "ritira_maglia",
 }
-CON_AVANZAMENTO = {"gioca", "gioca_final_eight", "gioca_playoff"}
+CON_AVANZAMENTO = {"gioca", "gioca_final_eight", "gioca_playoff", "gioca_summer"}
 
 
 def api(comando, argomenti="{}", avanzamento=None):

@@ -214,7 +214,7 @@ def potenziale_atteso(s, g):
     if not g.potenziale_aperto:
         return 0.0
     boom, bust = s.conoscenza.boom_bust(g)
-    return cn.attesa_potenziale(boom, bust, g.larghezza) - g.sviluppo
+    return cn.attesa_potenziale(boom, bust, g.larghezza) + g.spinta - g.sviluppo   # LEG201: i premi si vedono
 
 
 def stima_attuale(s, g, rnd):

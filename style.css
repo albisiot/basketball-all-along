@@ -501,6 +501,16 @@ tr[data-rosa], tr[data-giocatore], tr.toccabile { cursor: pointer; }
 .campo-mini .pieno { fill: var(--lampo); stroke: #fff; stroke-width: 1.2; }
 .campo-mini .vuoto { fill: none; stroke: #fff; stroke-width: 1.6; }
 
+/* DEC87: Summer League, i convocati con il bottone per metterli e toglierli */
+.riga-convocato { display: flex; align-items: center; gap: 10px; border-bottom: 1px solid var(--bordo); }
+.riga-convocato:last-child { border-bottom: 0; }
+.riga-convocato > .voce { flex: 1; min-width: 0; }
+.tocca-convocato {
+  flex: none; width: 44px; height: 44px; border: 1px solid var(--bordo-forte); border-radius: 50%; background: var(--carta);
+  color: var(--testo); font: inherit; font-size: 18px; font-weight: 800; padding: 0; cursor: pointer; touch-action: manipulation;
+}
+.tocca-convocato.dentro { background: var(--accento); border-color: var(--accento); color: var(--sul-accento); font-size: 15px; }
+
 /* scambi */
 .voce.scelta { background: var(--accento-tenue); }
 button.voce[disabled] { opacity: 0.5; cursor: default; }

@@ -40,6 +40,7 @@ import staff as sf
 import stagione as sg
 import spogliatoio as sp
 import statistiche as sts
+import summer as sm
 import tattica as tt
 import tecnici as tc
 import umore as um
@@ -166,6 +167,8 @@ def breve(car, g, stat=None, s=None):
         d["somma"] = da   # LEG170: da quando negli scambi il suo stipendio si somma a quello degli altri
     if g.squadra == u.numero:
         d["umore"] = round(g.umore)
+    if g.prelazione == u.numero:   # LEG202
+        d["prelazione"] = True
     d["condizione"] = round(g.salute.condizione)
     if g.salute.fuori > 0:
         d["infortunio"] = {"descrizione": g.salute.descrizione or g.salute.tipo, "gravita": g.salute.gravita,
@@ -391,7 +394,7 @@ def stime_da_parte(squadre):
 def offerte_oggi(car, g):
     """LEG169 (DEC68): nel mercato d'estate, le offerte che lo svincolato avrebbe se la sessione si chiudesse adesso,
     dalla preferita (senza la parte di caso), con la tua se gliene hai fatta una, e il suo posto nella sessione (None
-    se i club del computer non lo guardano: guardano i 150 migliori per stima pubblica e chi ha un'offerta tua). Gli
+    se i club del computer non lo guardano: guardano i 150 migliori per stima pubblica, chi ha un'offerta tua e gli invitati alla Summer League, LEG202). Gli
     errori di stima che un club non ha ancora vengono da un caso a parte (seme della carriera, stagione, giocatore)."""
     L, u = car.lega, car.u
     cx = L.contesto
@@ -399,7 +402,7 @@ def offerte_oggi(car, g):
     with stime_da_parte(L.squadre):
         offerte = mc.offerte_di_oggi(L.squadre, g, L.regole.tetto, cx.tetto, cx.riferimento, rnd)
     righe = [{"club": car.club(x["squadra"]), "stipendio": round(x["stipendio"], 2), "anni": x["anni"],
-              "ruolo": x["ruolo"], "tua": x["squadra"].utente, "ex": x["ex"],
+              "ruolo": x["ruolo"], "tua": x["squadra"].utente, "ex": x["ex"], "prelazione": x["prelazione"],
               "taglio": x["taglio"].nome if x["taglio"] is not None else None} for x in offerte]
     tua = u.offerte.get(g.id)
     posto = mc.posto_in_coda(L.liberi, g, u.offerte)
@@ -453,6 +456,18 @@ def rinnovi(car):
                                   "firmati": round(firmati, 2)}}
 
 
+def invitati_summer(car):
+    """DEC87: nel mercato degli svincolati, quelli che l'utente ha invitato alla Summer League (LEG202) e sono ancora
+    liberi, dal migliore per stima, con la richiesta, l'offerta e com'è andata."""
+    t = car.lega.stagione.summer
+    righe = []
+    for g in car.lega.liberi:
+        if g.prelazione == car.numero and not g.ritirato:
+            s = stima(car, g)
+            righe.append({**riga_summer(car, t, g, s), "svincolato": svincolato(car, g, s[0])})
+    return sorted(righe, key=lambda d: (-d["stima"], d["id"]))
+
+
 def tuoi_scaduti(car):
     """DEC53: nel mercato degli svincolati, chi ha appena finito il contratto con l'utente, dal migliore per stima,
     con la richiesta e l'offerta (svincolato)."""
@@ -480,6 +495,128 @@ def anticipati(car):
                       "nuovo": {"stipendio": round(nuovo["stipendio"], 2), "anni": nuovo["anni"],
                                 "minimo": nuovo["minimo"], "massimo": nuovo["massimo"]}})
     return sorted(righe, key=lambda d: (d["anni"], -d["stipendio"], d["id"]))
+
+
+# ---------------------------------------------------------------- Summer League (DEC86, DEC87)
+
+CHIAVE_SUMMER = "s"            # s<numero della partita>, come le chiavi di stagione.chiave_gara
+MIGLIORI_SUMMER = 5
+
+
+def nome_turno_summer(turno, giornata):
+    return f"giornata {giornata}" if turno == sm.GIRONE else turno
+
+
+def partita_summer(car, chiave):
+    """La partita della Summer League con questa chiave, se c'è il dettaglio; altrimenti None."""
+    st = car.lega.stagione
+    k = chiave[len(CHIAVE_SUMMER):]
+    if st is None or st.summer is None or not chiave.startswith(CHIAVE_SUMMER) or not k.isdigit():
+        return None
+    p = st.summer.partite[int(k)] if int(k) < len(st.summer.partite) else None
+    return p if p is not None and "dettaglio" in p else None
+
+
+def summer_breve(car):
+    """DEC87, per la testata: a che punto è il torneo."""
+    t = car.lega.stagione.summer
+    return {"confermata": t.confermata, "finita": t.finita, "giocate": max((p["giornata"] for p in t.partite), default=0),
+            "totale": len(t.turni) + len(sm.ULTIMI_TURNI)}
+
+
+def giudizio_summer(z):
+    """LEG200: come ha giocato rispetto al suo livello, a parole; None con meno di 3 partite."""
+    if z is None:
+        return None
+    if z >= sm.SOGLIE[sm.VALORE][sm.RARO][0]:
+        return "benissimo"
+    return "bene" if z >= sm.SOGLIE[sm.VALORE][sm.MEDIO][0] else "normale" if z > -sm.SOGLIE[sm.VALORE][sm.MEDIO][0] else "male"
+
+
+def riga_summer(car, t, g, s=None):
+    """Un giocatore del torneo: la riga breve, le cifre a partita e, alla fine, com'è andato e il premio."""
+    d = breve(car, g, t.stat, s)
+    d["invitato"] = g.id in t.invitati
+    x = t.stat.giocatori.get(g.id)
+    if x and x["partite"]:
+        d["minuti"] = round(x["minuti"] / x["partite"], 1)
+    if t.finita:
+        d["giudizio"] = giudizio_summer(t.rendimenti.get(g.id))
+        d["premio"] = next(({"tipo": p["tipo"], "punti": p["punti"]} for p in t.premi if p["id"] == g.id), None)
+    return d
+
+
+def summer(car):
+    """DEC87: la Summer League per l'app. Prima della conferma: chi puoi mandare tra i tuoi (con quelli proposti) e
+    quando tocca a te negli inviti; dopo: i tuoi convocati con le cifre, i risultati, il prossimo turno e la classifica;
+    alla fine campione, MVP e premi (tutti i tuoi, degli altri quelli grandi)."""
+    L, u = car.lega, car.u
+    st = L.stagione
+    t = st.summer if st is not None else None
+    if t is None:
+        return {"aperta": False}
+    esito = {"aperta": True, **summer_breve(car), "convocati": sm.CONVOCATI, "si_gioca": car.fase == "summer"}
+    if not t.confermata:
+        scelti = {x[3] for x in st.scelte}
+        righe = []
+        for g in u.rosa:
+            if sm.idoneo(g, scelti):
+                righe.append({**breve(car, g), "scelto": g.id in scelti, "partecipazioni": g.summer,
+                              "proposto": g.id in t.convocati[u.numero]})
+        righe.sort(key=lambda d: (not d["proposto"], -d["stima"], d["id"]))
+        return {**esito, "idonei": righe, "turno_inviti": st.ordine_draft.index(u.numero) + 1,
+                "club": len(L.squadre), "richiesti_massimi": sm.RICHIESTI}
+
+    def gara(casa, ospite, k=None):
+        d = {"casa": club(car, casa), "ospite": club(car, ospite)}
+        if k is not None:
+            p = t.partite[k]
+            d.update(chiave=f"{CHIAVE_SUMMER}{k}", punti=list(p["punti"]), supplementari=p["supplementari"],
+                     dettaglio="dettaglio" in p)
+        return d
+    turni = {}
+    for k, p in enumerate(t.partite):
+        turni.setdefault(p["giornata"], {"nome": nome_turno_summer(p["turno"], p["giornata"]), "gare": []})[
+            "gare"].append(gara(p["casa"], p["ospite"], k))
+    prossimo = sm.prossimo_turno(t)
+    if prossimo is not None:
+        turno, coppie = prossimo
+        mia = next((x for x in coppie if u.numero in x), None)
+        prossimo = {"nome": nome_turno_summer(turno, esito["giocate"] + 1), "gare": [gara(*x) for x in coppie],
+                    "avversario": club(car, next(n for n in mia if n != u.numero)) if mia else None}
+    bilanci = {n: [0, 0, 0] for n in t.convocati}
+    for p in t.partite:
+        if p["turno"] == sm.GIRONE:
+            for n, fatti, subiti in ((p["casa"], *p["punti"]), (p["ospite"], *reversed(p["punti"]))):
+                bilanci[n][0 if fatti > subiti else 1] += 1
+                bilanci[n][2] += fatti - subiti
+    cifre = sorted((i for i, x in t.stat.giocatori.items() if x["partite"] >= min(sm.GARE_MINIME, esito["giocate"])),
+                   key=lambda i: (-sts.per_partita(t.stat.giocatori[i], "valutazione"), i))
+    club_di = {i: n for n, ids in t.convocati.items() for i in ids}
+
+    def con_club(i):
+        return {**riga_summer(car, t, L.giocatori[i]), "squadra": club(car, club_di[i])}
+    return {**esito,
+            "squadra": sorted((riga_summer(car, t, L.giocatori[i]) for i in t.convocati[u.numero]),
+                              key=lambda d: (-d.get("valutazione", -99), -d["stima"], d["id"])),
+            "persi": [{"nome": L.giocatori[i].nome, "club": car.nome(t.invitati[i])} for i in t.richiesti
+                      if t.invitati.get(i) not in (None, u.numero)],
+            "turni": [turni[k] for k in sorted(turni)], "prossimo": prossimo,
+            "classifica": [{"club": club(car, n), "vinte": bilanci[n][0], "perse": bilanci[n][1],
+                            "differenza": bilanci[n][2]} for n in sm.ordina(t)] if t.partite else [],
+            "migliori": [con_club(i) for i in cifre[:MIGLIORI_SUMMER]],
+            "campione": club(car, t.campione), "mvp": con_club(t.mvp) if t.mvp else None,
+            "premi": [con_club(p["id"]) for p in t.premi if p["club"] == u.numero or p["livello"] != sm.NORMALE],
+            "infortuni": [{"id": i, "nome": L.giocatori[i].nome, "descrizione": descrizione,
+                           "stima": list(L.giocatori[i].salute.stima), "fuori": L.giocatori[i].salute.fuori > 0}
+                          for n, i, _, _, descrizione, _ in t.infortuni if n == u.numero]}
+
+
+def summer_liberi(car, pos=None, testo=None, ordine="stima"):
+    """LEG198, LEG203: gli svincolati che accettano un invito, con i filtri degli elenchi."""
+    scelti = ordina(filtra(car, [g for g in car.lega.liberi if sm.invitabile(g)], pos, None, testo), ordine)
+    return {"giocatori": [{**breve(car, g, s=s), "partecipazioni": g.summer} for g, s in scelti[:RIGHE]],
+            "totale": len(scelti)}
 
 
 # ---------------------------------------------------------------- formazione e intesa
@@ -603,10 +740,12 @@ def leggi_indicazioni(uomini=None, ruoli=None, minuti=None):
     return tt.Indicazioni(None if uomini is None else int(uomini), dict(ruoli), {k: int(m) for k, m in minuti.items()})
 
 
-def assenti_rotazione(car, ind):
-    """LEG175: chi l'utente vuole in campo e oggi non c'è: {"partiti": non più in rosa, "fermi": non disponibili}."""
+def assenti_rotazione(car, ind, rosa=None, pronti=None):
+    """LEG175: chi l'utente vuole in campo e oggi non c'è: {"partiti": non più in rosa, "fermi": non disponibili}. rosa e
+    pronti: quelli del club, o i convocati della Summer League."""
     L, u = car.lega, car.u
-    decisi, rosa_ids, pronti = ind.decisi(), {g.id for g in u.rosa}, {g.id for g in sg.disponibili(u, True)}
+    decisi, rosa_ids = ind.decisi(), {g.id for g in (u.rosa if rosa is None else rosa)}
+    pronti = {g.id for g in (sg.disponibili(u, True) if pronti is None else pronti)}
 
     def nomi(ids):
         return [{"id": i, "nome": L.giocatori[i].nome} for i in sorted(ids, key=lambda i: (L.giocatori[i].nome, i))]
@@ -617,21 +756,31 @@ def rotazione(car, quale=tt.TUTTE, prova=False, uomini=None, ruoli=None, minuti=
     """DEC75: la pagina «Rotazione» del club dell'utente. quale: la rotazione di sempre o quella delle partite
     importanti; con prova vale quello che la pagina manda (uomini, ruoli, minuti), altrimenti quello che è salvato. Per
     ogni giocatore della rosa il ruolo e i minuti decisi dall'utente e quelli previsti oggi, con il posto; i previsti
-    mancano se le indicazioni non stanno in piedi (problema). Se la seconda rotazione non c'è ancora, dà la prima."""
+    mancano se le indicazioni non stanno in piedi (problema). Se la seconda rotazione non c'è ancora, dà la prima. Con
+    «summer» (LEG203) quella della Summer League, con i convocati al posto della rosa."""
     L, u = car.lega, car.u
-    if quale not in tt.ROTAZIONI:
+    torneo = L.stagione.summer if quale == sm.SUMMER and L.stagione is not None else None
+    if quale not in tt.ROTAZIONI and (torneo is None or not torneo.confermata):
         raise ValueError(f"Rotazione sconosciuta: {quale}")
+    rosa = u.rosa if torneo is None else [L.giocatori[i] for i in torneo.convocati[u.numero]]
+    pronti = None if torneo is None else sm.sani(torneo, u.numero, L.giocatori)
     if prova:
         ind = leggi_indicazioni(uomini, ruoli, minuti)
+    elif torneo is not None:
+        ind = torneo.indicazioni.get(u.numero) or tt.Indicazioni()
     else:
         ind = u.rotazioni.get(quale, u.rotazioni.get(tt.TUTTE)) or tt.Indicazioni()   # la seconda parte dalla prima
-    assenti = assenti_rotazione(car, ind) if not prova else None
-    rosa_ids = {g.id for g in u.rosa}
+    assenti = assenti_rotazione(car, ind, rosa, pronti) if not prova else None
+    rosa_ids = {g.id for g in rosa}
     if not prova:   # chi non è più in rosa esce dalla pagina: i suoi minuti tornano da dare
         ind = tt.Indicazioni(ind.uomini, {i: r for i, r in ind.ruoli.items() if i in rosa_ids},
                              {i: m for i, m in ind.minuti.items() if i in rosa_ids})
     problema = tt.problema_indicazioni(ind, rosa_ids) if not ind.vuote() else None
-    f = prevista(L, u, tt.IMPORTANTE if quale == tt.IMPORTANTI else tt.NORMALE, ind) if problema is None else None
+    f = None
+    if problema is None and torneo is not None:
+        f = (sm.schiera(u.nome, pronti, sg.tecnico_in_panchina(L, u), L.dati, 1.0, ind),)
+    elif problema is None:
+        f = prevista(L, u, tt.IMPORTANTE if quale == tt.IMPORTANTI else tt.NORMALE, ind)
     previsti = {}
     if f is not None:
         for k, (x, m) in enumerate(zip(f[0].giocatori, tondi([x.minuti for x in f[0].giocatori]))):
@@ -639,15 +788,18 @@ def rotazione(car, quale=tt.TUTTE, prova=False, uomini=None, ruoli=None, minuti=
                 previsti[x.id] = {"previsti": m, "titolare": k < c.IN_CAMPO, "posto": x.posto}
                 if x.posto and c.scarto_posizione(x.posizione, x.secondarie, x.posto) < c.SCARTO_SECONDARIA:
                     previsti[x.id]["fuori_ruolo"] = True
-    stat = statistiche(car)
+    stat = statistiche(car) if torneo is None else torneo.stat
     giocatori = [{**breve(car, g, stat), "cognome": cognome(g.nome), "scelta": ind.ruoli.get(g.id),
-                  "fissati": ind.minuti.get(g.id), **previsti.get(g.id, {})} for g in u.rosa]
+                  "fissati": ind.minuti.get(g.id), **previsti.get(g.id, {})} for g in rosa]
     giocatori.sort(key=lambda d: (not d.get("titolare"), -(d.get("previsti") or 0), -(d["fissati"] or 0),
                                   d["scelta"] == tt.FUORI, -d["stima"], d["id"]))
-    esito = {"quale": quale, "salvate": [k for k in tt.ROTAZIONI if k in u.rotazioni], "uomini": ind.uomini,
+    salvate = [k for k in tt.ROTAZIONI if k in u.rotazioni]
+    if torneo is not None:
+        salvate = [quale] if u.numero in torneo.indicazioni else []
+    esito = {"quale": quale, "salvate": salvate, "uomini": ind.uomini,
              "ruoli": ind.ruoli, "minuti": ind.minuti, "fissati": sum(ind.minuti.values()), "problema": problema,
              "previsti": len(previsti) if f is not None else None, "giocatori": giocatori,
-             "tecnico": tecnico_breve(u.tecnico), "si_puo": car.puo_ruotare(),
+             "tecnico": tecnico_breve(u.tecnico), "si_puo": car.puo_ruotare() if torneo is None else sm.prossimo_turno(torneo) is not None,
              "limiti": {"uomini": list(tt.UOMINI_UTENTE), "minuti": list(tt.MINUTI_UTENTE), "totale": c.MINUTI_SQUADRA,
                         "titolari": c.IN_CAMPO, "rischio": sl.RISCHIO_MINUTI[0]}}
     if assenti is not None:
@@ -1556,8 +1708,12 @@ def partita(car, chiave):
     L = car.lega
     st = L.stagione
     a = st.all_star if st is not None and chiave == CHIAVE_ALL_STAR else None
+    estiva = partita_summer(car, chiave)
     if a is not None and a.gara is not None:
         d, in_campo = {"competizione": "all_star", **a.gara}, squadre_all_star(car, a)
+    elif estiva is not None:
+        d, in_campo = estiva["dettaglio"], [club(car, estiva["casa"]), club(car, estiva["ospite"])]
+        a = None
     else:
         d = st.dettagli.get(chiave) if st is not None else None
         if d is None:
@@ -1588,7 +1744,9 @@ def partita(car, chiave):
     periodi = [60 * c.MINUTI_QUARTO * (i + 1) for i in range(c.QUARTI)]
     for _ in range(d["supplementari"]):
         periodi.append(periodi[-1] + 60 * c.MINUTI_SUPPLEMENTARE)
-    return {"chiave": chiave, "titolo": titolo_gara(chiave, sg.formato(car.lega)), "competizione": d["competizione"],
+    titolo = (titolo_gara(chiave, sg.formato(L)) if estiva is None
+              else f"Summer League · {nome_turno_summer(estiva['turno'], estiva['giornata'])}")
+    return {"chiave": chiave, "titolo": titolo, "competizione": d.get("competizione", sm.SUMMER),
             "periodi": periodi,
             "punti": list(d["punti"]), "parziali": [list(p) for p in d["parziali"]],
             "supplementari": d["supplementari"], "squadre": squadre,
@@ -2396,5 +2554,5 @@ LETTURE = {
     "mercato_cerca": mercato_cerca, "movimenti": movimenti, "contratti": contratti, "stipendi": stipendi,
     "rapporto": rapporto, "statistiche_squadre": statistiche_squadre,
     "albo": albo_lega, "confronto": confronto, "cerca_giocatori": cerca_giocatori, "rotazione": rotazione,
-    "all_star": all_star,
+    "all_star": all_star, "summer": summer, "summer_liberi": summer_liberi,
 }

@@ -67,6 +67,7 @@ class Contesto:
     """Valori della carriera che cambiano nel tempo: tra gli altri il riferimento degli stipendi e il tetto."""
     stagione: int = 1
     passo: int = 0                       # indice del prossimo passo della stagione
+    con_summer: bool = True              # i salvataggi di prima della Summer League hanno un passo in meno (DEC86)
     soglie_tecnici: tuple = (0.0, 0.0, 0.0)
     medie_filosofia: dict = field(default_factory=dict)
     medie_tendenze: dict = field(default_factory=dict)   # posizione → {TNDnnn: media del catalogo} (LEG067)
@@ -184,6 +185,7 @@ class Stagione:
     esiti_scelte: list = field(default_factory=list)  # protette e coppie risolte al draft (LEG162, LEG163)
     scelte: list = field(default_factory=list)
     draft: object = None                              # draft.Draft annuale in corso o finito (DEC31)
+    summer: object = None                             # DEC86: summer.SummerLeague dell'estate
     esonero_utente: int | None = None                 # club che l'utente ha lasciato perché esonerato (LEG042)
     giorno: int = 0                                   # giornate giocate in tutte le competizioni (DEC32)
     dettagli: dict = field(default_factory=dict)      # chiave della gara → dettaglio, solo con l'utente (DEC32)

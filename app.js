@@ -232,6 +232,7 @@ function sottotitolo(s) {
   } else {
     parti.push(s.nome_fase);
     if (FASI_GIORNATA.includes(s.fase) && s.giornate) parti.push(`${s.giornata}/${s.giornate}`);
+    if (s.fase === "summer" && s.summer.confermata) parti.push(`${s.summer.giocate}/${s.summer.totale}`);
   }
   return parti.join(" · ");
 }
@@ -729,6 +730,7 @@ function voceGiocatore(g, destra = null, nota = "") {
     g.osservato && `<span class="etichetta">osservato</span>`,
     g.offerta != null && `<span class="etichetta verde">offerta ${cr(g.offerta)}${g.anni_offerta ? ` per ${stagioni(g.anni_offerta)}` : ""}</span>`,
     g.bird && `<span class="etichetta">diritti Bird</span>`,
+    g.prelazione && `<span class="etichetta verde">hai la prelazione</span>`,
     g.ex && `<span class="etichetta gialla">tuo ex</span>`,
     g.cessione ? `<span class="etichetta rossa">chiede la cessione</span>` : g.umore != null && g.umore < 40 && `<span class="etichetta gialla">scontento</span>`,
     g.potenziale && `<span class="etichetta verde">BOOM ${g.potenziale.boom}%</span><span class="etichetta rossa">BUST ${g.potenziale.bust}%</span>`,
@@ -844,12 +846,14 @@ let richiestaElenco = 0;
 // La ricerca scarta le risposte superate: conta solo l'ultima richiesta
 async function caricaElenco() {
   const mia = ++richiestaElenco;
+  const estate = stato.fase === "summer";   // DEC87: gli svincolati da invitare, con il bottone per metterli in lista
   try {
-    const r = await chiama("elenco", { pos: filtro.pos || null, testo: filtro.testo || null, ordine: filtro.ordine });
+    const richiesta = { pos: filtro.pos || null, testo: filtro.testo || null, ordine: filtro.ordine };
+    const r = await (estate ? chiama("summer_liberi", richiesta) : chiama("elenco", richiesta));
     const el = $("#elenco");
     if (mia !== richiestaElenco || !el) return;
     const svincolati = r.tipo === "svincolati";
-    const righe = r.giocatori.map((g) => voceGiocatore(g, null, svincolati ? ` · chiede ${cr(g.richiesta)} per ${stagioni(g.durata)}` : ""));
+    const righe = r.giocatori.map((g) => estate ? voceConvocato(g, "invitati") : voceGiocatore(g, null, svincolati ? ` · chiede ${cr(g.richiesta)} per ${stagioni(g.durata)}` : ""));
     ultimoElenco = righe.length ? aPezzi(righe) + (r.totale > r.giocatori.length
       ? `<p class="tenue piccolo">I primi ${r.giocatori.length} di ${r.totale}: usa i filtri per gli altri.</p>` : "")
       : `<p class="tenue piccolo">Nessun giocatore.</p>`;
@@ -941,7 +945,7 @@ const VISTE_UFFICIO = {
   prestagione: ufficioStagione, stagione: ufficioStagione, final_eight: ufficioFinalEight, meta: ufficioMeta,
   playoff: ufficioPlayoff, fine_stagione: ufficioFineStagione, esonerato: ufficioEsonerato, fine_carriera: ufficioFineCarriera,
   tecnico: ufficioTecnico, rinnovi: ufficioRinnovi, lotteria: ufficioLotteria, scambi: ufficioScambi,
-  svincolati: ufficioSvincolati, completamento: ufficioCompletamento,
+  svincolati: ufficioSvincolati, completamento: ufficioCompletamento, summer: ufficioSummer,
 };
 
 async function vistaUfficio(v, mio) {
@@ -1579,8 +1583,157 @@ async function ufficioRinnovi() {
     ${cartaRosa(rosa)}${cartaCassa()}`;
 }
 
+// ---------------- DEC86-DEC87: Summer League
+// Prima si scelgono i convocati (i tuoi e la lista degli inviti, dal preferito), poi si gioca una giornata alla volta o
+// tutto insieme. La scelta resta nella pagina finché non la si conferma.
+let sceltaSummer = null;   // {chiave, propri: [id], invitati: [id], nomi: {id: nome}, convocati, massimi}
+
+const numeroInvito = (id) => sceltaSummer.invitati.indexOf(id) + 1;
+function bottoneConvocato(id, lato, nome) {
+  const dentro = sceltaSummer[lato].includes(id);
+  return `<button class="tocca-convocato ${dentro ? "dentro" : ""}" data-azione="summer-tocca" data-lato="${lato}" data-id="${esc(id)}" data-nome="${esc(nome)}"
+    aria-pressed="${dentro}" aria-label="${lato === "propri" ? "Convoca" : "Invita"} ${esc(nome)}">${!dentro ? "+" : lato === "propri" ? "✓" : `${numeroInvito(id)}°`}</button>`;
+}
+
+function voceConvocato(g, lato) {
+  const nota = [g.scelto && "appena scelto al draft", g.partecipazioni && `${g.partecipazioni === 1 ? "una Summer League giocata" : `${g.partecipazioni} Summer League giocate`} su 3`]
+    .filter(Boolean).map((x) => ` · ${x}`).join("");
+  return `<div class="riga-convocato">${voceGiocatore(g, null, nota)}${bottoneConvocato(g.id, lato, g.nome)}</div>`;
+}
+
+function htmlSceltaSummer() {
+  const x = sceltaSummer, posti = x.convocati - x.propri.length;
+  const lista = x.invitati.map((id, i) => `${i + 1}. ${esc(x.nomi[id])}`).join(", ");
+  return `<div class="cifre tre">${cifra("tuoi", x.propri.length)}${cifra("posti per invitati", posti)}${cifra("nella lista", x.invitati.length)}</div>
+    <p class="piccolo">${!posti ? "Con 10 dei tuoi non resta posto per gli invitati."
+    : lista ? `La tua lista: ${lista}.${x.invitati.length < posti ? " Gli altri posti li riempie lo staff." : ""}`
+    : `Se non metti nessuno in lista, ${posti === 1 ? "il posto lo riempie" : `i ${posti} posti li riempie`} lo staff.`}</p>`;
+}
+
+function toccaConvocato(el) {
+  const { id, lato, nome } = el.dataset, x = sceltaSummer;
+  if (x[lato].includes(id)) x[lato] = x[lato].filter((k) => k !== id);
+  else if (lato === "propri" && x.propri.length >= x.convocati) return avviso(`Puoi mandarne al massimo ${x.convocati}`);
+  else if (lato === "invitati" && x.invitati.length >= x.massimi) return avviso(`Nella lista ne stanno al massimo ${x.massimi}`);
+  else {
+    x[lato].push(id);
+    x.nomi[id] = nome;
+  }
+  $("#scelta-summer").innerHTML = htmlSceltaSummer();
+  // i numeri della lista cambiano anche per gli altri: si ridisegnano solo i bottoni, la pagina non si muove
+  document.querySelectorAll('[data-azione="summer-tocca"]').forEach((b) => { b.outerHTML = bottoneConvocato(b.dataset.id, b.dataset.lato, b.dataset.nome); });
+  if ($("#elenco")) ultimoElenco = $("#elenco").innerHTML;
+}
+
+async function confermaConvocati() {
+  const { propri, invitati } = sceltaSummer;
+  if (!(await conferma({ titolo: "Confermare i convocati?", testo: "Partono gli inviti di tutti i club: dopo non si cambia più.", si: "Conferma" }))) return;
+  await azione("convoca_summer", { propri, invitati }, "I club fanno gli inviti…");
+}
+
+function convocatiSummer(d) {
+  const chiave = `${attiva}|${stato.stagione}`;
+  if (!sceltaSummer || sceltaSummer.chiave !== chiave) {
+    sceltaSummer = { chiave, propri: d.idonei.filter((g) => g.proposto).map((g) => g.id), invitati: [], nomi: {}, convocati: d.convocati, massimi: d.richiesti_massimi };
+  }
+  return `<div class="carta in-evidenza"><h2>Summer League: chi mandi?</h2>
+      <p>Un torneo per i giovani e per chi vale poco: chi gioca meglio del suo livello può guadagnare qualche punto di valore o di potenziale.</p>
+      <p class="tenue piccolo">Ne mandi ${d.convocati}. Dei tuoi vanno bene gli under 23, chi ha una stima pubblica sotto 70 e le scelte di questo draft, al massimo tre volte in carriera.
+        Gli infortuni sono possibili, ma con metà del rischio di una partita normale.</p>
+      <div id="scelta-summer">${htmlSceltaSummer()}</div>
+      <div class="bottoni"><button class="bottone" data-azione="summer-conferma">Conferma i convocati</button></div></div>
+    <div class="carta"><h3>I tuoi (${d.idonei.length} possibili)</h3>
+      <p class="tenue piccolo">Tocca + per convocare, ✓ per lasciare a casa.</p>
+      ${d.idonei.length ? `<div class="lista">${d.idonei.map((g) => voceConvocato(g, "propri")).join("")}</div>` : '<p class="tenue piccolo">Nessuno dei tuoi può giocarla: la squadra la fanno gli invitati.</p>'}</div>
+    <div class="carta"><h3>Svincolati da invitare</h3>
+      <p class="tenue piccolo">Mettili in lista dal preferito. I club invitano uno a testa, a giro: tu sei ${ilN(d.turno_inviti)} su ${d.club}. Al tuo turno prendi il primo della lista ancora libero,
+        quindi conviene aggiungere qualche riserva. Accettano gli under 23 e chi ha una stima pubblica sotto 70: se i tuoi osservatori ne vedono di più, può essere un affare. Se poi uno ti piace, nel mercato degli svincolati hai la prelazione: ti basta offrirgli quanto il miglior club.</p></div>
+    ${filtriElenco()}`;
+}
+
+const cifreSummer = (g) => (g.partite ? `${Math.round(g.minuti)} min · ${num(g.punti)} PT · ${num(g.rimbalzi)} RIM · ${num(g.assist)} AST · ${num(g.valutazione)} VAL · ${g.partite} ${g.partite === 1 ? "partita" : "partite"}` : "non ha giocato");
+const TESTI_GIUDIZIO = { benissimo: ["verde", "benissimo per il suo livello"], bene: ["verde", "bene per il suo livello"], male: ["gialla", "sotto il suo livello"] };
+const testoPremio = (p) => `+${p.punti} al ${p.tipo}`;
+
+function voceSummer(g, conClub = false) {
+  const etichette = [g.invitato && !conClub && '<span class="etichetta">invitato</span>',
+    g.giudizio && TESTI_GIUDIZIO[g.giudizio] && `<span class="etichetta ${TESTI_GIUDIZIO[g.giudizio][0]}">${TESTI_GIUDIZIO[g.giudizio][1]}</span>`,
+    g.premio && `<span class="etichetta verde">${testoPremio(g.premio)}</span>`,
+    g.infortunio && `<span class="etichetta rossa">${esc(g.infortunio.descrizione)}</span>`].filter(Boolean).join("");
+  return `<button class="voce ${conClub && g.squadra.numero === stato.club.numero ? "mia" : ""}" data-giocatore="${esc(g.id)}">${posB(g.pos)}
+    <div class="corpo"><div class="nome">${esc(g.nome)} ${fasciaB(g.fascia)}</div>
+      <div class="dett">${conClub ? `${esc(g.squadra.nome)} · ` : ""}${g.eta} anni</div>${g.partite || stato.summer.giocate ? `<div class="dett">${cifreSummer(g)}</div>` : ""}${etichette ? `<div class="etichette">${etichette}</div>` : ""}</div>
+    <div class="valore">${g.min}–${g.max}<small>stima</small></div></button>`;
+}
+
+const cartaSquadraSummer = (d) => `<div class="carta"><h3>La tua squadra</h3>
+  <div class="lista">${d.squadra.map((g) => voceSummer(g)).join("")}</div></div>`;
+
+// La propria partita in cima
+const ordinaMia = (gare) => gare.slice().sort((a, b) => [b.casa.numero, b.ospite.numero].includes(stato.club.numero) - [a.casa.numero, a.ospite.numero].includes(stato.club.numero));
+const cartaTurnoSummer = (t) => `<div class="carta"><h3>${esc(maiuscola(t.nome))}</h3><div class="risultati">${ordinaMia(t.gare).map(rigaRisultato).join("")}</div></div>`;
+
+// Tutta la classifica nella scheda Lega; nell'Ufficio le prime 8 e la tua
+function cartaClassificaSummer(d, tutta = false) {
+  if (!d.classifica.length) return "";
+  const righe = d.classifica.map((r, i) => ({ ...r, posto: i + 1 })).filter((r) => tutta || r.posto <= 8 || r.club.numero === stato.club.numero);
+  return `<div class="carta"><h3>Classifica</h3><table class="tabella"><thead><tr><th></th><th class="sx">Club</th><th>V</th><th>P</th><th>+/−</th></tr></thead><tbody>
+    ${righe.map((r) => `<tr class="${r.club.numero === stato.club.numero ? "mia" : ""} ${r.posto <= 4 ? "z-playoff" : ""}"><td>${r.posto}</td>
+      <td class="sx"><span class="club-riga">${mini(r.club)}<span>${esc(r.club.nome)}</span></span></td><td>${r.vinte}</td><td>${r.perse}</td><td>${segno(r.differenza, 0)}</td></tr>`).join("")}</tbody></table>
+    <p class="tenue piccolo">Le prime 4 vanno in semifinale.</p></div>`;
+}
+
+const cartaMiglioriSummer = (d) => (d.migliori.length ? `<div class="carta"><h3>I migliori del torneo</h3><p class="tenue piccolo">Per valutazione media.</p>
+  <div class="lista">${d.migliori.map((g) => voceSummer(g, true)).join("")}</div></div>` : "");
+
+function esitoSummer(d) {
+  const miei = d.premi.filter((g) => g.squadra.numero === stato.club.numero), altri = d.premi.filter((g) => g.squadra.numero !== stato.club.numero);
+  const fermi = d.infortuni.filter((x) => x.fuori);
+  return `${d.campione ? `<p>Vince <b>${esc(d.campione.nome)}</b>${d.mvp ? `, MVP <button class="link" data-giocatore="${esc(d.mvp.id)}">${esc(d.mvp.nome)}</button> <span class="tenue">(${cifreSummer(d.mvp)})</span>` : ""}.</p>` : ""}
+    <h3>I tuoi premi</h3>${miei.length ? `<div class="lista">${miei.map((g) => voceSummer(g)).join("")}</div>` : '<p class="tenue piccolo">Stavolta nessuno: chi gioca bene ha più probabilità, mai la certezza.</p>'}
+    ${altri.length ? `<h3>I premi grandi degli altri</h3><div class="lista">${altri.map((g) => voceSummer(g, true)).join("")}</div>` : ""}
+    ${fermi.length ? `<p class="t-rossa piccolo">Si ${fermi.length === 1 ? "è fatto" : "sono fatti"} male: ${fermi.map((x) => `${esc(x.nome)} (${esc(x.descrizione)}, da ${x.stima[0]} a ${x.stima[1]} partite)`).join(", ")}.</p>` : ""}`;
+}
+
+async function ufficioSummer() {
+  const d = await chiama("summer");
+  if (!d.confermata) return convocatiSummer(d);
+  const ultimo = d.turni[d.turni.length - 1];
+  if (d.finita) {
+    return `<div class="carta in-evidenza"><h2>Summer League finita</h2>${esitoSummer(d)}
+        <p class="tenue piccolo">Sugli svincolati che hai invitato hai la prelazione: li trovi in cima al mercato, dopo gli scambi.</p>
+        <div class="bottoni"><button class="bottone" data-azione="summer-chiudi">Vai agli scambi</button></div></div>
+      ${cartaSquadraSummer(d)}${cartaTurnoSummer(ultimo)}${cartaMiglioriSummer(d)}${cartaClassificaSummer(d)}`;
+  }
+  const p = d.prossimo, persi = d.persi.map((x) => `${esc(x.nome)} (${esc(x.club)})`).join(", ");
+  return `<div class="carta in-evidenza"><h2>Summer League: ${esc(p.nome)}</h2>
+      ${p.avversario ? `<div class="voce">${mini(p.avversario)}<div class="corpo"><div class="nome">Contro ${esc(p.avversario.nome)}</div><div class="dett">Campo neutro</div></div></div>`
+    : `<p>La tua squadra ${d.giocate >= d.totale - 2 ? "è fuori" : "riposa"}: giocano le altre.</p>`}
+      ${persi && !d.giocate ? `<p class="piccolo">Dalla tua lista sono andati ad altri club: ${persi}.</p>` : ""}
+      <div class="bottoni"><button class="bottone" data-azione="summer-gioca" data-fino="giornata">Gioca ${p.avversario ? "la partita" : "il turno"}</button>
+        <button class="bottone secondario" data-azione="summer-gioca" data-fino="tutto">Simula tutto</button>
+        ${p.avversario || d.giocate < d.totale - 2 ? '<button class="bottone secondario" data-azione="rotazione" data-quale="summer">Chi gioca di più</button>' : ""}</div></div>
+    ${ultimo ? cartaTurnoSummer(ultimo) : ""}${cartaSquadraSummer(d)}${cartaClassificaSummer(d)}`;
+}
+
+// Nel mercato, i tuoi invitati ancora liberi: la prelazione vale solo se gli fai un'offerta
+function cartaInvitatiSummer() {
+  const xs = stato.invitati_summer || [];
+  if (!xs.length) return "";
+  return `<div class="carta in-evidenza"><h3>I tuoi invitati della Summer League</h3>
+    <p class="tenue piccolo">Hai la prelazione: se la tua offerta è almeno pari a quella che sceglierebbero, firmano per te. Senza un'offerta non vale.</p>
+    <div class="lista">${xs.map((g) => {
+    const v = g.svincolato;
+    return `<div class="con-bottoni">${voceSummer(g)}<p class="piccolo scadenza">Chiede circa ${cr(v.richiesta)} a stagione per ${stagioni(v.durata)}.${v.offerta != null ? ` La tua offerta: <b>${cr(v.offerta)} per ${stagioni(v.anni_offerta || v.durata)}</b>.` : ""}</p>
+      <div class="bottoni">${v.offerta != null ? `<button class="bottone piccolo secondario" data-giocatore="${esc(g.id)}">Cambia l'offerta</button>
+        <button class="bottone piccolo secondario" data-azione="ritira-offerta" data-id="${esc(g.id)}">Ritira</button>`
+    : `<button class="bottone piccolo" data-azione="offri-subito" data-id="${esc(g.id)}" data-stipendio="${cr(v.richiesta)}" data-anni="${v.durata}">Offri ${cr(v.richiesta)} per ${stagioni(v.durata)}</button>
+        <button class="bottone piccolo secondario" data-giocatore="${esc(g.id)}">Altra offerta</button>`}</div></div>`;
+  }).join("")}</div></div>`;
+}
+
 function ufficioScambi() {
-  return `<div class="carta in-evidenza"><h2>Scambi d'estate</h2><p>Finito il draft, si apre la finestra degli scambi.</p>
+  return `<div class="carta in-evidenza"><h2>Scambi d'estate</h2><p>Dopo il draft${stato.summer ? " e la Summer League" : ""} si apre la finestra degli scambi.</p>
       <div class="bottoni"><button class="bottone" data-azione="chiudi-scambi">Chiudi gli scambi</button></div></div>${cartaFinestra()}${cartaAnticipati()}${cartaNotizie()}${cartaCassa()}`;
 }
 
@@ -1594,7 +1747,7 @@ function ufficioSvincolati() {
       <div class="cifre">${cifra("monte ingaggi", cr(s.monte))}${cifra("tetto", tettoT(s.tetto))}${cifra("giocatori", s.rosa)}</div>
       <h3>Le tue offerte</h3>${tratt}
       <div class="bottoni"><button class="bottone" data-azione="chiudi-mercato">Chiudi il mercato</button></div></div>
-    ${cartaTuoiScaduti()}${cartaAnticipati()}${filtriElenco("Svincolati")}${cartaNotizie()}`;
+    ${cartaInvitatiSummer()}${cartaTuoiScaduti()}${cartaAnticipati()}${filtriElenco("Svincolati")}${cartaNotizie()}`;
 }
 
 // DEC53: chi ha appena finito il contratto con te, con l'offerta pronta a quello che chiede secondo le tue stime
@@ -2007,7 +2160,7 @@ function cartaOfferteOggi(g) {
   const o = g.offerte_oggi;
   if (!o) return "";
   const righe = o.offerte.map((r, i) => {
-    const etichette = [i === 0 && '<span class="etichetta verde">la preferita</span>', r.tua && '<span class="etichetta">la tua</span>',
+    const etichette = [i === 0 && `<span class="etichetta verde">${r.prelazione ? "ha la prelazione e pareggia" : "la preferita"}</span>`, r.tua && '<span class="etichetta">la tua</span>',
       r.ex && '<span class="etichetta">il suo club di prima</span>'].filter(Boolean).join("");
     return `<div class="voce ${r.tua ? "mia" : ""}">${mini(r.club)}<div class="corpo"><div class="nome">${esc(r.club.nome)}</div>
       <div class="dett">${RUOLI_OFFERTA[r.ruolo]}${r.taglio ? ` · taglierebbe ${esc(r.taglio)}` : ""}</div>
@@ -2570,7 +2723,8 @@ function barraRotazione() {
 
 function htmlRotazione() {
   const d = rot.dati, [da, a] = d.limiti.uomini;
-  const schede = `<div class="chips livelli" role="tablist">${SC().rotazioni.map((k) => `<button class="chip ${k === rot.quale ? "attiva" : ""}" role="tab"
+  const estate = rot.quale === "summer";   // DEC87
+  const schede = estate ? "" : `<div class="chips livelli" role="tablist">${SC().rotazioni.map((k) => `<button class="chip ${k === rot.quale ? "attiva" : ""}" role="tab"
     aria-selected="${k === rot.quale}" data-azione="rot-quale" data-quale="${k}">${NOMI_ROTAZIONI[k]}</button>`).join("")}</div>`;
   if (rot.quale === "importanti" && !d.salvate.includes("importanti") && !rot.seconda) {
     return `${schede}<div class="carta"><h3>Una rotazione a parte?</h3>
@@ -2581,7 +2735,7 @@ function htmlRotazione() {
   const righe = rot.ordine.map((id) => perId[id]).filter(Boolean).map(rigaRotazione).join("");
   const uomini = rot.uomini ?? d.previsti;
   return `${schede}
-    <p class="tenue piccolo">${rot.quale === "tutte" ? `Vale ${d.salvate.includes("importanti") ? "nelle partite poco importanti e normali" : "sempre"}. Qui la vedi in una partita normale.` : "Vale nelle partite importanti e decisive, playoff compresi. Qui la vedi in una partita importante."}
+    <p class="tenue piccolo">${estate ? "Vale nelle partite di Summer League che restano. Il premio possono averlo solo quelli che ne giocano almeno 3." : rot.quale === "tutte" ? `Vale ${d.salvate.includes("importanti") ? "nelle partite poco importanti e normali" : "sempre"}. Qui la vedi in una partita normale.` : "Vale nelle partite importanti e decisive, playoff compresi. Qui la vedi in una partita importante."}
       I minuti che fissi tu restano quelli; sugli altri il tecnico si regola secondo la partita.
       ${rot.quale === "importanti" && !rot.seconda ? '<button class="link piccolo" data-azione="rot-togli">Togli la seconda rotazione</button>' : ""}</p>
     ${avvisiRotazione()}
@@ -3638,6 +3792,13 @@ const SEZIONI_LEGA_F = {
     return testa + cartaBracket(fe.bracket) + turniTabellone(fe.nomi, fe.turni).join("");
   },
   // DEC76: i 24 convocati, poi le due squadre dei capitani con il risultato
+  // DEC87: il torneo dell'estate, finché non comincia la stagione nuova
+  async summer() {
+    const d = await chiama("summer");
+    if (!d.confermata) return '<div class="carta"><p>I club stanno scegliendo i convocati: si comincia dall\'Ufficio.</p></div>';
+    return `${d.finita ? `<div class="carta in-evidenza"><h3>Summer League</h3>${esitoSummer(d)}</div>` : ""}${cartaClassificaSummer(d, true)}${cartaMiglioriSummer(d)}${cartaSquadraSummer(d)}
+      ${d.turni.slice().reverse().map(cartaTurnoSummer).join("")}`;
+  },
   async all_star() {
     const a = await chiama("all_star");
     const quando = `${dataLunga(a.data)}, dopo la ${COPPA()}`;
@@ -3760,9 +3921,11 @@ const SEZIONI_LEGA_F = {
 };
 
 async function vistaLega(v, mio) {
+  if (sezioneLega === "summer" && !stato.summer) sezioneLega = "classifica";
+  const sezioni = stato.summer ? [["summer", "Summer League"], ...SEZIONI_LEGA] : SEZIONI_LEGA;
   const corpo = await SEZIONI_LEGA_F[sezioneLega]();
   if (mio !== giro) return;
-  v.innerHTML = chipsSezioni(SEZIONI_LEGA.map(([k, n]) => [k, k === "final_eight" ? COPPA() : n]), sezioneLega, "sezione-lega") + corpo;
+  v.innerHTML = chipsSezioni(sezioni.map(([k, n]) => [k, k === "final_eight" ? COPPA() : n]), sezioneLega, "sezione-lega") + corpo;
   centraBracket(v);
 }
 
@@ -4154,6 +4317,10 @@ const AZIONI_PAGINA = {
   "rifiuta-proposta": (el) => azione("rifiuta_proposta", { indice: Number(el.dataset.indice) }, null),
   "accetta-contro": (el) => accettaScambio("accetta_controproposta", { club: Number(el.dataset.club) }, "Accettare la controproposta?"),
   "rifiuta-contro": rifiutaContro,
+  "summer-tocca": toccaConvocato,
+  "summer-conferma": confermaConvocati,
+  "summer-gioca": (el) => azione("gioca_summer", { fino: el.dataset.fino }, "Si gioca la Summer League…"),
+  "summer-chiudi": () => azione("chiudi_summer", {}, "Si apre il mercato degli scambi…"),
   "chiudi-scambi": () => azione("chiudi_scambi"),
   offri: (el) => offriSvincolato(el.dataset.id, $("#offerta").value.trim(), Number($("#offerta-anni").value)),
   "ritira-offerta": (el) => fatto("ritira_offerta", { id: el.dataset.id }, "Offerta ritirata"),

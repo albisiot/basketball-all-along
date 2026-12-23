@@ -23,6 +23,7 @@ from datetime import timedelta
 
 import albo
 import all_star as asg
+import summer as sm
 import allenamento as al
 import calendario as cal
 import cassa as cs
@@ -1093,7 +1094,7 @@ def momento_mercato(lega):
     prossimo = NOMI_PASSI[lega.contesto.passo]
     if prossimo == "ritorno":
         return "meta"
-    if prossimo in ("draft", "scambi", "svincolati", "completamento"):
+    if prossimo in ("draft", "summer_league", "scambi", "svincolati", "completamento"):
         return "estate"
     return None
 
@@ -1209,7 +1210,7 @@ def controlla_massimo(lega, g, stipendio):
 
 
 def offri(lega, s, gid, stipendio, anni=None):
-    """LEG088, DEC41: offerta dell'utente a uno svincolato per la sessione del mercato (passo 18), per anni stagioni:
+    """LEG088, DEC41: offerta dell'utente a uno svincolato per la sessione del mercato (passo 19), per anni stagioni:
     da 1 al massimo per la sua età (None = la durata di mercato)."""
     g = lega.giocatori.get(gid)
     if g is None or g.squadra is not None or g not in lega.liberi:
@@ -2212,23 +2213,144 @@ def draft_annuale(lega):
     allinea_intesa(lega, estate=True)
 
 
+def caso_summer(lega):
+    """DEC86: il caso di ogni turno del torneo viene dal seme della carriera, dalla stagione e dalle partite già
+    giocate: giocarlo un turno alla volta o tutto insieme è lo stesso."""
+    st = lega.stagione
+    giocate = len(st.summer.partite) if st.summer is not None else -1
+    return random.Random(f"{lega.seme}|summer|{st.numero}|{giocate}")
+
+
+def apri_summer(lega):
+    """17. Summer League (LEG198), una volta sola: chi manda ogni club tra i suoi, come sceglie il computer, e le
+    giornate. Gli inviti si fanno dopo (convoca_summer), così l'utente può cambiare i suoi (LEG203)."""
+    st = lega.stagione
+    if st.summer is None:
+        for g in lega.giocatori.values():
+            g.prelazione = None
+        scelti = {x[3] for x in st.scelte}
+        ordine = [lega.per_numero[k] for k in st.ordine_draft]
+        convocati = {s.numero: [g.id for g in sm.propri(s, scelti)] for s in ordine}
+        st.summer = sm.SummerLeague(convocati)
+        st.summer.turni = sm.accoppia(sorted(convocati), caso_summer(lega))
+    return st.summer
+
+
+def convoca_summer(lega, propri=None, richiesti=()):
+    """LEG198, LEG203: gli inviti di tutti i club, a giro nell'ordine del draft; poi i convocati non cambiano più.
+    propri: chi manda l'utente tra i suoi (None = quelli proposti); richiesti: gli svincolati che vuole, dal preferito."""
+    t, u = apri_summer(lega), lega.utente
+    if t.confermata:
+        raise ValueError("I convocati sono già confermati")
+    propri = t.convocati[u.numero] if propri is None and u is not None else list(propri or ())
+    richiesti = list(richiesti)
+    if u is not None:
+        scelti, rosa = {x[3] for x in lega.stagione.scelte}, {g.id for g in u.rosa}
+        liberi = {g.id for g in lega.liberi}
+        if len(set(propri)) < len(propri) or len(set(richiesti)) < len(richiesti):
+            raise ValueError("C'è un giocatore scelto due volte")
+        if len(propri) > sm.CONVOCATI:
+            raise ValueError(f"I convocati sono al massimo {sm.CONVOCATI}")
+        if len(richiesti) > sm.RICHIESTI:
+            raise ValueError(f"Nella lista degli inviti stanno al massimo {sm.RICHIESTI} giocatori")
+        for i in propri:
+            if i not in rosa or not sm.idoneo(lega.giocatori[i], scelti):
+                raise ValueError(f"{lega.giocatori[i].nome} non può giocare la Summer League per te")
+        for i in richiesti:
+            if i not in liberi or not sm.invitabile(lega.giocatori[i]):
+                raise ValueError(f"{lega.giocatori[i].nome} non accetta un invito")
+        t.convocati[u.numero] = propri
+        t.richiesti = richiesti
+    t.invitati = sm.invita(t.convocati, lega.liberi, lega.giocatori, {u.numero: richiesti} if u is not None else None)
+    t.confermata = True
+    return t
+
+
+def scegli_rotazione_summer(lega, indicazioni):
+    """LEG203: chi gioca di più nella Summer League, con le regole della rotazione dell'utente (LEG174); vale dalla
+    prossima partita. Vuota decide il tecnico."""
+    t, n = lega.stagione.summer, lega.utente.numero
+    if t is None or not t.confermata or sm.prossimo_turno(t) is None:
+        raise ValueError("Ora non ci sono partite di Summer League da preparare")
+    if indicazioni.vuote():
+        t.indicazioni.pop(n, None)
+        return
+    problema = tt.problema_indicazioni(indicazioni, set(t.convocati[n]))
+    if problema:
+        raise ValueError(problema)
+    t.indicazioni[n] = indicazioni
+
+
+def turno_summer(lega):
+    """LEG199: gioca il prossimo turno della Summer League con il motore. Nelle carriere con l'utente tiene il dettaglio
+    di ogni partita, con cronaca e andamento solo per le sue e per la finale."""
+    t = apri_summer(lega)
+    if not t.confermata:
+        convoca_summer(lega)
+    panchine = {s.numero: (s.nome, tecnico_in_panchina(lega, s), sl.prevenzione(preparazione(lega, s)),
+                           sf.valore(s, sf.MEDICO, "riabilitazione"), sf.valore(s, sf.MEDICO, "diagnosi"))
+                for s in lega.squadre}
+    esiti = sm.gioca_turno(t, lega.giocatori, panchine, lega.dati, caso_summer(lega))
+    if lega.utente is not None:
+        for p, esito in zip(t.partite[-len(esiti):], esiti):
+            p["dettaglio"] = d = dettaglio(esito)
+            if lega.utente.numero not in (p["casa"], p["ospite"]) and p["turno"] != sm.ULTIMI_TURNI[1]:
+                d["cronaca"] = d["andamento"] = None
+    return esiti
+
+
+def chiudi_summer(lega):
+    """LEG200-LEG202: MVP, rendimenti, premi, partecipazioni e prelazioni sugli invitati."""
+    t = lega.stagione.summer
+    if t.finita:
+        return
+    rnd = caso_summer(lega)
+    if lega.regole.motore:
+        t.mvp = sm.migliore(t)
+        t.rendimenti = sm.calcola_rendimenti(t.stat, lega.giocatori)
+        presenti = list(t.stat.giocatori)
+    else:   # senza motore niente partite: il rendimento è casuale, come in LEG017
+        presenti = [i for ids in t.convocati.values() for i in ids]
+        t.rendimenti = {i: max(-sm.RENDIMENTO_MASSIMO, min(sm.RENDIMENTO_MASSIMO, rnd.gauss(0, 1))) for i in presenti}
+    club_di = {i: n for n, ids in t.convocati.items() for i in ids}
+    t.premi = [{"id": i, "club": club_di[i], "tipo": tipo, "livello": livello, "punti": punti} for
+               i, tipo, livello, punti in sm.assegna_premi(t.rendimenti, lega.giocatori, len(lega.squadre), rnd)]
+    for i in presenti:
+        lega.giocatori[i].summer += 1
+    for i, numero in t.invitati.items():
+        lega.giocatori[i].prelazione = numero
+    t.finita = True
+
+
+def summer_league(lega):
+    """17. La Summer League per intero (DEC86), o quello che ne resta."""
+    t = apri_summer(lega)
+    if not t.confermata:
+        convoca_summer(lega)
+    while lega.regole.motore and sm.prossimo_turno(t) is not None:
+        turno_summer(lega)
+    chiudi_summer(lega)
+
+
 def scambi(lega):
-    """17. Finestra estiva di scambi (LEG092-LEG095), che si chiude con il mercato degli svincolati."""
+    """18. Finestra estiva di scambi (LEG092-LEG095), che si chiude con il mercato degli svincolati."""
     apri_finestra(lega, meta=False)
 
 
 def svincolati(lega):
-    """18. Chiusura della finestra di scambi, mercato degli svincolati con le offerte dell'utente e i tagli del
+    """19. Chiusura della finestra di scambi, mercato degli svincolati con le offerte dell'utente e i tagli del
     computer (LEG088-LEG089)."""
     chiudi_finestra(lega)
     cx = lega.contesto
     lega.liberi = mc.svincolati(lega.squadre, lega.liberi, lega.regole.tetto, cx.tetto, cx.riferimento, lega.rnd,
                                 lega.stagione.conteggi)
+    for g in lega.giocatori.values():   # LEG202: la prelazione vale solo in questa sessione
+        g.prelazione = None
     allinea_intesa(lega, estate=True)
 
 
 def completamento(lega):
-    """19. Tagli sopra i 15 e completamento delle rose (LEG025-LEG026), piani che non valgono più tolti (LEG076),
+    """20. Tagli sopra i 15 e completamento delle rose (LEG025-LEG026), piani che non valgono più tolti (LEG076),
     riassunto, poi la stagione dopo."""
     st = lega.stagione
     ordine = [lega.per_numero[k] for k in st.ordine_draft]
@@ -2263,6 +2385,7 @@ PASSI = (
     ("staff", staff),
     ("contratti", contratti),
     ("draft", draft_annuale),
+    ("summer_league", summer_league),
     ("scambi", scambi),
     ("svincolati", svincolati),
     ("completamento", completamento),

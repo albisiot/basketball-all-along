@@ -112,6 +112,11 @@ class Giocatore:
     cessione: bool = False        # ha chiesto la cessione (LEG152)
     giornate_scontento: int = 0   # giornate di fila sotto 32 (LEG152)
     cause: tuple = ()             # le cause dell'ultimo bersaglio: minuti, risultati, contratto, tecnico
+    # DEC86: Summer League
+    summer: int = 0               # partecipazioni (LEG198)
+    premio_summer: bool = False   # ha già avuto un premio medio o raro (LEG201)
+    prelazione: int | None = None   # club che lo ha invitato e quest'estate può pareggiare le offerte (LEG202)
+    spinta: float = 0.0           # di quanto i premi hanno alzato la forbice del potenziale sopra il picco (LEG201)
     somma_dal: object = None      # LEG170: giorno (LEG156) da cui negli scambi il suo stipendio si somma agli altri
 
     @property
@@ -158,6 +163,21 @@ class Giocatore:
         posizione sulla somma dei pesi)."""
         self.allenate[area] = self.allenate.get(area, 0.0) + punti
         self.guadagno += punti * quota
+
+    def migliora(self, punti):
+        """LEG201: premio al valore: consuma prima la crescita che manca, il resto alza il picco (e con lui la forbice
+        del potenziale)."""
+        anticipo = min(punti, self.deficit)
+        self.deficit -= anticipo
+        self.picco += punti - anticipo
+        if self.potenziale is not None:
+            self.potenziale = tuple(x + punti - anticipo for x in self.potenziale)
+
+    def alza_potenziale(self, punti):
+        """LEG201: premio al potenziale: salgono insieme il minimo, il massimo e il traguardo nascosto."""
+        self.potenziale = tuple(x + punti for x in self.potenziale)
+        self.destino += punti
+        self.spinta += punti
 
     def impara(self, posizione):
         """LEG076: la posizione imparata con un piano diventa secondaria."""
@@ -282,7 +302,7 @@ def sviluppa(g, minutaggio, rendimento, per_crescita, rnd):
         spinta = MINUTAGGIO_CRESCITA[minutaggio] * max(0.0, 1 + PESO_RENDIMENTO * rendimento) * per_crescita
         g.destino += (PASSO_DESTINO * larghezza * (spinta - RIFERIMENTO_DESTINO)
                       + rnd.gauss(0, CASO_DESTINO * larghezza))
-        g.destino = max(-larghezza / 2, min(larghezza / 2, g.destino))
+        g.destino = max(g.spinta - larghezza / 2, min(g.spinta + larghezza / 2, g.destino))   # LEG201: la spinta
     if g.eta <= ULTIMA_ETA_CRESCITA:
         g.sviluppo += max(-PASSO_SVILUPPO, min(PASSO_SVILUPPO, g.destino - g.sviluppo))
 
