@@ -6,7 +6,7 @@
 // Le tre righe seguenti le scrive strumenti/crea_pwa.py (DEC16): non vanno cambiate a mano.
 const PYODIDE = "314.0.8";
 const LOCALI = ["./", "index.html", "app.js", "style.css", "worker.js", "manifest.webmanifest", "icons/apple-touch-icon.png", "icons/icon-192.png", "icons/icon-512.png", "icons/icon-maskable.png", "dati/pacchetto.bin", "py/avvio.py", "py/albo.py", "py/all_star.py", "py/allenamento.py", "py/calendario.py", "py/cassa.py", "py/club.py", "py/conoscenza.py", "py/contratti.py", "py/costanti.py", "py/direttore.py", "py/draft.py", "py/formazione.py", "py/giocatori.py", "py/gioco.py", "py/intesa.py", "py/inventati.py", "py/lega.py", "py/mercato.py", "py/nomi.py", "py/partita.py", "py/presidente.py", "py/salute.py", "py/scambi.py", "py/spogliatoio.py", "py/staff.py", "py/stagione.py", "py/statistiche.py", "py/summer.py", "py/tattica.py", "py/tecnici.py", "py/umore.py", "py/viste.py"];
-const VERSIONE = "13911d66d86e";
+const VERSIONE = "07718eea6595";
 
 const CACHE = "baa-" + VERSIONE;
 const CACHE_PYODIDE = "baa-pyodide-v" + PYODIDE;   // separata: non si riscarica a ogni versione del gioco

@@ -11,15 +11,28 @@ Forme dei dati:
 - record di gara: voce → [(valore, id, club, avversario, competizione, stagione, giorno)], i migliori POSTI;
   per le squadre (valore, club, avversario, competizione, stagione, giorno, punti fatti, punti subiti).
 """
+import statistics
+
 import statistiche as sts
 
 POSTI = 10                    # record per voce
-VOCI_GARA = ("punti", "rimbalzi", "assist", "recuperi", "stoppate", "t3f", "valutazione")
-VOCI_SQUADRA = ("punti_squadra", "scarto")
-VOCI_MEDIE = ("punti", "rimbalzi", "assist", "recuperi", "stoppate", "valutazione")
-VOCI_TOTALI = ("partite", "punti", "rimbalzi", "assist", "recuperi", "stoppate", "valutazione")
-VOCI_CARRIERA = ("partite", "partenze") + sts.VOCI + sts.CONTEGGI     # come viste.VOCI_CARRIERA
+VOCI_GARA = ("punti", "rimbalzi", "assist", "recuperi", "stoppate", "t3f", "valutazione", "canestri", "tlf",
+             "rimbalzi_offensivi", "rimbalzi_difensivi", "piu_meno", "minuti", "palle_perse")
+VOCI_SQUADRA = ("punti_squadra", "scarto", "punti_due")
+VOCI_MEDIE = ("punti", "rimbalzi", "assist", "recuperi", "stoppate", "valutazione", "t3f", "rimbalzi_offensivi",
+              "rimbalzi_difensivi", "minuti", *sts.PERCENTUALI)
+VOCI_TOTALI = ("partite", "minuti", "punti", "rimbalzi", "assist", "recuperi", "stoppate", "valutazione",
+               *sts.CONTEGGI, *sts.CONTEGGI_PUNTI, "canestri", "t3f", "tlf", "rimbalzi_offensivi",
+               "rimbalzi_difensivi", "palle_perse", "falli")
+VOCI_PALMARES = ("titoli", "coppe", "mvp", "mvp_finali", "quintetto", "quintetto_2", "quintetto_difensivo", "all_star",
+                 "marcatore", "difensore", "sesto_uomo", "mvp_final_eight", "mvp_all_star", "mese", "settimana")
+# righe delle stagioni passate; le voci nuove vanno in coda, così le righe salvate prima si leggono ancora
+VOCI_CARRIERA = ("partite", "partenze") + sts.VOCI + sts.CONTEGGI + sts.CONTEGGI_PUNTI
+INDICI = {v: i for i, v in enumerate(VOCI_CARRIERA)}
+SOMME = {"rimbalzi": ("rimbalzi_offensivi", "rimbalzi_difensivi"), "canestri": ("t2f", "t3f")}
+REGULAR, PLAYOFF = 2, 3       # posto delle due righe in una stagione
 QUOTA_STAGIONE = 0.6          # medie di una stagione: almeno il 60% delle partite di chi ne ha giocate di più
+STAGIONI_MEDIE = 3            # LEG204: medie di carriera: il minimo cresce fino a quello di 3 stagioni
 
 # LEG154: Hall of Fame della lega. Punteggio di carriera nella lega = premi + titoli + valutazione totale/1000
 PUNTI_PREMI = {"mvp": 8, "mvp_finali": 5, "quintetto": 3, "difensore": 3, "marcatore": 2, "mvp_final_eight": 2,
@@ -56,11 +69,15 @@ def registra_gara(massimi, stagione, giorno, competizione, casa, ospite, punti, 
         if fatti > subiti:
             aggiungi(massimi.setdefault("scarto", []),
                      (fatti - subiti, club, altro, competizione, stagione, giorno, fatti, subiti))
+            aggiungi(massimi.setdefault("punti_due", []),
+                     (fatti + subiti, club, altro, competizione, stagione, giorno, fatti, subiti))
         for gid, r in tabellini[lato].items():
             if r["minuti"] <= 0:
                 continue
             for voce in VOCI_GARA:
-                v = r["rimbalzi_offensivi"] + r["rimbalzi_difensivi"] if voce == "rimbalzi" else r[voce]
+                v = sum(r[k] for k in SOMME.get(voce, (voce,)))
+                if voce == "minuti":
+                    v = round(v)
                 aggiungi(massimi.setdefault(voce, []), (v, gid, club, altro, competizione, stagione, giorno))
 
 
@@ -78,19 +95,45 @@ def unisci(albo, massimi):
 # ---------------------------------------------------------------- record di stagione e di carriera
 
 def _voce(t, voce):
-    """Il totale di voce in una riga delle statistiche delle stagioni passate (rimbalzi = offensivi + difensivi)."""
-    if voce == "rimbalzi":
-        return t[VOCI_CARRIERA.index("rimbalzi_offensivi")] + t[VOCI_CARRIERA.index("rimbalzi_difensivi")]
-    return t[VOCI_CARRIERA.index(voce)]
+    """Il totale di voce in una riga delle statistiche delle stagioni passate (rimbalzi = offensivi + difensivi,
+    canestri = da due + da tre); zero se la riga è stata salvata prima che la voce ci fosse."""
+    return sum(t[i] for i in (INDICI[k] for k in SOMME.get(voce, (voce,))) if i < len(t))
+
+
+def _somma(righe):
+    """Una riga con le somme di più righe, lunga come VOCI_CARRIERA."""
+    esito = [0] * len(VOCI_CARRIERA)
+    for t in righe:
+        for i, v in enumerate(t):
+            esito[i] += v
+    return esito
+
+
+def _media(t, voce, partite_minime):
+    """La media a partita o, per le percentuali (LEG185), la quota in centesimi; None se ha segnato meno di quello che
+    serve in partite_minime partite."""
+    if voce not in sts.PERCENTUALI:
+        return _voce(t, voce) / t[0]
+    segnati, tentati, minimo = sts.PERCENTUALI[voce]
+    f, n = sum(_voce(t, k) for k in segnati), sum(_voce(t, k) for k in tentati)
+    if not n or f < minimo * partite_minime:
+        return None
+    return 100.0 * (_voce(t, "punti") / (2 * (n + sts.PESO_LIBERI * _voce(t, "tlt"))) if voce == "ts" else f / n)
+
+
+def _partite_stagione(carriere):
+    """Le partite di chi ne ha giocate di più, stagione per stagione."""
+    massime = {}
+    for righe in carriere.values():
+        for r in righe:
+            massime[r[0]] = max(massime.get(r[0], 0), r[REGULAR][0])
+    return massime
 
 
 def medie_stagione(carriere):
     """Record di stagione: le migliori medie a partita di regular season, voce → [(media, id, stagione, club,
     partite)], tra chi ha giocato almeno il 60% delle partite di chi ne ha giocate di più in quella stagione."""
-    massime = {}
-    for righe in carriere.values():
-        for stagione, _, regular, _ in righe:
-            massime[stagione] = max(massime.get(stagione, 0), regular[0])
+    massime = _partite_stagione(carriere)
     esito = {voce: [] for voce in VOCI_MEDIE}
     for gid, righe in carriere.items():
         for stagione, club, regular, _ in righe:
@@ -98,8 +141,20 @@ def medie_stagione(carriere):
             if partite <= 0 or partite < QUOTA_STAGIONE * massime[stagione]:
                 continue
             for voce in VOCI_MEDIE:
-                esito[voce].append((_voce(regular, voce) / partite, gid, stagione, club, partite))
+                v = _media(regular, voce, massime[stagione])
+                if v is not None:
+                    esito[voce].append((v, gid, stagione, club, partite))
     return {voce: sorted(x, key=lambda r: (-r[0], r[2], r[1]))[:POSTI] for voce, x in esito.items()}
+
+
+def totali_stagione(carriere):
+    """DEC88: i totali più alti in una regular season, voce → [(totale, id, stagione, club, partite)]."""
+    righe = [(r[REGULAR], gid, r[0], r[1]) for gid, elenco in carriere.items() for r in elenco]
+    esito = {}
+    for voce in VOCI_TOTALI:
+        tutti = ((_voce(t, voce), gid, stagione, club, t[0]) for t, gid, stagione, club in righe)
+        esito[voce] = sorted((x for x in tutti if x[0] > 0), key=lambda r: (-r[0], r[2], r[1]))[:POSTI]
+    return esito
 
 
 def totali(righe):
@@ -109,11 +164,26 @@ def totali(righe):
     return esito
 
 
-def totali_carriera(carriere):
-    """Record di carriera nella lega: voce → [(totale, id)], i migliori POSTI."""
-    tutti = {gid: totali(righe) for gid, righe in carriere.items()}
-    return {voce: sorted(((t[voce], gid) for gid, t in tutti.items() if t[voce] > 0),
+def totali_carriera(carriere, quale=REGULAR):
+    """Record di carriera nella lega, in regular season o nei playoff: voce → [(totale, id, partite)], i migliori
+    POSTI."""
+    tutti = [(gid, _somma(r[quale] for r in righe if r[quale])) for gid, righe in carriere.items()]
+    return {voce: sorted(((v, gid, t[0]) for gid, t in tutti if (v := _voce(t, voce)) > 0),
                          key=lambda r: (-r[0], r[1]))[:POSTI] for voce in VOCI_TOTALI}
+
+
+def medie_carriera(carriere):
+    """LEG204: le migliori medie di carriera in regular season: voce → [(media, id, partite)]. Serve almeno il 60%
+    delle partite di 3 stagioni piene (di quelle finite, se sono meno); per le percentuali i canestri di LEG185 in 3
+    stagioni."""
+    massime = _partite_stagione(carriere)
+    if not massime:
+        return {voce: [] for voce in VOCI_MEDIE}
+    piene = statistics.fmean(massime.values()) * min(STAGIONI_MEDIE, len(massime))
+    tutti = [(gid, _somma(r[REGULAR] for r in righe)) for gid, righe in carriere.items()]
+    tutti = [(gid, t) for gid, t in tutti if t[0] and t[0] >= QUOTA_STAGIONE * piene]
+    return {voce: sorted(((v, gid, t[0]) for gid, t in tutti if (v := _media(t, voce, piene)) is not None),
+                         key=lambda r: (-r[0], r[1]))[:POSTI] for voce in VOCI_MEDIE}
 
 
 def palmares(storia):

@@ -57,14 +57,11 @@ SIMILI_VICINI = 40            # LEG099: «Simile a» sceglie tra i 40 giocatori 
 PREFISSO_NBA = "N-"           # DEC67: «Simile a» solo tra chi ha giocato nella NBA (id N-<ID NBA>, SPECIFICA, sezione 1)
 VOCI_LEADER = {"punti": ("punti",), "rimbalzi": ("rimbalzi_offensivi", "rimbalzi_difensivi"), "assist": ("assist",),
                "recuperi": ("recuperi",), "stoppate": ("stoppate",), "valutazione": ("valutazione",)}
-# DEC81, LEG185: percentuali: (segnati, tentati, quanti segnati servono per ogni gara della squadra). Nella NBA servono
-# 300 canestri, 82 triple o 125 liberi segnati in 82 partite
-PERCENTUALI = {"tiri_pct": (("t2f", "t3f"), ("t2t", "t3t"), 300 / 82), "3p": (("t3f",), ("t3t",), 1.0),
-               "tl": (("tlf",), ("tlt",), 125 / 82), "ts": (("t2f", "t3f"), ("t2t", "t3t"), 300 / 82)}
+PERCENTUALI = sts.PERCENTUALI     # LEG185
 VOCI_CLASSIFICHE = ("punti", "rimbalzi", "assist", "recuperi", "stoppate", "valutazione", "triple", *PERCENTUALI,
                     *sts.CONTEGGI)
 # LEG171: statistiche avanzate. Un tiro libero vale 0,44 possessi, come nelle statistiche NBA
-PESO_LIBERI = 0.44
+PESO_LIBERI = sts.PESO_LIBERI
 VOCI_PER36 = ("punti", "rimbalzi", "assist")
 # LEG098: rapporto dell'analista
 RAPPORTO = 5                  # giocatori segnalati
@@ -80,7 +77,7 @@ FASI_INIZIALI = ("tecnico_iniziale", "staff_iniziale", "draft_iniziale")   # pri
 FASI_MERCATO = ("svincolati", "completamento")
 FASI_PROMESSE = ("stagione", "final_eight", "meta")   # promesse e giornalisti (LEG190, LEG191)
 FASI_STAGIONE = ("prestagione", "stagione", "final_eight", "meta", "playoff")   # come gioco.FASI_STAGIONE
-VOCI_CARRIERA = ("partite", "partenze") + sts.VOCI + sts.CONTEGGI   # righe delle stagioni passate (gioco.Carriera.carriere)
+VOCI_CARRIERA = albo.VOCI_CARRIERA   # righe delle stagioni passate (gioco.Carriera.carriere)
 NOMI_PREMI = {"mvp": "MVP", "marcatore": "Miglior marcatore", "difensore": "Difensore dell'anno",
               "matricola": "Matricola dell'anno", "sesto_uomo": "Sesto uomo", "migliorato": "Giocatore più migliorato",
               "quintetto": "Quintetto ideale", "quintetto_2": "Secondo quintetto",
@@ -1966,9 +1963,24 @@ def notizie(car):
 
 # ---------------------------------------------------------------- albo della lega (DEC43)
 
+def carriere_e_oggi(car):
+    """DEC88: le righe delle stagioni finite con, in coda, quella in corso (se non è già archiviata)."""
+    st = car.lega.stagione
+    regular = st.statistiche.get(sg.REGULAR) if st is not None else None
+    if regular is None or any(r[0] == st.numero for righe in car.carriere.values() for r in righe):
+        return car.carriere
+    playoff = st.statistiche.get(sg.PLAYOFF)
+    esito = dict(car.carriere)
+    for gid, x in regular.giocatori.items():
+        p = playoff.giocatori.get(gid) if playoff is not None else None
+        esito[gid] = [*esito.get(gid, ()), (st.numero, x["squadra"], tuple(x.get(v, 0) for v in VOCI_CARRIERA),
+                                            tuple(p.get(v, 0) for v in VOCI_CARRIERA) if p else None)]
+    return esito
+
+
 def albo_lega(car):
-    """DEC43: record di gara (anche della stagione in corso), di stagione e di carriera nella lega (stagioni finite),
-    palmarès dei giocatori e dei club, Hall of Fame (LEG154) e maglie ritirate del club dell'utente (LEG155)."""
+    """DEC43, DEC88: record di gara, di stagione (medie e totali) e di carriera nella lega (totali, medie, playoff);
+    i record di gara e i totali comprendono la stagione in corso, le medie solo le stagioni finite (LEG204); palmarès dei giocatori e dei club, Hall of Fame (LEG154) e maglie ritirate del club dell'utente (LEG155)."""
     L, st = car.lega, car.lega.stagione
     palmares = albo.palmares(storia_e_oggi(car))
 
@@ -1984,15 +1996,24 @@ def albo_lega(car):
                       for v in albo.VOCI_SQUADRA}
     medie = {v: [{"valore": round(x[0], 1), **chi(x[1]), "stagione": x[2], "club": club(car, x[3]), "partite": x[4]}
                  for x in righe] for v, righe in albo.medie_stagione(car.carriere).items()}
-    totali = {v: [{"valore": x[0], **chi(x[1])} for x in righe] for v, righe in albo.totali_carriera(car.carriere).items()}
+    oggi = carriere_e_oggi(car)
+    stagionali = {v: [{"valore": round(x[0]), **chi(x[1]), "stagione": x[2], "club": club(car, x[3]), "partite": x[4]}
+                      for x in righe] for v, righe in albo.totali_stagione(oggi).items()}
+    totali, playoff = ({v: [{"valore": round(x[0]), **chi(x[1]), "partite": x[2]} for x in righe]
+                        for v, righe in albo.totali_carriera(oggi, quale).items()} for quale in (albo.REGULAR, albo.PLAYOFF))
+    medie_carriera = {v: [{"valore": round(x[0], 1), **chi(x[1]), "partite": x[2]} for x in righe]
+                      for v, righe in albo.medie_carriera(car.carriere).items()}
     vittorie = {}
-    for k in ("titoli", "coppe", "mvp", "quintetto", "all_star"):
+    for k in albo.VOCI_PALMARES:
         migliori = sorted(((n.get(k, 0), gid) for gid, n in palmares.items() if n.get(k)), key=lambda r: (-r[0], r[1]))
         vittorie[k] = [{"valore": n, **chi(gid)} for n, gid in migliori[:albo.POSTI]]
-    return {"gara": record_gara, "squadra": record_squadra, "stagione": medie, "carriera": totali,
-            "palmares": vittorie, "club": albo_club(car), "hall": hall_of_fame(car, palmares, chi),
+    return {"gara": record_gara, "squadra": record_squadra, "stagione": medie, "stagione_totali": stagionali,
+            "carriera": totali, "carriera_medie": medie_carriera, "playoff": playoff, "palmares": vittorie, "club": albo_club(car), "hall": hall_of_fame(car, palmares, chi),
             "maglie": maglie(car, chi), "voci": {"gara": list(albo.VOCI_GARA), "squadra": list(albo.VOCI_SQUADRA),
-                                                 "stagione": list(albo.VOCI_MEDIE), "carriera": list(albo.VOCI_TOTALI)},
+                                                 "stagione": list(albo.VOCI_MEDIE), "stagione_totali": list(albo.VOCI_TOTALI),
+                                                 "carriera": list(albo.VOCI_TOTALI), "playoff": list(albo.VOCI_TOTALI),
+                                                 "carriera_medie": list(albo.VOCI_MEDIE),
+                                                 "palmares": list(albo.VOCI_PALMARES)},
             "regole_hall": {"punteggio": albo.SOGLIA_HALL, "stagioni": albo.STAGIONI_HALL,
                             "premi": dict(albo.PUNTI_PREMI), "titolo": albo.PUNTI_TITOLO, "coppa": albo.PUNTI_COPPA,
                             "valutazione": albo.VALUTAZIONE_PER_PUNTO},

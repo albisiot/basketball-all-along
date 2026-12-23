@@ -20,6 +20,13 @@ VOCI = ("minuti", "punti", "t2f", "t2t", "t3f", "t3t", "tlf", "tlt", "rimbalzi_o
 # DEC81: quante doppie doppie e triple doppie (almeno 10 in due o tre di queste voci). Stanno dopo VOCI, così le righe
 # salvate prima restano leggibili
 CONTEGGI = ("doppie_doppie", "triple_doppie")
+SOGLIE_PUNTI = (30, 40, 50, 60)     # DEC88: quante partite con almeno questi punti (una da 52 conta per 30, 40 e 50)
+CONTEGGI_PUNTI = tuple(f"da_{n}" for n in SOGLIE_PUNTI)
+# DEC81, LEG185: percentuali: (segnati, tentati, quanti segnati servono per ogni gara della squadra). Nella NBA servono
+# 300 canestri, 82 triple o 125 liberi segnati in 82 partite
+PERCENTUALI = {"tiri_pct": (("t2f", "t3f"), ("t2t", "t3t"), 300 / 82), "3p": (("t3f",), ("t3t",), 1.0),
+               "tl": (("tlf",), ("tlt",), 125 / 82), "ts": (("t2f", "t3f"), ("t2t", "t3t"), 300 / 82)}
+PESO_LIBERI = 0.44                  # LEG171: possessi per tiro libero, come nelle statistiche NBA
 SOGLIA_DOPPIA = 10
 VOCI_DOPPIE = (("punti",), ("rimbalzi_offensivi", "rimbalzi_difensivi"), ("assist",), ("recuperi",), ("stoppate",))
 # DEC81, LEG186: somme di squadra per i rating, solo delle gare registrate da quando ci sono
@@ -79,7 +86,7 @@ def registra(stat, esito, casa, ospite):
                 continue
             g = stat.giocatori.get(i)
             if g is None:
-                g = stat.giocatori[i] = dict.fromkeys(VOCI + CONTEGGI, 0) | {"partite": 0, "partenze": 0, "squadra": numero}
+                g = stat.giocatori[i] = dict.fromkeys(VOCI + CONTEGGI + CONTEGGI_PUNTI, 0) | {"partite": 0, "partenze": 0, "squadra": numero}
             g["partite"] += 1
             g["partenze"] += riga["titolare"]
             g["squadra"] = numero
@@ -88,6 +95,9 @@ def registra(stat, esito, casa, ospite):
             n = doppie(riga)
             for v, quante in zip(CONTEGGI, (2, 3)):
                 if n >= quante:
+                    g[v] = g.get(v, 0) + 1
+            for v, soglia in zip(CONTEGGI_PUNTI, SOGLIE_PUNTI):
+                if riga["punti"] >= soglia:
                     g[v] = g.get(v, 0) + 1
 
 
