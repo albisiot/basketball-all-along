@@ -94,6 +94,7 @@ class Tecnico:
     giovani: float = 50.0
     rotazione: int = 9
     dimensioni: dict = None    # DIM01-DIM11 ricavate dalla filosofia
+    schemi: dict = None        # attacchi e difese che conosce → padronanza (LEG209, schemi.conosce)
 
 
 def da_catalogo(t):

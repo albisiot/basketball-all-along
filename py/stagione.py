@@ -43,6 +43,7 @@ import partita as pt
 import presidente as pd
 import salute as sl
 import scambi as sc
+import schemi as sk
 import spogliatoio as sp
 import staff as sf
 import statistiche as sts
@@ -173,17 +174,158 @@ def disponibili(s, squalifiche):
 
 
 def in_campo(lega, s):
-    """LEG068: il tecnico in panchina com'è dopo il mandato del club; si rifà quando cambia il tecnico o il mandato,
-    e con lui la formazione."""
+    """LEG068, LEG210: il tecnico in panchina com'è dopo il mandato del club e con gli schemi in uso; si rifà quando
+    cambia il tecnico, il mandato o uno schema, e con lui la formazione."""
     st = lega.stagione
     tecnico = tecnico_in_panchina(lega, s)
     x = st.in_campo.get(s.numero)
     if x is None or x.tecnico.id != tecnico.id:
-        x = st.in_campo[s.numero] = tt.applica_mandato(tecnico, s.mandato, ascolto(lega, s))
+        x = st.in_campo[s.numero] = con_schemi(tt.applica_mandato(tecnico, s.mandato, ascolto(lega, s)),
+                                               schemi_club(lega, s))
         st.chiavi.pop(s.numero, None)
         if s.mandato is not None and s.mandato.richieste():
             st.mandati[s.numero] = (s.mandato, x.esito)
     return x
+
+
+# ---------------------------------------------------------------- schemi e gerarchie (DEC91, DEC92)
+
+def con_schemi(campo, x):
+    """LEG210: il tecnico in campo con l'attacco e la difesa in uso."""
+    campo.tecnico = dataclasses.replace(campo.tecnico, sistema=x.in_uso(True), difesa=x.in_uso(False))
+    return campo
+
+
+def grezzi_club(lega, s):
+    """LEG211: quanto la rosa intera ha quello che ogni schema chiede."""
+    f = fm.prepara(s.nome, s.rosa, tecnico_in_panchina(lega, s), lega.dati)
+    return sk.grezzi(f.giocatori)
+
+
+def profilo_schemi(lega):
+    """LEG211: media e scarto di ogni schema tra i club: quelli di inizio o metà stagione, o come sono ora."""
+    st = lega.stagione
+    if st is not None and st.profilo:
+        return st.profilo
+    return sk.profilo([grezzi_club(lega, s) for s in lega.squadre if len(s.rosa) >= c.IN_CAMPO])
+
+
+def schemi_club(lega, s, scrivi=True):
+    """LEG210: gli schemi del club con il tecnico di oggi. Con un tecnico nuovo si riparte: quello che chiedeva
+    l'utente a quello di prima cade, e lui sceglie. scrivi falso: una lettura, non cambia la carriera (DEC32)."""
+    tecnico = tecnico_in_panchina(lega, s)
+    if s.schemi is not None and s.schemi.tecnico == tecnico.id:
+        return s.schemi
+    x = sk.nuovi(tecnico)
+    if scrivi:
+        sk.scheda(tecnico)
+        s.schemi = x
+        if lega.stagione is not None and lega.regole.motore:
+            scelta_schemi(lega, s)
+    return x
+
+
+def scelta_schemi(lega, s):
+    """LEG210: il tecnico sceglie attacco e difesa per la rosa di oggi, a inizio e a metà stagione e quando arriva. Il
+    suo errore viene dal seme della carriera, non dal caso della lega."""
+    st, x, tecnico = lega.stagione, s.schemi, tecnico_in_panchina(lega, s)
+    if len(s.rosa) < c.IN_CAMPO:
+        return
+    adatti = sk.adattamento(grezzi_club(lega, s), profilo_schemi(lega))
+    meta_ = st.giornata > 0
+    x.attacco, x.difesa = sk.scelta_del_tecnico(
+        x, tecnico, adatti, lambda nome: sp.impronta(lega.seme, "schema", st.numero, meta_, s.numero, nome))
+    rifai_campo(lega, s)
+
+
+def rifai_campo(lega, s):
+    """Tecnico e formazione si rifanno alla prossima gara."""
+    if lega.stagione is not None:
+        lega.stagione.in_campo.pop(s.numero, None)
+        lega.stagione.chiavi.pop(s.numero, None)
+
+
+def schemi_inizio(lega):
+    """LEG209, LEG210: a inizio stagione i tecnici possono arrivare con uno schema in più, le squadre hanno dimenticato
+    qualcosa e ogni tecnico sceglie. Restituisce {numero del club: schema imparato}."""
+    st, imparati = lega.stagione, {}
+    st.profilo = {}
+    st.profilo = profilo_schemi(lega)
+    for s in lega.squadre:
+        x, t = schemi_club(lega, s), tecnico_in_panchina(lega, s)
+        sk.nuova_stagione(x, t)
+        if s.tecnico is not None and st.numero > 1:
+            nome = sk.estate(t, *(sp.impronta(lega.seme, voce, st.numero, t.id) for voce in ("impara", "che cosa")))
+            if nome is not None:
+                imparati[s.numero] = nome
+                if x.studio == nome:
+                    x.studio = None
+                x.progressi.pop(nome, None)
+        scelta_schemi(lega, s)
+    return imparati
+
+
+def schemi_settimana(lega, s, pratica):
+    """LEG209, LEG210: dopo una giornata la squadra assimila gli schemi in uso e il tecnico li impara meglio."""
+    st = lega.stagione
+    imparato = sk.giornata(schemi_club(lega, s), tecnico_in_panchina(lega, s), pratica)
+    if imparato is not None:
+        st.storie.append((st.giornata, s.numero, "schema_imparato", (imparato,)))
+
+
+def scegli_schema(lega, s, attacco, nome):
+    """LEG210: l'utente chiede al tecnico un attacco (attacco vero) o una difesa tra quelli che conosce; None = decide
+    lui."""
+    x, tecnico = schemi_club(lega, s), tecnico_in_panchina(lega, s)
+    voce = "attacco" if attacco else "difesa"
+    if nome is None:
+        x.voluti.pop(voce, None)
+    elif nome not in sk.noti(tecnico, attacco):
+        raise ValueError(f"{tecnico.nome} non conosce «{nome}»: puoi farglielo studiare")
+    else:
+        x.voluti[voce] = nome
+    rifai_campo(lega, s)
+
+
+def studia_schema(lega, s, nome):
+    """LEG209: il tecnico dell'utente studia uno schema che non conosce, uno alla volta; None = smette. Quello che ha
+    già imparato resta."""
+    x, tecnico = schemi_club(lega, s), tecnico_in_panchina(lega, s)
+    if s.tecnico is None:
+        raise ValueError("Serve un tecnico: il traghettatore non impara schemi nuovi")
+    if nome is not None and nome not in sk.ATTACCHI and nome not in sk.DIFESE:
+        raise ValueError(f"Schema sconosciuto: {nome}")
+    if nome in sk.conosce(tecnico):
+        raise ValueError(f"{tecnico.nome} conosce già «{nome}»")
+    x.studio = nome
+
+
+def scegli_gerarchie(s, gerarchie):
+    """LEG212: l'utente decide prima, seconda e terza scelta, chi porta palla e chi tira nel finale; vuote = decide il
+    gioco, come sempre."""
+    if gerarchie is None or gerarchie.vuote():
+        s.gerarchie = None
+        return
+    problema = sk.problema_gerarchie(gerarchie, {g.id for g in s.rosa})
+    if problema:
+        raise ValueError(problema)
+    s.gerarchie = gerarchie
+
+
+def gerarchie_club(s):
+    """LEG212: le gerarchie dell'utente senza chi non è più in rosa; None nei club del computer."""
+    return sk.senza(s.gerarchie, {g.id for g in s.rosa}) if s.utente and s.gerarchie is not None else None
+
+
+def schemi_in_gara(lega, s, f, adatti, x):
+    """LEG211, LEG212: i punti degli schemi e le gerarchie nella formazione della gara."""
+    tecnico = tecnico_in_panchina(lega, s)
+
+    def punti(nome):
+        return sk.punti(tecnico, nome, adatti[nome], sk.assimilazione(x, tecnico, nome))
+    f.punti_attacco = punti(x.in_uso(True))
+    f.punti_difese = {n: punti(n) for n in sk.noti(tecnico, False)}
+    sk.in_campo(gerarchie_club(s), f)
 
 
 def richieste_formazione(lega, f, tecnico):
@@ -236,6 +378,9 @@ def formazione_gara(lega, s, competizione, importanza=tt.NORMALE):
         st.richieste[s.numero] = richieste_formazione(lega, f, tecnico)
         st.forze_formazioni[s.numero] = fm.forza(f)
         st.migliori[s.numero] = c.rotazione(pronti, lambda g: g.valore).forza
+        if not st.profilo:   # salvataggi di prima degli schemi: una volta sola
+            st.profilo = profilo_schemi(lega)
+        st.adatti[s.numero] = sk.adattamento(sk.grezzi(f.giocatori), st.profilo)
         st.chiavi[s.numero] = chiave
     f = st.formazioni[s.numero]
     richieste, comp, morale = st.richieste[s.numero], tecnico.competenze, tt.effetto_morale(s.morale)
@@ -252,6 +397,7 @@ def formazione_gara(lega, s, competizione, importanza=tt.NORMALE):
             st.adesioni[2] += adesione < -2.0
     f.intesa = it.per_la_formazione(lega.intesa, [x.id for x in f.giocatori], lega.dati)
     f.prevenzione = sl.prevenzione(preparazione(lega, s))
+    schemi_in_gara(lega, s, f, st.adatti[s.numero], schemi_club(lega, s))
     st.importanze.append((competizione, s.numero, importanza, len(riposano)))
     if competizione == REGULAR:
         for somme, forza in ((st.forze_gare, st.forze_formazioni), (st.forze_disponibili, st.migliori)):
@@ -447,6 +593,7 @@ def settimana(lega):
             qi[g.id] = g.aree["QI"] + g.delta_aree()["QI"]
             if g.id in richieste:
                 it.adatta(g, richieste[g.id], it.pratica(lega.intesa, g.id, pratica), fattori[s.numero][1])
+        schemi_settimana(lega, s, pratica)
     it.settimana(lega.intesa, fattori, qi)
 
 
@@ -454,7 +601,8 @@ def umore_giornata(lega):
     """DEC45, LEG150-LEG152: dopo ogni giornata di regular season l'umore di chi è nelle rose si sposta verso il
     bersaglio delle sue cause. I minuti sono quelli dell'ultima formazione del club: chi non c'era (infortunato,
     squalificato, a riposo) tiene la causa dei minuti di prima. Le richieste di cessione vanno in Stagione.cessioni.
-    Leader, rapporti, promesse e media (DEC82, DEC83) sono tre cause in più; il carattere pesa tutte (LEG187)."""
+    Leader, rapporti, promesse e media (DEC82, DEC83) sono tre cause in più, e nel club dell'utente le gerarchie
+    (DEC92, LEG213); il carattere pesa tutte (LEG187)."""
     st = lega.stagione
     rif = lega.contesto.riferimento
     amici_partiti(lega)
@@ -470,6 +618,7 @@ def umore_giornata(lega):
             controlla_promesse(lega, s, minuti)
             controlla_richieste(lega, s, minuti)
         promesse = punti_promesse(st) if s.utente else {}
+        gerarchie = s.gerarchie = gerarchie_club(s)
         pressione_media(lega, s, strisce.get(s.numero, 0))
         comunicazione = campo.tecnico.competenze.get("comunicazione", 50.0)
         leader, amici, attriti = spogliatoio_giornata(lega, s, posti)
@@ -490,7 +639,8 @@ def umore_giornata(lega):
                      um.per_tecnico(adesione),
                      sp.per_spogliatoio(0.0 if g.id == s.leader else leader, len(amici[g.id]), len(attriti[g.id])),
                      promesse.get(g.id, 0.0),
-                     sp.per_media(s.pressione, comunicazione, posti[g.id] < um.STELLE))
+                     sp.per_media(s.pressione, comunicazione, posti[g.id] < um.STELLE),
+                     sk.umore(gerarchie, g.id, posti[g.id]))
             quale = sp.carattere(lega.seme, g.id)
             esito = um.settimana(g, (cause[0], *sp.pesa(quale, cause)[1:]) if g.id not in minuti else
                                  sp.pesa(quale, cause))   # chi era fuori tiene la causa dei minuti, già pesata
@@ -1743,7 +1893,10 @@ def prendi_tecnico(lega, s, tid, anni=None):
     tc.firma(s, t, lega.contesto.media_tecnici, anni)
     cambia_rapporto(lega, s)
     if lega.stagione is not None:
-        allinea_intesa(lega, estate=lega.contesto.passo > NOMI_PASSI.index("playoff"))
+        estate = lega.contesto.passo > NOMI_PASSI.index("playoff")
+        allinea_intesa(lega, estate=estate)
+        if lega.regole.motore and not estate:   # LEG210: sceglie subito i suoi schemi
+            schemi_club(lega, s)
     return t
 
 
@@ -1812,6 +1965,9 @@ def lascia_utente(s):
     s.incarichi = []
     s.priorita = tt.NORMALE
     s.rotazioni = {}
+    s.gerarchie = None
+    if s.schemi is not None:
+        s.schemi.voluti, s.schemi.studio = {}, None
     s.rapporto = pd.RAPPORTO_INIZIO
 
 
@@ -1873,6 +2029,8 @@ def inizio(lega):
         s.morale = tt.MORALE_INIZIO
         if lega.regole.motore and not s.utente:
             s.mandato = mandato_computer(lega, s)
+    if lega.regole.motore:
+        st.imparati = schemi_inizio(lega)
     apri_finestra_stagione(lega)
 
 
@@ -1974,6 +2132,12 @@ def meta_stagione(lega):
                 s.mandato = mandato_computer(lega, s)
     st.conteggi["esoneri_meta"] = len(cambiate)
     allinea_intesa(lega)
+    if lega.regole.motore:   # LEG210
+        st.profilo = {}
+        st.profilo = profilo_schemi(lega)
+        for s in lega.squadre:
+            schemi_club(lega, s)
+            scelta_schemi(lega, s)
     apri_finestra(lega, meta=True)
 
 
@@ -2611,7 +2775,13 @@ def tattica_stagione(lega):
     regular = [p for p in st.piani if p[0] == REGULAR]
     gare_regular = [x for x in st.importanze if x[0] == REGULAR]
     stelle = st.condizioni_stelle
+    in_uso = [(s, a, s.schemi.in_uso(a)) for s in lega.squadre if s.schemi is not None for a in (True, False)]   # DEC91
+    forme = [f for f in st.formazioni.values() if f.punti_difese]
     return {
+        "schemi": {n: sum(x == n for _, _, x in in_uso) for n in (*sk.ATTACCHI, *sk.DIFESE)},
+        "schemi_nuovi": sum(not sk.casa(tecnico_in_panchina(lega, s), n) for s, _, n in in_uso) / max(1, len(in_uso)),
+        "schemi_attacco": [f.punti_attacco for f in forme],
+        "schemi_difesa": [f.punti_difese.get(f.difesa, 0.0) for f in forme],
         "intesa_media": statistics.fmean(coppie) if coppie else 0.0,
         "intesa_alta": sum(1 for v in coppie if v >= 50) / max(1, len(coppie)),
         "familiarita_media": statistics.fmean(x.familiarita.values()) if x.familiarita else 0.0,

@@ -43,6 +43,7 @@ import lega as lg
 import mercato as mc
 import presidente as pd
 import scambi as sc
+import schemi as sk
 import spogliatoio as sp
 import staff as sf
 import stagione as sg
@@ -541,6 +542,10 @@ class Carriera:
         self.notizia(f"Stagione {self.stagione}: la proprietà chiede di chiudere tra il {a}° e il {b}° posto.",
                      "utente")
         self.presenta_presidente()
+        if u.numero in L.stagione.imparati:   # LEG209
+            self.notizia(f"{u.tecnico.nome} torna dall'estate con uno schema in più: "
+                         f"«{L.stagione.imparati[u.numero]}».", "utente")
+        self.notizia_schemi("In questa stagione")
         tassa = L.stagione.tasse.get(u.numero)
         if tassa is not None:
             dovuta, mancano = tassa
@@ -589,6 +594,38 @@ class Carriera:
             return
         self.in_fase(*FASI_STAGIONE)
         sg.scegli_rotazione(self.u, quale, vs.leggi_indicazioni(uomini, ruoli, minuti))
+
+    def scegli_schemi(self, attacco=None, difesa=None):
+        """DEC91, LEG210: l'attacco e la difesa che l'utente chiede al tecnico, dalla prossima gara, tra quelli che
+        conosce; quello che manca lo decide lui."""
+        self.in_fase(*FASI_STAGIONE)
+        tecnico = sg.tecnico_in_panchina(self.lega, self.u)
+        for nome, e_attacco in ((attacco, True), (difesa, False)):   # prima tutti i controlli, poi si cambia
+            if nome is not None and nome not in sk.noti(tecnico, e_attacco):
+                raise ValueError(f"{tecnico.nome} non conosce «{nome}»: puoi farglielo studiare")
+        sg.scegli_schema(self.lega, self.u, True, attacco)
+        sg.scegli_schema(self.lega, self.u, False, difesa)
+
+    def studia_schema(self, nome=None):
+        """DEC91, LEG209: lo schema che il tecnico studia, uno alla volta; senza nome smette."""
+        self.in_fase(*FASI_STAGIONE)
+        sg.studia_schema(self.lega, self.u, nome)
+
+    def scegli_gerarchie(self, prima=None, seconda=None, terza=None, regia=None, finale=None):
+        """DEC92, LEG212: prima, seconda e terza scelta in attacco, chi porta palla e chi tira nel finale; senza niente
+        decide il gioco, come sempre."""
+        self.in_fase(*FASI_STAGIONE)
+        sg.scegli_gerarchie(self.u, sk.Gerarchie(prima, seconda, terza, regia, finale))
+
+    def notizia_schemi(self, quando):
+        """LEG210: che cosa ha scelto il tecnico, a inizio e a metà stagione, se qualcosa non è di casa sua."""
+        L, u = self.lega, self.u
+        if not L.regole.motore:
+            return
+        x, t = sg.schemi_club(L, u, scrivi=False), sg.tecnico_in_panchina(L, u)
+        nuovi = [n for n in (x.in_uso(True), x.in_uso(False)) if not sk.casa(t, n)]
+        if nuovi:
+            self.notizia(f"{quando} {t.nome} giocherà con: " + ", ".join(f"«{n}»" for n in nuovi) + ".", "utente")
 
     def togli_rotazione(self, quale):
         """DEC75: toglie una rotazione: quella di sempre torna al tecnico; al posto della seconda vale la prima."""
@@ -750,6 +787,9 @@ class Carriera:
                 testo = f"{nome(ids[0])} e {nome(ids[1])} non vanno d'accordo."
             elif tipo == "amico_partito":
                 testo = f"{nome(ids[0])} ci è rimasto male: {nome(ids[1])}, suo amico, non è più nella squadra."
+            elif tipo == "schema_imparato":   # LEG209
+                testo = (f"{sg.tecnico_in_panchina(L, self.u).nome} ha imparato «{ids[0]}»: ora puoi chiederglielo "
+                         "dalla pagina «Schemi e gerarchie».")
             elif tipo == "pressione":
                 testo = "La pressione dei media è molto alta: puoi parlare ai giornalisti dall'Ufficio."
             elif tipo.startswith("richiesta_"):
@@ -850,7 +890,12 @@ class Carriera:
             sg.esegui(L, "final_eight")
             self.notizia(f"{self.nome(t.vincente)} vince la {coppa}.", "lega")
             tecnici = {s.numero: s.tecnico for s in L.squadre}
+            prima = vs.schemi_breve(self)
             sg.esegui(L, "meta_stagione")
+            dopo = vs.schemi_breve(self)
+            if any(prima[k]["nome"] != dopo[k]["nome"] for k in ("attacco", "difesa")):   # LEG210
+                self.notizia(f"Dopo metà stagione cambia il gioco: in attacco «{dopo['attacco']['nome']}», in difesa "
+                             f"«{dopo['difesa']['nome']}».", "utente")
             self.notizie_all_star()
             for s in L.squadre:
                 if s.tecnico is not tecnici[s.numero] and s.tecnico is not None:
@@ -1483,7 +1528,7 @@ class Carriera:
         if st is not None and self.fase in FASI_STAGIONE:
             esito.update({"giornata": st.giornata, "giornate": len(st.calendario), "morale": round(u.morale, 1),
                           "priorita": u.priorita, "importanza": vs.importanza_prossima(self),
-                          "rotazione": vs.rotazione_breve(self),
+                          "rotazione": vs.rotazione_breve(self), "schemi": vs.schemi_breve(self),
                           "mandato": dataclasses.asdict(u.mandato) if u.mandato is not None else None,
                           "posizione": st.provvisoria.get(self.numero), "puo_parlare": self.puo_parlare()})
         if self.fase in ("tecnico_iniziale", "staff_iniziale", "draft_iniziale", "draft"):
@@ -1786,6 +1831,12 @@ class Carriera:
                 st.__dict__.setdefault(nome, vuoto)
             if st.finestra is not None:
                 st.finestra.__dict__.setdefault("conclusi", set())
+            if "adatti" not in st.__dict__:   # DEC91, DEC92: fino a metà stagione si gioca con gli schemi di casa
+                st.profilo, st.adatti, st.imparati = {}, {}, {}
+                st.chiavi.clear()
+                st.in_campo.clear()
+                for s in self.lega.squadre:
+                    s.schemi = sk.nuovi(sg.tecnico_in_panchina(self.lega, s))
         u = self.u
         if u.utente and u.conoscenza.seme is None:
             u.conoscenza.seme = f"{self.lega.seme}|utente"
@@ -1900,7 +1951,7 @@ AZIONI = {
     "scegli_tecnico", "rinnova_contratto", "tieni_tecnico", "scegli_staff", "conferma_staff",
     "avvia_draft", "avanza_draft", "scegli_giocatore", "scelta_automatica", "completa_draft", "osserva",
     "estrai_lotteria", "convoca_summer", "gioca_summer", "chiudi_summer", "mandato", "gioca", "gioca_final_eight", "continua_meta", "gioca_playoff", "priorita",
-    "scegli_rotazione", "togli_rotazione", "discorso", "prometti", "conferenza", "rispondi", "scegli_intensita", "assegna_piano", "togli_piano",
+    "scegli_rotazione", "togli_rotazione", "scegli_schemi", "studia_schema", "scegli_gerarchie", "discorso", "prometti", "conferenza", "rispondi", "scegli_intensita", "assegna_piano", "togli_piano",
     "piani_automatici", "continua", "nuovo_club",
     "rinnova", "conferma_rinnovi", "taglia", "rinnova_anticipato", "proponi_scambio", "cerca_offerte",
     "accetta_controproposta", "rifiuta_controproposta", "accetta_proposta", "rifiuta_proposta", "chiudi_scambi", "offri",

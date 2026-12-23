@@ -147,9 +147,12 @@ class Stagione:
     statistiche: dict = field(default_factory=dict)   # competizione → statistiche.Statistiche, solo con il motore
     in_campo: dict = field(default_factory=dict)      # numero → tattica.InCampo: il tecnico dopo il mandato (LEG068)
     richieste: dict = field(default_factory=dict)     # numero → {id: tendenze chieste dal tecnico} della formazione
+    profilo: dict = field(default_factory=dict)       # schema → (media, scarto) tra i club, da schemi.profilo (LEG211)
+    adatti: dict = field(default_factory=dict)        # numero → {schema: adattamento} della formazione (LEG211)
     record: dict = field(default_factory=dict)        # numero → [vinte, differenza punti] della regular season
     provvisoria: dict = field(default_factory=dict)   # numero → posizione dopo l'ultima giornata, senza sorteggi
     mandati: dict = field(default_factory=dict)       # numero → (tattica.Mandato, esito) della stagione
+    imparati: dict = field(default_factory=dict)      # numero → schema in più del tecnico a inizio stagione (LEG209)
     discorsi: list = field(default_factory=list)      # (momento, giornata, squadra, tono, variazione del morale)
     piani: list = field(default_factory=list)         # (competizione, squadra, approccio, giusto) di ogni gara
     priorita: list = field(default_factory=list)      # (giornata, squadra, priorità) se non è la normale (LEG074)

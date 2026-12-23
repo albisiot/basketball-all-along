@@ -575,6 +575,16 @@ button.voce[disabled] { opacity: 0.5; cursor: default; }
 .scelte-rotazione .sotto > .tenue { flex: 1 1 auto; }
 .minuti-rotazione { display: flex; justify-content: space-between; gap: 10px; font-size: 14px; }
 .avviso-rotazione { border-left: 3px solid var(--rosso); padding-left: 8px; }
+
+/* DEC91: schemi e gerarchie */
+.schema { border-bottom: 1px solid var(--bordo); padding: 10px 0; }
+.schema:first-child { padding-top: 0; }
+.schema:last-child { border-bottom: 0; padding-bottom: 0; }
+.testa-schema { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.testa-schema > div { min-width: 0; overflow-wrap: anywhere; }
+.testa-schema > .bottone, .testa-schema > .etichetta { flex: none; }
+.schema p { margin: 4px 0 6px; }
+.titolo-schemi { margin: 10px 0 0; color: var(--tenue); font-size: 13px; }
 .riga-breve { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 12px 0 0; }
 .riga-breve .bottone { flex: none; }
 .pillola-scambio span { color: var(--tenue); font-size: 15px; line-height: 1; }

@@ -149,6 +149,8 @@ class Squadra:
     pressione: float = 25.0                      # dei media, da 0 a 100 (LEG191)
     rapporto: float = 50.0                       # tra l'utente e il suo tecnico, da 0 a 100 (LEG196)
     rotazioni: dict = field(default_factory=dict)   # «tutte» e «importanti» → tattica.Indicazioni (LEG174)
+    schemi: object = None                        # schemi.Schemi con il tecnico di oggi (LEG210)
+    gerarchie: object = None                     # schemi.Gerarchie decise dall'utente (LEG212)
 
     def conta(self, ruolo):
         return sum(1 for g in self.rosa if g.ruolo == ruolo)

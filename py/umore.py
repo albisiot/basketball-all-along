@@ -1,7 +1,7 @@
 """DEC45: l'umore dei giocatori (LEG150-LEG153), uguale per tutti i club.
 
 Ogni giocatore ha un umore da 0 a 100, che parte da 60. Ogni giornata di regular season si sposta di una quota verso
-un bersaglio: 60 più sette cause (LEG150), ognuna in punti:
+un bersaglio: 60 più otto cause (LEG150), ognuna in punti:
 - minuti: quelli che il tecnico gli dà nella formazione contro quelli che si aspetta per quanto vale rispetto alla
   lega (valore − RIF: quelli che avrebbe in un club qualunque); chi gioca molto meno perde punti, chi gioca di più ne
   guadagna pochi; i giovani e i più anziani ci pesano la metà. Chi oggi è fuori (infortunio, squalifica, riposo)
@@ -11,7 +11,8 @@ un bersaglio: 60 più sette cause (LEG150), ognuna in punti:
 - contratto: chi guadagna molto meno del suo stipendio di mercato perde punti (non gli esordienti);
 - tecnico: l'adesione a quello che il tecnico gli chiede (LEG067), solo per chi è nella rotazione: sotto zero pesa
   molto più che sopra (18 punti per punto contro 4);
-- spogliatoio, promesse e media (DEC82, DEC83): in spogliatoio.py, come il carattere che pesa ogni causa (LEG187).
+- spogliatoio, promesse e media (DEC82, DEC83): in spogliatoio.py, come il carattere che pesa ogni causa (LEG187);
+- gerarchie (DEC92, LEG213): solo nel club dell'utente, se le ha decise; in schemi.py.
 
 Effetti: sotto 40 il giocatore rende meno in campo (LEG151); sotto 32 per 4 giornate di fila chiede la cessione, e la
 ritira quando torna almeno a 45 (LEG152): il suo club del computer lo valuta meno negli scambi; sotto 40 per
@@ -50,11 +51,12 @@ MINIMO_CONTRATTO = -18.0
 PESO_TECNICO = 18.0           # punti per punto di adesione sotto zero (l'adesione va da −4 a +0,5)
 PESO_TECNICO_SOPRA = 4.0      # e sopra zero: fino a +2
 MINIMO_TECNICO = -18.0
-CAUSE = ("minuti", "risultati", "contratto", "tecnico", "spogliatoio", "promesse", "media")   # le ultime 3: DEC82, DEC83
+CAUSE = ("minuti", "risultati", "contratto", "tecnico", "spogliatoio", "promesse", "media",
+         "gerarchie")   # spogliatoio, promesse e media: DEC82, DEC83; gerarchie: DEC92
 TESTI_CAUSE = {"minuti": "gioca meno di quanto si aspetta", "risultati": "la squadra perde troppo",
                "contratto": "si sente pagato poco", "tecnico": "non si trova con il tecnico",
                "spogliatoio": "non sta bene nello spogliatoio", "promesse": "non si fida più delle tue promesse",
-               "media": "soffre la pressione dei media"}
+               "media": "soffre la pressione dei media", "gerarchie": "vuole più responsabilità in attacco"}
 
 # LEG151: in campo
 SCONTENTO = 40.0

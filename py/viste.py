@@ -36,6 +36,7 @@ import partita as pt
 import presidente as pd
 import salute as sl
 import scambi as sc
+import schemi as sk
 import staff as sf
 import stagione as sg
 import spogliatoio as sp
@@ -717,11 +718,13 @@ def summer_liberi(car, pos=None, testo=None, ordine="stima"):
 # ---------------------------------------------------------------- formazione e intesa
 
 def in_campo(lega, s):
-    """Il tecnico in panchina com'è dopo il mandato, senza scriverlo nella stagione."""
+    """Il tecnico in panchina com'è dopo il mandato e con gli schemi in uso, senza scriverlo nella stagione."""
     base = sg.tecnico_in_panchina(lega, s)
     st = lega.stagione
     x = st.in_campo.get(s.numero) if st is not None else None
-    return x if x is not None and x.tecnico.id == base.id else tt.applica_mandato(base, s.mandato, sg.ascolto(lega, s))
+    if x is not None and x.tecnico.id == base.id:
+        return x
+    return sg.con_schemi(tt.applica_mandato(base, s.mandato, sg.ascolto(lega, s)), sg.schemi_club(lega, s, scrivi=False))
 
 
 def prevista(lega, s, importanza=tt.NORMALE, indicazioni=None):
@@ -907,6 +910,75 @@ def rotazione_breve(car):
     return {k: {"uomini": ind.uomini, "scelti": len(ind.decisi()), "fissati": len(ind.minuti),
                 "fuori": sum(r == tt.FUORI for r in ind.ruoli.values()), **assenti_rotazione(car, ind)}
             for k, ind in car.u.rotazioni.items()}
+
+
+def riga_schema(nome, padronanza, z):
+    """LEG209, LEG211: uno schema per la pagina: che cos'è, che cosa chiede e quanto la rosa dell'utente è adatta."""
+    _, testo, serve = (sk.ATTACCHI if sk.e_attacco(nome) else sk.DIFESE)[nome]
+    d = {"nome": nome, "attacco": sk.e_attacco(nome), "testo": testo, "serve": serve,
+         "padronanza": round(padronanza) if padronanza is not None else None}
+    if z is not None:
+        d["adatto"] = sk.testo_adatto(z)
+        d["grado"] = sk.grado_adatto(z)
+    return d
+
+
+def adatti_utente(car):
+    """LEG211: quanto la rosa di oggi dell'utente è adatta a ogni schema; {} con meno di 5 giocatori."""
+    L, u = car.lega, car.u
+    if len(u.rosa) < c.IN_CAMPO:
+        return {}
+    return sk.adattamento(sg.grezzi_club(L, u), sg.profilo_schemi(L))
+
+
+def schemi(car):
+    """DEC91, DEC92: la pagina «Schemi e gerarchie» del club dell'utente. Per attacco e difesa: quello in uso, quello
+    chiesto dall'utente e quello che sceglierebbe il tecnico; gli schemi, prima quelli che il tecnico conosce, con la
+    sua padronanza, quanto la squadra li ha assimilati e quanto la rosa è adatta; quello in studio; le gerarchie e la
+    rosa tra cui scegliere."""
+    L, u = car.lega, car.u
+    tecnico, x = sg.tecnico_in_panchina(L, u), sg.schemi_club(L, u, scrivi=False)
+    noti, adatti = sk.conosce(tecnico), adatti_utente(car)
+    parti = {}
+    for voce, attacco, tutti in (("attacco", True, sk.ATTACCHI), ("difesa", False, sk.DIFESE)):
+        righe = []
+        conosciuti = sk.noti(tecnico, attacco)
+        for nome in conosciuti + sorted((n for n in tutti if n not in noti), key=lambda n: (-adatti.get(n, 0.0), n)):
+            d = riga_schema(nome, noti.get(nome), adatti.get(nome))
+            d["casa"] = sk.casa(tecnico, nome)
+            if nome in noti:
+                d["assimilato"] = round(sk.assimilazione(x, tecnico, nome))
+            elif u.tecnico is not None:
+                d["giornate"] = sk.giornate_studio(x, tecnico, nome)
+            righe.append(d)
+        parti[voce] = {"in_uso": x.in_uso(attacco), "voluto": x.voluti.get(voce),
+                       "del_tecnico": x.attacco if attacco else x.difesa, "schemi": righe}
+    studio = {"nome": x.studio, "giornate": sk.giornate_studio(x, tecnico, x.studio)} if x.studio else None
+    stat = statistiche(car)
+    giocatori = [{**breve(car, g, stat), "cognome": cognome(g.nome)} for g in u.rosa]
+    giocatori.sort(key=lambda d: (-d["stima"], d["id"]))
+    return {**parti, "studio": studio, "tecnico": tecnico_breve(u.tecnico), "nome_tecnico": tecnico.nome,
+            "gerarchie": gerarchie_breve(car), "giocatori": giocatori, "si_puo": car.puo_ruotare()}
+
+
+def gerarchie_breve(car):
+    """LEG212: le gerarchie decise dall'utente: compito → (id, nome); {} se decide il gioco."""
+    x = sg.gerarchie_club(car.u)
+    if x is None:
+        return {}
+    return {voce: {"id": i, "nome": car.lega.giocatori[i].nome, "cognome": cognome(car.lega.giocatori[i].nome)}
+            for voce in sk.VOCI_GERARCHIE if (i := getattr(x, voce)) is not None}
+
+
+def schemi_breve(car):
+    """DEC91, DEC92, per l'Ufficio: attacco e difesa in uso, se li ha chiesti l'utente, quanto sono assimilati, che
+    cosa studia il tecnico e le gerarchie."""
+    L, u = car.lega, car.u
+    tecnico, x = sg.tecnico_in_panchina(L, u), sg.schemi_club(L, u, scrivi=False)
+    d = {voce: {"nome": x.in_uso(attacco), "tuo": voce in x.voluti,
+                "assimilato": round(sk.assimilazione(x, tecnico, x.in_uso(attacco)))}
+         for voce, attacco in (("attacco", True), ("difesa", False))}
+    return {**d, "studio": x.studio, "gerarchie": gerarchie_breve(car)}
 
 
 def intesa(car, g):
@@ -1393,6 +1465,8 @@ def tecnico(car, id):
          "sistema": t.sistema, "difesa": t.difesa, "quintetto": t.quintetto,
          "compiti": [compiti.get(k, {}).get("nome", k) for k in t.compiti], "giovani": round(t.giovani),
          "rotazione": t.rotazione, "contratto": contratto(t), "tuo": t.squadra == u.numero}
+    noti, adatti = sk.conosce(t), adatti_utente(car)   # LEG209, LEG211: il repertorio e quanto serve alla tua rosa
+    d["repertorio"] = [riga_schema(n, noti[n], adatti.get(n)) for a in (True, False) for n in sk.noti(t, a)]
     if t in tc.liberi(L.tecnici):
         stipendio = tc.stipendio(t, L.contesto.media_tecnici)
         d["stipendio"] = stipendio
@@ -2675,5 +2749,5 @@ LETTURE = {
     "mercato_cerca": mercato_cerca, "movimenti": movimenti, "contratti": contratti, "stipendi": stipendi,
     "rapporto": rapporto, "statistiche_squadre": statistiche_squadre,
     "albo": albo_lega, "confronto": confronto, "cerca_giocatori": cerca_giocatori, "rotazione": rotazione,
-    "all_star": all_star, "summer": summer, "summer_liberi": summer_liberi,
+    "schemi": schemi, "all_star": all_star, "summer": summer, "summer_liberi": summer_liberi,
 }

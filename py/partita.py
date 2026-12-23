@@ -114,6 +114,12 @@ SEGUITO = {                   # dopo un passaggio con vantaggio: tipo di gioco d
 }
 ROLLATORE = (0.1, 0.25, 0.6, 1.2, 1.4)   # chi fa il blocco del pick and roll, per posizione (dal play al centro)
 
+# LEG212: gerarchie (Schierato.uso, regia e finale, da schemi.py)
+CARICO = 3.0                  # punti d'attacco persi nei duelli per logaritmo dell'uso in più (guadagnati se in meno)
+REGIA = (1.6, 0.8, 1.1)       # chi porta palla: pick and roll e giro di palla, lui e i compagni; e almeno 1,1 volte
+                              #  il compagno che ne ha di più, anche se non è il suo mestiere
+USO_FINALE = 2.2              # chi tira nei finali punto a punto (al posto di STELLE_FINALE)
+
 # LEG104: duello
 SATURAZIONE = 14.0            # rendimenti decrescenti: la differenza conta K·S·tanh(d/S)
 K_DUELLO = 0.05               # logit per punto di differenza tra attacco e difesa
@@ -330,6 +336,9 @@ class Schierato:
     rischio: float = 0.0          # moltiplicatore degli infortuni in partita (LEG055); 0 = nessun infortunio
     recidiva: float = 1.0         # in più sugli infortuni senza contatto dopo una lesione muscolare (LEG058)
     escluso: bool = False         # l'utente lo vuole fuori: entra solo se non c'è nessun altro (LEG175)
+    uso: float = 1.0              # moltiplicatore dell'uso secondo le gerarchie (LEG212)
+    regia: bool = False           # porta palla lui
+    finale: bool = False          # nei finali punto a punto la palla è sua
 
 
 @dataclass
@@ -347,6 +356,8 @@ class Formazione:
     prevenzione: float = 1.0      # moltiplicatore degli infortuni senza contatto (preparazione, LEG056)
     intesa: dict | None = None    # (a, b) → intesa della coppia, da intesa.py; None = senza intesa (LEG064)
     ritmo: float = 1.0            # moltiplica la durata dei possessi: piano partita (LEG070)
+    punti_attacco: float = 0.0    # punti in duelli e tiri d'attacco: lo schema in uso (LEG211)
+    punti_difese: dict | None = None   # difesa che il tecnico conosce → punti in duelli e tiri; None = le conosce tutte
 
 
 @dataclass
@@ -370,7 +381,7 @@ VOCI_SQUADRA = ("punti", "possessi", "t2f", "t2t", "t3f", "t3t", "tlf", "tlt", "
 
 class InCampo:
     """Un giocatore in questa partita: valori composti calcolati una volta, energia, minuti e tabellino."""
-    __slots__ = ("s", "id", "nome", "scala", "valore", "titolare", "m", "posto", "pen",
+    __slots__ = ("s", "id", "nome", "scala", "valore", "titolare", "m", "posto", "pen", "carico",
                  "a", "u", "tiri", "cap_tiri", "d_pnr", "d_uomo", "d_post", "d_contesto", "d_ferro", "d_aiuto",
                  "d_recupero", "d_transizione", "sicurezza", "passaggio", "rimb_off", "rimb_dif", "peso_rimbalzo", "libero",
                  "freddezza", "fallo_subito", "fallo_fatto", "rischio", "t3", "t_media", "t_passa", "t_rimbalzo",
@@ -413,7 +424,8 @@ class InCampo:
         self.u = {}
         for tipo in a:
             u = (math.exp(K_USO * (a[tipo] - CENTRO)) * fattori[tipo] * g.get(tipo, 1.0)) ** USO_RICEVE.get(tipo, 1.0)
-            self.u[tipo] = u / (1.0 + u / USO_TETTO)   # le stelle non prendono tutti i palloni
+            self.u[tipo] = u / (1.0 + u / USO_TETTO) * s.uso   # le stelle non prendono tutti i palloni
+        self.carico = CARICO * math.log(s.uso)      # più palloni, difese più attente (LEG212)
         # capacità di tiro per tipo di gioco e tipo di tiro
         ferro = 0.55 * k["CAP008"] + 0.45 * k["CAP009"]
         gancio = 0.5 * k["CAP010"] + 0.5 * k["CAP011"]
@@ -503,6 +515,15 @@ class InCampo:
 
 # ---------------------------------------------------------------- squadra in partita
 
+def con_regia(giocatori, pesi, regista):
+    """LEG212: i pesi (pick and roll o passaggi) quando la palla la porta il regista scelto."""
+    suo, altri, minimo = REGIA
+    nuovi = [p * (suo if g is regista else altri) for g, p in zip(giocatori, pesi)]
+    i = giocatori.index(regista)
+    nuovi[i] = max([nuovi[i]] + [minimo * p for k, p in enumerate(nuovi) if k != i])
+    return nuovi
+
+
 class Lato:
     """Una squadra in questa partita: giocatori, quintetto in campo, valori del quintetto e statistiche."""
 
@@ -537,6 +558,13 @@ class Lato:
             dim, minimo, ampiezza = FILOSOFIA_GIOCO[tipo]
             self.base_gioco[tipo] = (peso * (minimo + ampiezza * d[dim] / 100.0)
                                      * SISTEMA_GIOCO.get(f.sistema, {}).get(tipo, 1.0))
+        self.punti_attacco = f.punti_attacco
+        self.punti_difesa = (f.punti_difese or {}).get(f.difesa, 0.0)
+        self.regia = next((g for g in self.giocatori if g.s.regia), None)
+        self.finale = next((g for g in self.giocatori if g.s.finale), None)
+        if self.regia is not None:
+            for g, p in zip(self.giocatori, con_regia(self.giocatori, [g.u[PNR] for g in self.giocatori], self.regia)):
+                g.u[PNR] = p
         self.lettura = self.comp.get("lettura_gara", 50.0)
         self.analisi = self.comp.get("analisi", 50.0)
         # quote di tiro di ogni giocatore, con la difesa avversaria
@@ -609,7 +637,11 @@ class Lato:
         self.pesi_recupero = [math.exp(K_LADRO * (g.d_recupero - CENTRO)) * tendenza(g.rischio) ** ESPONENTE_RISCHIO
                               for g in campo]
         self.pesi_passaggio = [math.exp(0.05 * (g.passaggio - CENTRO)) * tendenza(g.t_passa) for g in campo]
-        self.migliori = sorted(campo, key=lambda g: -g.valore)[:2]
+        if self.regia in campo:
+            self.pesi_passaggio = con_regia(campo, self.pesi_passaggio, self.regia)
+        self.migliori, self.uso_finale = sorted(campo, key=lambda g: -g.valore)[:2], STELLE_FINALE
+        if self.finale in campo:
+            self.migliori, self.uso_finale = [self.finale], USO_FINALE
         self.stella = max(campo, key=lambda g: g.valore)
         altri = sorted(g.valore for g in campo if g is not self.stella)
         self.raddoppio = max(0.0, min(RADDOPPIO[2], RADDOPPIO[0] * (self.stella.valore - altri[-1] - RADDOPPIO[1])))
@@ -757,7 +789,7 @@ class Partita:
 
     def cambio_difesa(self):
         """LEG071: all'intervallo un tecnico con lettura della gara alta passa a zona se l'avversario tira male da
-        tre, o torna a uomo se contro la sua zona l'avversario tira bene."""
+        tre, o torna a uomo se contro la sua zona l'avversario tira bene; solo con una difesa che conosce (LEG209)."""
         for D in (self.casa, self.ospite):
             A = self.altra(D)
             if D.lettura < LETTURA_CAMBIO or A.stat["t3t"] < TIRI_CAMBIO:
@@ -769,7 +801,13 @@ class Partita:
                 nuova = UOMO
             else:
                 continue
+            note = D.f.punti_difese
+            if note is not None and nuova not in note:
+                nuova = next((d for d in (CAMBI, DROP) if nuova == UOMO and d in note), None)
+                if nuova is None:
+                    continue
             D.difesa = nuova
+            D.punti_difesa = (note or {}).get(nuova, 0.0)
             mod = DIFESA_TIRO.get(nuova, {})
             for g in A.giocatori:
                 g.tiri = A.quote_tiro(g, mod, nuova)
@@ -853,6 +891,9 @@ class Partita:
         if chiusura:
             ordine = sorted((g for g in disponibili if g.falli < c.FALLI_USCITA - 1 or self.periodo >= c.QUARTI),
                             key=lambda g: -g.m)
+            if s.finale in ordine:         # LEG212: chi tira nel finale è in campo
+                ordine.remove(s.finale)
+                ordine.insert(0, s.finale)
             migliori = {g.id for g in ordine[:c.IN_CAMPO]}
 
         def in_problemi(g):
@@ -1051,7 +1092,7 @@ class Partita:
     def protagonista(self, A, tipo, escluso):
         campo = A.campo
         if self.punto_a_punto():
-            pesi = [g.u[tipo] * (STELLE_FINALE if g in A.migliori else 1.0) if g is not escluso else 0.0
+            pesi = [g.u[tipo] * (A.uso_finale if g in A.migliori else 1.0) if g is not escluso else 0.0
                     for g in campo]
         else:
             pesi = [g.u[tipo] if g is not escluso else 0.0 for g in campo]
@@ -1147,7 +1188,9 @@ class Partita:
             if r() < sig(x_pp):
                 return self.palla_persa(A, D, prot, tipo)
             # vantaggio
-            attacco = prot.a[tipo] - malus_a + (A.blocco if tipo in (PNR, BLOCCHI) else 0.0)
+            attacco = prot.a[tipo] - malus_a - prot.carico + A.punti_attacco
+            if tipo in (PNR, BLOCCHI):
+                attacco += A.blocco
             if A.intesa is not None:
                 if tipo in GIOCHI_SQUADRA:
                     attacco += A.intesa_cinque
@@ -1157,7 +1200,7 @@ class Partita:
                     attacco += A.intesa_coppia(passatore, prot)
             if self.punto_a_punto():
                 attacco += prot.freddezza
-            difesa = self.difesa_di(D, difensore, tipo) - difensore.malus(adesso)
+            difesa = self.difesa_di(D, difensore, tipo) - difensore.malus(adesso) + D.punti_difesa
             x = (BASE_DUELLO[tipo] + K_DUELLO * SATURAZIONE * math.tanh((attacco - difesa) / SATURAZIONE)
                  + self.campo_a_favore(A, CAMPO_DUELLO)
                  + COSTO_RISCHIO * (D.pressione + RISCHIO_RECUPERO * (D.rischio - 50.0)) + self.punteggio(A, D) + A.visione
@@ -1254,13 +1297,13 @@ class Partita:
             contesto = 0.5 * difensore.d_contesto + 0.5 * D.aiuto
         else:
             contesto = difensore.d_contesto
-        contesto -= difensore.malus(adesso)
+        contesto += D.punti_difesa - difensore.malus(adesso)
         if D.difesa == ZONA:
             contesto += ZONA_CONTESTO.get(tiro, 0.0)
         contesto += (CONTESTO_VANTAGGIO[0] if vantaggio else CONTESTO_VANTAGGIO[1]) + CONTESTO_TIPO[tiro]
         if forzato is not None:
             contesto += FORZATO_CONTESTO
-        abilita = capacita - g.malus(adesso)
+        abilita = capacita - g.malus(adesso) - g.carico + A.punti_attacco
         if self.punto_a_punto():
             abilita += g.freddezza
         x = (LOGIT_BASE[tiro] + K_TIRO * SATURAZIONE_TIRO * math.tanh((abilita - CENTRO) / SATURAZIONE_TIRO)

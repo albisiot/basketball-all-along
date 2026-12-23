@@ -909,6 +909,7 @@ document.addEventListener("change", (ev) => {
     minutiRotazione(ev.target.dataset.rotMinuti, Number(ev.target.value));
     return provaRotazione();
   }
+  if (ev.target.dataset.gerarchia) return cambiaGerarchia(ev.target.dataset.gerarchia, ev.target.value);
   if (id === "n-squadre") {
     const sel = $("#n-posizione");
     const scelta = Number(sel.value) <= Number(ev.target.value) ? sel.value : "";
@@ -1245,8 +1246,8 @@ function cartaMandato(t) {
   const m = stato.mandato || {};
   const [dim, verso] = m.dimensione || [null, 1];
   return `<div class="carta"><h3>Mandato al tecnico</h3>
-    ${t ? `<p class="tenue piccolo"><button class="link" data-tecnico="${esc(t.id)}">${esc(t.nome)}</button> gioca con il quintetto ${esc(String(t.quintetto).toLowerCase())},
-      attacco ${esc(t.sistema)}, difesa ${esc(t.difesa)}. Puoi chiedergli fino a tre cose: più ti allontani dalle sue idee, meno ti ascolta.</p>` : ""}
+    ${t ? `<p class="tenue piccolo"><button class="link" data-tecnico="${esc(t.id)}">${esc(t.nome)}</button> gioca con il quintetto ${esc(String(t.quintetto).toLowerCase())}.
+      Puoi chiedergli fino a tre cose: più ti allontani dalle sue idee, meno ti ascolta.</p>` : ""}
     <div class="campo"><label for="m-quintetto">Quintetto</label><select id="m-quintetto"><option value="">Lo sceglie il tecnico</option>
       ${SC().quintetti.map((q) => `<option ${m.quintetto === q ? "selected" : ""}>${esc(q)}</option>`).join("")}</select></div>
     <div class="due"><div class="campo"><label for="m-dimensione">Gioco</label><select id="m-dimensione"><option value="">Come vuole il tecnico</option>
@@ -1290,11 +1291,11 @@ async function ufficioStagione() {
     s.tecnico ? chiama("tecnico", { id: s.tecnico.id }) : null]);
   const obiettivo = pre ? `<div class="carta"><h2>Stagione ${s.stagione}</h2>
       <p>La proprietà chiede di chiudere tra ${ilN(s.obiettivo[0])} e ${ilN(s.obiettivo[1])} posto. Fiducia: ${s.fiducia}.</p>
-      <p class="tenue piccolo">Prima della prima giornata: dai il mandato al tecnico, scegli l'intensità degli allenamenti e fino a ${SC().posti_piani} piani individuali.</p></div>` : "";
+      <p class="tenue piccolo">Prima della prima giornata: dai il mandato al tecnico, scegli gli schemi e le gerarchie, l'intensità degli allenamenti e fino a ${SC().posti_piani} piani individuali.</p></div>` : "";
   const proposte = s.scambi && (s.scambi.ricevute.length || s.scambi.controproposte.length);
   const sopra = richiestaNuova();
   return obiettivo + (sopra ? cartaPresidenza() : "") + cartaProssima(cal, cl) + (proposte ? cartaFinestra() : "") + cartaUltima(cl) + cartaClassifica(cl) + cartaMercatoStagione() + cartaAnticipati()
-    + (proposte ? "" : cartaFinestra()) + cartaSquadra() + cartaUmoreSquadra() + cartaSpogliatoio() + (sopra ? "" : cartaPresidenza()) + cartaMandato(tec)
+    + (proposte ? "" : cartaFinestra()) + cartaSquadra() + cartaUmoreSquadra() + cartaSpogliatoio() + (sopra ? "" : cartaPresidenza()) + cartaSchemi() + cartaMandato(tec)
     + cartaAllenamento() + cartaRapporto(rap) + cartaNotizie() + cartaCassa() + cartaStaff();
 }
 
@@ -2013,10 +2014,10 @@ function cartaContratto(g) {
 
 // DEC45: umore di un giocatore della tua rosa, con le cause e gli effetti
 const NOMI_CAUSE = { minuti: "Minuti", risultati: "Risultati", contratto: "Contratto", tecnico: "Intesa con il tecnico",
-  spogliatoio: "Spogliatoio", promesse: "Promesse", media: "Pressione dei media" };
+  spogliatoio: "Spogliatoio", promesse: "Promesse", media: "Pressione dei media", gerarchie: "Gerarchie in attacco" };
 const TESTI_CAUSE = { minuti: "gioca meno di quanto si aspetta", risultati: "la squadra perde troppo", contratto: "si sente pagato poco",
   tecnico: "non si trova con il tecnico", spogliatoio: "non sta bene nello spogliatoio", promesse: "non si fida più delle tue promesse",
-  media: "soffre la pressione dei media" };
+  media: "soffre la pressione dei media", gerarchie: "vuole più responsabilità in attacco" };
 function cartaUmore(g) {
   const u = g.umore_dettaglio;
   if (!u) return "";
@@ -2420,6 +2421,14 @@ async function confrontaCon(el) {
 // Filosofia: barra a gradiente con un indicatore (0 e 100 sono i due estremi, il nome dice quali)
 const barraFilosofia = (nome, v) => `<div class="area filo"><span>${esc(nome)}</span><div class="traccia"><i style="left:${Math.max(0, Math.min(100, v))}%"></i></div><b>${v}</b></div>`;
 
+// LEG209: gli schemi che conosce, con quanto sono adatti alla tua rosa
+function cartaRepertorio(t) {
+  const gruppo = (attacco, nome) => `<h4 class="titolo-schemi">${nome}</h4><div class="lista">${t.repertorio.filter((x) => x.attacco === attacco).map((x) => `<div class="voce"><div class="corpo">
+      <div class="nome">${esc(x.nome)}</div><div class="etichette">${adattoB(x)}</div></div><div class="valore">${x.padronanza}<small>padronanza</small></div></div>`).join("")}</div>`;
+  return `<div class="carta"><h3>Schemi che conosce</h3>${gruppo(true, "Attacco")}${gruppo(false, "Difesa")}
+    ${t.repertorio.some((x) => x.adatto) ? '<p class="tenue piccolo">Il giudizio dice quanto ogni schema è adatto ai tuoi giocatori di oggi.</p>' : ""}</div>`;
+}
+
 function htmlTecnico(t) {
   const info = t.info || {};
   const prezzo = t.stipendio != null ? ` a ${cr(t.stipendio)} crediti a stagione` : "";
@@ -2435,6 +2444,7 @@ function htmlTecnico(t) {
     ${k ? `<p class="piccolo">Contratto: ${cr(k.stipendio)} crediti a stagione, ancora ${stagioni(k.anni)}.</p>` : ""}
     ${info.stile ? `<p><b>${esc(info.stile)}</b></p>` : ""}${info.note ? `<p class="tenue piccolo">${esc(info.note)}</p>` : ""}
     <div class="cifre">${cifra("quintetto", esc(t.quintetto))}${cifra("attacco", esc(t.sistema))}${cifra("difesa", esc(t.difesa))}</div>
+    ${cartaRepertorio(t)}
     <div class="carta"><h3>Filosofia</h3><div class="aree">${Object.entries(t.filosofia).map(([k2, v]) => barraFilosofia(nomeCodice("filosofia", k2), v)).join("")}</div>
       <p class="tenue piccolo">Il segno indica dove sta il tecnico tra i due estremi: a sinistra poco, a destra molto.</p></div>
     <div class="carta"><h3>Competenze</h3><div class="aree">${Object.entries(t.competenze).map(([k2, v]) => barraValore(nomeCodice("competenze", k2), v)).join("")}</div></div>
@@ -2690,7 +2700,8 @@ function cartaFormazione(r) {
     ${riserve.length ? `<div class="panchina">${riserve.map((x) => `<button class="maglia-panchina" data-giocatore="${esc(x.id)}" title="${esc(x.nome)}${x.compito ? `: ${esc(x.compito)}` : ""}">
       ${pallino(x.intesa)}<b>${esc(x.pos)}</b> ${esc(x.cognome)} <small class="${x.fissati ? "tuoi" : ""}">${x.minuti}'</small></button>`).join("")}</div>` : ""}
     ${conIntesa ? LEGENDA_INTESA : ""}
-    ${rosaMostrata.utente && stato.rotazione ? `<div class="bottoni"><button class="bottone secondario" data-azione="rotazione" data-quale="${stato.rotazione.importanti && ["importante", "decisiva"].includes(livelloRosa) ? "importanti" : "tutte"}">Scegli rotazione e minuti</button></div>` : ""}</div>`;
+    ${rosaMostrata.utente && stato.rotazione ? `<div class="bottoni"><button class="bottone secondario" data-azione="rotazione" data-quale="${stato.rotazione.importanti && ["importante", "decisiva"].includes(livelloRosa) ? "importanti" : "tutte"}">Scegli rotazione e minuti</button>
+      <button class="bottone secondario" data-azione="schemi">Schemi e gerarchie</button></div>` : ""}</div>`;
 }
 
 // ------------------------------------------------------------ DEC75: la rotazione decisa dall'utente
@@ -2899,7 +2910,118 @@ function rigaRotazioneBreve() {
   const chi = (k) => [...new Map(Object.values(r).flatMap((x) => x[k]).map((x) => [x.id, x.nome])).values()].map(esc).join(", ");
   const fermi = chi("fermi"), partiti = chi("partiti");
   return `<p class="piccolo riga-breve"><span>Rotazione: ${testo}.${fermi ? ` <span class="t-rossa">Oggi manca: ${fermi}.</span>` : ""}${partiti ? ` <span class="t-rossa">Non più in rosa: ${partiti}.</span>` : ""}</span>
-    <button class="bottone secondario piccolo" data-azione="rotazione">Rotazione</button></p>`;
+    <button class="bottone secondario piccolo" data-azione="rotazione">Rotazione</button></p>${["prestagione", "stagione"].includes(stato.fase) ? "" : rigaSchemiBreve()}`;
+}
+
+// ------------------------------------------------------------ DEC91, DEC92: schemi e gerarchie
+// Il foglio ha tre schede: attacco, difesa e gerarchie. Ogni tocco vale subito, dalla prossima partita.
+let sch = null;          // {quale, dati}
+const SCHEDE_SCHEMI = { attacco: "Attacco", difesa: "Difesa", gerarchie: "Gerarchie" };
+const COLORI_ADATTO = { 5: "verde", 4: "verde", 3: "", 2: "gialla", 1: "rossa" };
+const VOCI_GERARCHIE = { prima: "Prima scelta", seconda: "Seconda scelta", terza: "Terza scelta", regia: "Porta palla", finale: "Tira nel finale" };
+const adattoB = (x) => (x.adatto ? `<span class="etichetta ${COLORI_ADATTO[x.grado]}">${esc(x.adatto)}</span>` : "");
+const schemiInBreve = (s) => `in attacco ${esc(s.attacco.nome)}, in difesa ${esc(s.difesa.nome)}`;
+
+function rigaSchemiBreve() {
+  const s = stato.schemi;
+  if (!s) return "";
+  return `<p class="piccolo riga-breve"><span>Schemi: ${schemiInBreve(s)}.</span>
+    <button class="bottone secondario piccolo" data-azione="schemi">Schemi</button></p>`;
+}
+
+function cartaSchemi() {
+  const s = stato.schemi;
+  if (!s) return "";
+  const riga = (voce) => `<div class="voce"><div class="corpo"><div class="nome">${esc(s[voce].nome)}</div>
+      <div class="dett">${SCHEDE_SCHEMI[voce]} · ${s[voce].tuo ? "l'hai chiesto tu" : "scelto dal tecnico"}</div></div>
+      <div class="valore">${s[voce].assimilato}%<small>assimilato</small></div></div>`;
+  const g = Object.entries(s.gerarchie).map(([k, x]) => `${VOCI_GERARCHIE[k].toLowerCase()} ${esc(x.cognome)}`);
+  return `<div class="carta"><h3>Schemi e gerarchie</h3><div class="lista">${riga("attacco")}${riga("difesa")}</div>
+    <p class="tenue piccolo">${g.length ? `Gerarchie in attacco: ${g.join(", ")}.` : "Gerarchie in attacco: nessuna, i tiri si dividono da soli."}${s.studio ? ` Il tecnico studia: ${esc(s.studio)}.` : ""}</p>
+    <div class="bottoni"><button class="bottone secondario" data-azione="schemi">Scegli schemi e gerarchie</button></div></div>`;
+}
+
+async function apriSchemi(quale = "attacco") {
+  try {
+    sch = { quale, dati: await chiama("schemi") };
+    apriFoglio(`<h2>Schemi e gerarchie</h2><div id="schemi">${htmlSchemi()}</div>`);
+  } catch (e) { avviso(e.message); }
+}
+
+function ridisegnaSchemi() {
+  const box = $("#schemi");
+  if (box && sch) box.innerHTML = htmlSchemi();
+}
+
+// Una scelta: si salva, poi si rileggono la pagina e l'Ufficio sotto
+async function salvaSchemi(cmd, args, testo) {
+  try {
+    stato = await chiama(cmd, args);
+    sch.dati = await chiama("schemi");
+    disegna();
+    if (testo) avviso(testo, true);
+  } catch (e) { avviso(e.message); }
+  ridisegnaSchemi();
+}
+
+function rigaSchema(x, d) {
+  const conosce = x.padronanza != null, usa = d.in_uso === x.nome, studia = sch.dati.studio && sch.dati.studio.nome === x.nome;
+  const bottone = conosce
+    ? usa ? `<span class="etichetta verde">in uso</span>` : `<button class="bottone secondario piccolo" data-azione="sch-usa" data-nome="${esc(x.nome)}">Usa</button>`
+    : !sch.dati.tecnico ? "" : studia ? '<button class="bottone secondario piccolo" data-azione="sch-studia">Smetti</button>'
+      : `<button class="bottone secondario piccolo" data-azione="sch-studia" data-nome="${esc(x.nome)}">Fagli studiare</button>`;
+  return `<div class="schema ${usa ? "usato" : ""}"><div class="testa-schema"><div><b>${esc(x.nome)}</b>
+      <span class="etichette">${adattoB(x)}${x.casa ? '<span class="etichetta">il suo preferito</span>' : ""}</span></div>${bottone}</div>
+    <p class="tenue piccolo">${esc(x.testo)} Per farlo bene: ${esc(x.serve)}.</p>
+    ${conosce ? `<div class="aree">${barraValore("Il tecnico", x.padronanza)}${barraValore("La squadra", x.assimilato)}</div>`
+    : `<p class="piccolo">${studia ? `Lo sta studiando: ancora ${x.giornate} giornate.` : `Il tecnico non lo conosce${x.giornate ? `: per impararlo servono ${x.giornate} giornate` : ""}.`}</p>`}</div>`;
+}
+
+function htmlSchemi() {
+  const s = sch.dati, q = sch.quale;
+  const schede = `<div class="chips livelli" role="tablist">${Object.entries(SCHEDE_SCHEMI).map(([k, nome]) => `<button class="chip ${k === q ? "attiva" : ""}" role="tab"
+    aria-selected="${k === q}" data-azione="sch-quale" data-quale="${k}">${nome}</button>`).join("")}</div>`;
+  if (q === "gerarchie") return schede + htmlGerarchie(s);
+  const d = s[q];
+  return `${schede}
+    <p class="tenue piccolo">Scegli tra ${q === "attacco" ? "gli attacchi" : "le difese"} che ${esc(s.nome_tecnico)} conosce. Con uno schema nuovo all'inizio si gioca un po' peggio: la squadra lo impara partita dopo partita.
+      Il giudizio («adatto», «poco adatto»…) dice quanto i tuoi giocatori hanno quello che serve, rispetto agli altri club; le barre, quanto lo sanno il tecnico e la squadra.</p>
+    <div class="carta uomini-rotazione"><div><b>${d.voluto ? "Hai scelto tu" : "Decide il tecnico"}</b><small class="tenue">${d.voluto ? `Il tecnico userebbe ${esc(d.del_tecnico)}` : "Sceglie a inizio e a metà stagione"}</small></div>
+      ${d.voluto ? '<button class="bottone secondario piccolo" data-azione="sch-usa">Fai decidere a lui</button>' : ""}</div>
+    <div class="carta">${d.schemi.map((x) => rigaSchema(x, d)).join("")}</div>
+    <p class="tenue piccolo">Il tecnico può studiare uno schema alla volta. Se cambi tecnico si riparte dai suoi.</p>`;
+}
+
+function htmlGerarchie(s) {
+  const scelto = (k) => (s.gerarchie[k] ? s.gerarchie[k].id : "");
+  const campo = (k, vuoto) => `<div class="campo"><label for="ger-${k}">${VOCI_GERARCHIE[k]}</label><select id="ger-${k}" data-gerarchia="${k}">
+    <option value="">${vuoto}</option>${s.giocatori.map((g) => `<option value="${esc(g.id)}" ${scelto(k) === g.id ? "selected" : ""}>${esc(g.nome)} (${esc(g.pos)}, ${g.stima}${g.punti != null ? `, ${num(g.punti)} punti` : ""})</option>`).join("")}</select></div>`;
+  return `<p class="tenue piccolo">Decidi a chi vanno i palloni. Chi ha più tiri segna di più, ma trova difese più attente: se sono davvero i più bravi non ci perdi, altrimenti la squadra segna meno.</p>
+    <div class="carta"><h3>Chi attacca</h3>${campo("prima", "Nessuna: si dividono da soli")}${campo("seconda", "Nessuna")}${campo("terza", "Nessuna")}
+      <p class="tenue piccolo">Essere una scelta fa piacere. Se uno dei tuoi due migliori non ha nessun compito, ci resta male.</p></div>
+    <div class="carta"><h3>Compiti</h3>${campo("regia", "Decide il gioco")}${campo("finale", "I due migliori in campo")}
+      <p class="tenue piccolo">Chi porta palla gioca più pick and roll e fa più passaggi: scegli uno che lo sa fare. Chi tira nel finale è in campo e ha più palloni quando la partita è punto a punto.</p></div>
+    ${Object.keys(s.gerarchie).length ? '<div class="bottoni"><button class="bottone secondario" data-azione="ger-togli">Togli tutte le gerarchie</button></div>' : ""}`;
+}
+
+// Prima, seconda e terza scelta restano in fila e senza doppioni: chi si sposta lascia il posto di prima
+function cambiaGerarchia(voce, id) {
+  const ora = Object.fromEntries(Object.entries(sch.dati.gerarchie).map(([k, x]) => [k, x.id]));
+  const fila = ["prima", "seconda", "terza"];
+  if (fila.includes(voce)) {
+    const posti = fila.map((k) => ora[k] || null), i = fila.indexOf(voce), prima = posti.indexOf(id);
+    if (id && prima >= 0) posti[prima] = posti[i];
+    posti[i] = id || null;
+    const pieni = posti.filter(Boolean);
+    fila.forEach((k, n) => { ora[k] = pieni[n] || null; });
+  } else ora[voce] = id || null;
+  return salvaSchemi("scegli_gerarchie", ora);
+}
+
+function usaSchema(el) {
+  const args = { attacco: sch.dati.attacco.voluto, difesa: sch.dati.difesa.voluto };
+  args[sch.quale] = el.dataset.nome || null;
+  return salvaSchemi("scegli_schemi", args, el.dataset.nome ? `${el.dataset.nome}: dalla prossima partita` : "Decide il tecnico");
 }
 
 function cartaStaffDi(r) {
@@ -4385,6 +4507,11 @@ const AZIONI_PAGINA = {
   "rot-salva": salvaRotazione,
   "rot-azzera": azzeraRotazione,
   "rot-togli": togliSeconda,
+  schemi: (el) => apriSchemi(el.dataset.quale),
+  "sch-quale": (el) => { sch.quale = el.dataset.quale; ridisegnaSchemi(); },
+  "sch-usa": usaSchema,
+  "sch-studia": (el) => salvaSchemi("studia_schema", { nome: el.dataset.nome || null }, el.dataset.nome ? `Il tecnico studia ${el.dataset.nome}` : ""),
+  "ger-togli": () => salvaSchemi("scegli_gerarchie", {}),
   priorita: (el) => azione("priorita", { priorita: el.dataset.priorita }, null),
   intensita: (el) => azione("scegli_intensita", { intensita: el.dataset.intensita }, null),
   discorso,
