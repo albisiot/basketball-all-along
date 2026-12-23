@@ -33,6 +33,7 @@ import intesa as it
 import inventati as inv
 import mercato as mc
 import partita as pt
+import presidente as pd
 import salute as sl
 import scambi as sc
 import staff as sf
@@ -488,7 +489,7 @@ def in_campo(lega, s):
     base = sg.tecnico_in_panchina(lega, s)
     st = lega.stagione
     x = st.in_campo.get(s.numero) if st is not None else None
-    return x if x is not None and x.tecnico.id == base.id else tt.applica_mandato(base, s.mandato)
+    return x if x is not None and x.tecnico.id == base.id else tt.applica_mandato(base, s.mandato, sg.ascolto(lega, s))
 
 
 def prevista(lega, s, importanza=tt.NORMALE, indicazioni=None):
@@ -931,6 +932,108 @@ def spogliatoio(car):
             "promesse": [promessa(car, p) for p in st.promesse], "massimo_promesse": sp.MASSIMO_APERTE,
             "pressione": round(u.pressione), "livello": sp.livello_pressione(u.pressione),
             "conferenza": sg.puo_conferenza(L) if car.fase in FASI_PROMESSE else None}
+
+
+# ---------------------------------------------------------------- presidente e tecnico (DEC84, DEC85)
+
+def testo_richiesta(car, r):
+    """LEG193, LEG197: che cosa è stato chiesto, con quello che serve per controllarla."""
+    L = car.lega
+    nome = L.giocatori[r.id].nome if r.id else None
+    entro = f"entro la giornata {r.scadenza}"
+    if r.tipo == pd.GIOVANE:
+        return f"Fai giocare {nome} almeno {r.soglia:.0f} minuti a partita nelle prossime {r.servono} gare"
+    if r.tipo == pd.STELLA:
+        return f"Prendi un giocatore che entri tra i primi {r.soglia:.0f} della tua rosa, {entro}"
+    if r.tipo == pd.TASSA:
+        return f"Scendi a {sg.cifra(r.soglia)} di monte stipendi o meno, {entro}"
+    if r.tipo == pd.PREFERITO:
+        return f"Non cedere {nome} fino alla giornata {r.scadenza}"
+    if r.tipo == pd.RITMO:
+        return (f"Gioca più veloce: ritmo del tecnico almeno {r.soglia:.0f} in {r.servono} gare, {entro}")
+    if r.tipo == pd.PARTITA:
+        cosa = f"Non perdere di più di {r.soglia:.0f} punti" if r.soglia else "Vinci la partita"
+        return f"{cosa} contro {car.nome(r.avversario)}, giornata {r.scadenza}"
+    if r.tipo == pd.RUOLO:
+        ruolo = {c.GUARDIA: "una guardia", c.ALA: "un'ala", c.CENTRO: "un centro"}[r.ruolo]
+        return f"Prendi {ruolo} che entri tra i primi {r.soglia:.0f} della rosa, {entro}"
+    return f"Fai riposare {nome}: al massimo {r.soglia:.0f} minuti a partita nelle prossime {r.servono} gare"
+
+
+def testo_esito_richiesta(car, r):
+    """La notizia di fine richiesta."""
+    cosa = testo_richiesta(car, r)
+    cosa = cosa[0].lower() + cosa[1:]
+    if r.da == pd.PRESIDENTE:
+        testo = {pd.RIUSCITA: "Il presidente è contento", pd.FALLITA: "Il presidente è deluso",
+                 pd.RIFIUTATA: "Il presidente non l'ha presa bene",
+                 pd.CADUTA: "La richiesta del presidente non vale più"}[r.stato]
+    else:
+        testo = {pd.RIUSCITA: "Il tecnico è contento", pd.FALLITA: "Il tecnico è deluso",
+                 pd.RIFIUTATA: "Il tecnico non ha avuto quello che chiedeva",
+                 pd.CADUTA: "La richiesta del tecnico non vale più"}[r.stato]
+    soldi = f" Arrivano {sg.cifra(r.crediti)} crediti." if r.stato == pd.RIUSCITA and r.crediti else ""
+    return f"{testo} ({cosa}).{soldi}"
+
+
+def testo_risposta(car, r, risposta, esito):
+    """Che cosa succede dopo la risposta dell'utente, in una frase."""
+    if r.da == pd.TECNICO:
+        if risposta == "porta":
+            if not esito:
+                return "Il presidente dice di no. Puoi ancora dire di sì al tecnico, ma contro il suo parere"
+            return "Il presidente è d'accordo" + (f": {sg.cifra(r.crediti)} crediti se lo prendi" if r.crediti else "")
+        return "Hai detto di no al tecnico" if risposta == "rifiuta" else "Hai detto di sì al tecnico"
+    if risposta in pd.TRATTATIVE:
+        if not esito:
+            return "Il presidente non cede: la richiesta resta com'è"
+        return (f"Il presidente ci sta: {sg.cifra(r.crediti)} crediti se ci riesci" if risposta == pd.CREDITI
+                else "Il presidente si accontenta di meno")
+    return {"senti": "Il tecnico è d'accordo: ci pensa lui" if esito else "Il tecnico non è d'accordo",
+            "convinci": "L'hai convinto: ci pensa lui" if esito else "Non l'hai convinto",
+            "insisti": "Il tecnico lo farà, ma non l'ha presa bene",
+            "difendi": "Hai difeso il tecnico davanti al presidente", "rifiuta": "Hai detto di no al presidente",
+            "accetta": "Hai accettato la richiesta"}[risposta]
+
+
+def riga_richiesta(car, r):
+    """Una richiesta per la pagina: testo, stato, a che punto è e le risposte possibili oggi."""
+    L, u, st = car.lega, car.u, car.lega.stagione
+    quale = sg.carattere_presidente(L, u)
+    d = {"da": r.da, "tipo": r.tipo, "nome": pd.NOMI[r.tipo], "testo": testo_richiesta(car, r), "stato": r.stato,
+         "scadenza": r.scadenza, "giocatore": r.id, "accordo": r.accordo, "parere": r.parere, "crediti": r.crediti,
+         "trattata": r.trattata, "concessa": r.concessa, "fiducia": round(r.fiducia, 1), "risposte": []}
+    if r.da == pd.PRESIDENTE:
+        d["effetti"] = list(pd.effetti(r, quale))
+        d["effetti"][0] = round(pd.guadagno(st.presidenza, d["effetti"][0]), 1)
+    if r.stato == pd.NUOVA and car.fase in FASI_PROMESSE:
+        d["risposte"] = sg.risposte_possibili(L, u, r)
+        d["rispondi_entro"] = min(r.scadenza, st.presidenza[-1].giornata + pd.RISPOSTA)
+    if r.stato == pd.APERTA:
+        if r.tipo in (pd.GIOVANE, pd.RIPOSO):
+            d["punto"] = (f"{r.gare} gare su {r.servono}, {r.somma / r.gare:.1f} minuti di media".replace(".", ",")
+                          if r.gare else f"0 gare su {r.servono}")
+        elif r.tipo == pd.RITMO:
+            ritmo = in_campo(L, u).tecnico.dimensioni[pd.DIMENSIONE_RITMO]
+            d["punto"] = f"{r.gare} gare su {r.servono}, ritmo di oggi {ritmo:.0f}"
+        elif r.tipo == pd.TASSA:
+            d["punto"] = f"monte di oggi {sg.cifra(u.monte())}"
+    return d
+
+
+def presidenza(car):
+    """DEC84, DEC85, per l'Ufficio: il presidente, il rapporto con il tecnico, la richiesta di oggi e quelle già
+    chiuse nella stagione. None senza motore o prima della prima stagione."""
+    L, u, st = car.lega, car.u, car.lega.stagione
+    if not L.regole.motore or st is None:
+        return None
+    nome, testo = pd.CARATTERI[sg.carattere_presidente(L, u)][:2]
+    oggi = sg.aperta(st)
+    return {"nome": sg.nome_presidente(L, u), "carattere": nome, "descrizione": testo,
+            "rapporto": round(u.rapporto) if u.tecnico is not None else None,
+            "livello": pd.livello_rapporto(u.rapporto), "soglia_rinnovo": pd.SOGLIA_RINNOVO,
+            "oggi": riga_richiesta(car, oggi) if oggi is not None else None,
+            "chiuse": [riga_richiesta(car, r) for r in st.presidenza if r is not oggi]}
 
 
 def umore_squadra(car):

@@ -147,6 +147,7 @@ class Squadra:
     durate: dict = field(default_factory=dict)   # id → stagioni di quell'offerta, scelte dall'utente (DEC41)
     leader: str | None = None                    # id del leader dello spogliatoio (LEG188)
     pressione: float = 25.0                      # dei media, da 0 a 100 (LEG191)
+    rapporto: float = 50.0                       # tra l'utente e il suo tecnico, da 0 a 100 (LEG196)
     rotazioni: dict = field(default_factory=dict)   # «tutte» e «importanti» → tattica.Indicazioni (LEG174)
 
     def conta(self, ruolo):

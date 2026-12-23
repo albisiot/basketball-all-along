@@ -40,6 +40,7 @@ import draft
 import inventati as inv
 import lega as lg
 import mercato as mc
+import presidente as pd
 import scambi as sc
 import spogliatoio as sp
 import staff as sf
@@ -176,6 +177,7 @@ class Carriera:
         self.hall = []                    # LEG154: (id, stagione dell'ingresso, punteggio) nella Hall of Fame
         self.valutati = set()             # id dei ritirati già valutati per la Hall of Fame
         self.maglie = {}                  # LEG155: club → [(id, stagione)] delle maglie ritirate
+        self.presentato = None            # il club di cui si è già presentato il presidente (DEC84)
         self.valori = {}                  # DEC44: id → [(stagione, valore × 10)] a fine regular season e playoff
 
     # ------------------------------------------------------------ creazione
@@ -334,7 +336,7 @@ class Carriera:
         media = L.contesto.media_tecnici
         if sg.in_corso(u.tecnico) is None:
             puo = [t for t in tc.liberi(L.tecnici) if cs.accessibile(u, tc.stipendio(t, media))]
-            if u.tecnico is not None and cs.accessibile(u, tc.stipendio(u.tecnico, media)):
+            if u.tecnico is not None and not sg.rifiuta_rinnovo(u) and cs.accessibile(u, tc.stipendio(u.tecnico, media)):
                 puo.append(u.tecnico)
             if puo:
                 raise ValueError("Rinnova il tecnico o scegline un altro")
@@ -470,6 +472,7 @@ class Carriera:
         a, b = u.direttore.obiettivo
         self.notizia(f"Stagione {self.stagione}: la proprietà chiede di chiudere tra il {a}° e il {b}° posto.",
                      "utente")
+        self.presenta_presidente()
         tassa = L.stagione.tasse.get(u.numero)
         if tassa is not None:
             dovuta, mancano = tassa
@@ -477,6 +480,16 @@ class Carriera:
                                                                        "insufficiente: la proprietà se ne ricorda"
                                                                        if mancano > 0 else "") + ".", "utente")
         self.fase = "prestagione"
+
+    def presenta_presidente(self):
+        """DEC84, LEG192: alla prima stagione con un club il presidente si presenta."""
+        L, u = self.lega, self.u
+        if not L.regole.motore or self.presentato == self.numero:
+            return
+        self.presentato = self.numero
+        nome, testo = pd.CARATTERI[sg.carattere_presidente(L, u)][:2]
+        self.notizia(f"Il presidente è {sg.nome_presidente(L, u)}. {nome}: {testo}. Durante la stagione ti chiederà "
+                     "qualcosa.", "utente")
 
     def mandato(self, quintetto=None, dimensione=None, verso=1, giovani=False):
         self.in_fase("prestagione", "stagione", "meta")
@@ -544,6 +557,27 @@ class Carriera:
         prima, dopo = sg.conferenza(self.lega, self.u, tono)
         return {"conferenza": [round(prima), round(dopo)]}
 
+    def rispondi(self, risposta):
+        """DEC84, DEC85 (LEG194-LEG197): la risposta alla richiesta di oggi del presidente o del tecnico."""
+        self.in_fase("stagione", "final_eight", "meta")
+        storie = len(self.lega.stagione.storie)
+        prima = self.u.direttore.fiducia, self.u.rapporto
+        r, esito = sg.rispondi(self.lega, self.u, risposta)
+        self.notizie_spogliatoio(storie)
+        return {"risposta_richiesta": {"testo": vs.testo_risposta(self, r, risposta, esito),
+                                       "fiducia": [round(prima[0]), round(self.u.direttore.fiducia)],
+                                       "rapporto": [round(prima[1]), round(self.u.rapporto)]}}
+
+    def richiesta_nuova(self):
+        """DEC84, DEC85: dopo una giornata, se il presidente o il tecnico chiedono qualcosa: notizia e vero."""
+        r = sg.nuova_richiesta(self.lega, self.u)
+        if r is None:
+            return False
+        chi = "Il presidente" if r.da == pd.PRESIDENTE else self.u.tecnico.nome
+        testo = vs.testo_richiesta(self, r)
+        self.notizia(f"{chi} ti chiede: {testo[0].lower()}{testo[1:]}.", "utente")
+        return True
+
     def scegli_intensita(self, intensita):
         self.in_fase(*FASI_STAGIONE)
         sg.scegli_intensita(self.u, intensita)
@@ -564,12 +598,14 @@ class Carriera:
         L, u = self.lega, self.u
         al.scegli(u, L.rnd, u.direttore.competenza, L.contesto.medie_tre, L.dati.pesi_aree, sg.insegnamento(L, u))
 
-    def gioca(self, fino="giornata", avanzamento=None, data=None):
+    def gioca(self, fino="giornata", avanzamento=None, data=None, richieste=False):
         """Regular season: una giornata, fino a metà stagione (poi la Final Eight), fino alla fine della regular season
         (fermandosi a Final Eight e metà stagione) o tutto il resto della stagione, playoff compresi, senza fermarsi.
         Con una data (DEC46, LEG156: «AAAA-MM-GG» del calendario) tutte le giornate fino a quel giorno compreso,
         fermandosi anche lì a metà stagione e alla fine della regular season. Dopo ogni giornata l'avanzamento riceve
-        anche la gara dell'utente (JSON, come una riga di viste.calendario), così la pagina la mostra subito."""
+        anche la gara dell'utente (JSON, come una riga di viste.calendario), così la pagina la mostra subito.
+        richieste (DEC84, DEC85): vero se il presidente e il tecnico possono chiedere qualcosa; quando succede si smette
+        di giocare, così l'utente risponde. Falso per chi gioca tutto di seguito: nessuno chiede niente."""
         self.in_fase("prestagione", "stagione")
         if fino not in GIOCA:
             raise ValueError(f"Fino a dove? {', '.join(GIOCA)}")
@@ -602,6 +638,8 @@ class Carriera:
             if avanzamento is not None:
                 avanzamento(st.giornata, len(st.calendario), f"Giornata {st.giornata} di {len(st.calendario)}",
                             json.dumps(vs.gara_calendario(self, st.giornata), ensure_ascii=False))
+            if richieste and st.giornata < fine and self.richiesta_nuova():
+                break
         if st.giornata >= fine and andata:
             self.fine_andata()
         elif st.giornata >= fine:
@@ -641,6 +679,8 @@ class Carriera:
                 testo = f"{nome(ids[0])} ci è rimasto male: {nome(ids[1])}, suo amico, non è più nella squadra."
             elif tipo == "pressione":
                 testo = "La pressione dei media è molto alta: puoi parlare ai giornalisti dall'Ufficio."
+            elif tipo.startswith("richiesta_"):
+                testo = vs.testo_esito_richiesta(self, st.presidenza[ids[0]])
             else:
                 cosa = sp.PROMESSE[ids[1]].lower()
                 testo = (f"Promessa mantenuta a {nome(ids[0])} ({cosa})." if tipo == "promessa_mantenuta"
@@ -1277,6 +1317,7 @@ class Carriera:
         d = {"id": x.id, "nome": x.nome, "contratto": self.contratto(x), "scaduto": sg.in_corso(x) is None}
         if d["scaduto"] and self.fase == "tecnico":
             d["rinnovo"] = round(stipendio, 2)
+            d["rifiuta"] = x is self.u.tecnico and sg.rifiuta_rinnovo(self.u)   # LEG196
         return d
 
     def club(self, s):
@@ -1308,6 +1349,7 @@ class Carriera:
             "incarichi": list(u.incarichi), "rosa": len(u.rosa), "ruoli": {r: u.conta(r) for r in c.RUOLI},
             "notizie": self.notizie[-NOTIZIE_STATO:][::-1],
             "umore": vs.umore_squadra(self), "spogliatoio": vs.spogliatoio(self),
+            "presidenza": vs.presidenza(self),
         }
         if st is not None and self.fase in FASI_STAGIONE:
             esito.update({"giornata": st.giornata, "giornate": len(st.calendario), "morale": round(u.morale, 1),
@@ -1583,7 +1625,7 @@ class Carriera:
         self.lega.dati = inv.dati_carriera(SESSIONE.dati, self.lega.inventati)
         # salvataggi del blocco 1 della fase 10
         for nome, vuoto in (("carriere", {}), ("infortuni", {}), ("movimenti", []), ("albo", {}), ("hall", []),
-                            ("valutati", set()), ("maglie", {}), ("valori", {})):
+                            ("valutati", set()), ("maglie", {}), ("valori", {}), ("presentato", None)):
             self.__dict__.setdefault(nome, vuoto)
         st = self.lega.stagione
         if st is not None and "dettagli" not in st.__dict__:
@@ -1593,7 +1635,8 @@ class Carriera:
         if st is not None and "cessioni" not in st.__dict__:   # DEC45
             st.cessioni = []
         if st is not None:   # DEC82, DEC83: spogliatoio, promesse e media
-            for nome, vuoto in (("promesse", []), ("conferenze", []), ("storie", []), ("amici", {}), ("attriti", set())):
+            for nome, vuoto in (("promesse", []), ("conferenze", []), ("storie", []), ("amici", {}), ("attriti", set()),
+                                ("presidenza", [])):
                 st.__dict__.setdefault(nome, vuoto)
         if st is not None and "importanze" not in st.__dict__:   # DEC74
             st.importanze = []
@@ -1612,6 +1655,7 @@ class Carriera:
         for s in self.lega.squadre:
             s.__dict__.setdefault("durate", {})
             s.__dict__.setdefault("rotazioni", {})
+            s.__dict__.setdefault("rapporto", pd.RAPPORTO_INIZIO)   # DEC85
         migra_scelte(self.lega)
 
 
@@ -1718,7 +1762,7 @@ AZIONI = {
     "scegli_tecnico", "rinnova_contratto", "tieni_tecnico", "scegli_staff", "conferma_staff",
     "avvia_draft", "avanza_draft", "scegli_giocatore", "scelta_automatica", "completa_draft", "osserva",
     "estrai_lotteria", "mandato", "gioca", "gioca_final_eight", "continua_meta", "gioca_playoff", "priorita",
-    "scegli_rotazione", "togli_rotazione", "discorso", "prometti", "conferenza", "scegli_intensita", "assegna_piano", "togli_piano",
+    "scegli_rotazione", "togli_rotazione", "discorso", "prometti", "conferenza", "rispondi", "scegli_intensita", "assegna_piano", "togli_piano",
     "piani_automatici", "continua", "nuovo_club",
     "rinnova", "conferma_rinnovi", "taglia", "rinnova_anticipato", "proponi_scambio", "cerca_offerte",
     "accetta_controproposta", "rifiuta_controproposta", "accetta_proposta", "rifiuta_proposta", "chiudi_scambi", "offri",

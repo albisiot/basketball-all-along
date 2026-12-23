@@ -37,7 +37,9 @@ import giocatori as gm
 import intesa as it
 import lega as lg
 import mercato as mc
+import nomi
 import partita as pt
+import presidente as pd
 import salute as sl
 import scambi as sc
 import spogliatoio as sp
@@ -176,7 +178,7 @@ def in_campo(lega, s):
     tecnico = tecnico_in_panchina(lega, s)
     x = st.in_campo.get(s.numero)
     if x is None or x.tecnico.id != tecnico.id:
-        x = st.in_campo[s.numero] = tt.applica_mandato(tecnico, s.mandato)
+        x = st.in_campo[s.numero] = tt.applica_mandato(tecnico, s.mandato, ascolto(lega, s))
         st.chiavi.pop(s.numero, None)
         if s.mandato is not None and s.mandato.richieste():
             st.mandati[s.numero] = (s.mandato, x.esito)
@@ -465,6 +467,7 @@ def umore_giornata(lega):
         vinte, fatte = st.record[s.numero][0], giocate(lega, s.numero)
         if s.utente:
             controlla_promesse(lega, s, minuti)
+            controlla_richieste(lega, s, minuti)
         promesse = punti_promesse(st) if s.utente else {}
         pressione_media(lega, s, strisce.get(s.numero, 0))
         comunicazione = campo.tecnico.competenze.get("comunicazione", 50.0)
@@ -717,7 +720,7 @@ def dai_mandato(lega, s, mandato):
     if lega.stagione is not None:
         lega.stagione.in_campo.pop(s.numero, None)
         return in_campo(lega, s).esito
-    return tt.applica_mandato(tecnico_in_panchina(lega, s), mandato).esito
+    return tt.applica_mandato(tecnico_in_panchina(lega, s), mandato, ascolto(lega, s)).esito
 
 
 def momento(lega):
@@ -1319,6 +1322,388 @@ def in_corso(x):
     return x.contratto if x is not None and x.contratto is not None and not x.contratto.scaduto else None
 
 
+# ---------------------------------------------------------------- presidente e tecnico (DEC84, DEC85)
+
+def ascolto(lega, s):
+    """LEG196: quanto il rapporto con l'utente cambia la tolleranza del tecnico ai mandati; di più quando il mandato è
+    la richiesta del presidente su cui è d'accordo. Zero nei club del computer."""
+    if not s.utente:
+        return 0.0
+    st = lega.stagione
+    r = aperta(st) if st is not None else None
+    accordo = r is not None and r.tipo == pd.RITMO and r.accordo and mandato_ritmo(s)
+    return pd.ascolto(s.rapporto) + (pd.ASCOLTO_ACCORDO if accordo else 0.0)
+
+
+def rifiuta_rinnovo(s):
+    """LEG196: il tecnico dell'utente non rinnova più."""
+    return s.utente and s.rapporto < pd.SOGLIA_RINNOVO
+
+
+def muovi_rapporto(lega, s, motivo):
+    s.rapporto = pd.limita(s.rapporto + pd.RAPPORTO[motivo])
+    lega.stagione.in_campo.pop(s.numero, None)      # il tecnico in campo si rifà
+
+
+def cambia_rapporto(lega, s):
+    """Tecnico nuovo: il rapporto riparte da 50, le richieste di quello di prima cadono e i suoi accordi non valgono
+    più."""
+    s.rapporto = pd.RAPPORTO_INIZIO
+    if lega.stagione is None:
+        return
+    for r in lega.stagione.presidenza:
+        if r.stato not in (pd.NUOVA, pd.APERTA):
+            continue
+        if r.da == pd.TECNICO:
+            chiudi_richiesta(lega, s, r, pd.CADUTA)
+        elif r.stato == pd.NUOVA:
+            r.parere = r.convinto = None      # il parere si chiede a quello nuovo
+
+
+def carattere_presidente(lega, s):
+    return pd.carattere(lega.seme, s.numero)
+
+
+def nome_presidente(lega, s):
+    """LEG192: il nome inventato del presidente, sempre lo stesso; mai quello di un giocatore o di un tecnico."""
+    return nomi.genera(random.Random(f"{lega.seme}|presidente|{s.numero}"), vietati=lega.staff.vietati)[0]
+
+
+def aperta(st):
+    """La richiesta di oggi, del presidente o del tecnico: una alla volta."""
+    return next((r for r in st.presidenza if r.stato in (pd.NUOVA, pd.APERTA)), None)
+
+
+def mandato_ritmo(s):
+    return s.mandato is not None and s.mandato.dimensione == (pd.DIMENSIONE_RITMO, 1)
+
+
+def media_minuti(lega, g):
+    x = lega.stagione.statistiche[REGULAR].giocatori.get(g.id)
+    return x["minuti"] / x["partite"] if x and x["partite"] else 0.0
+
+
+def prossima_sentita(lega, s, gare):
+    """LEG193: (giornata, avversario) della partita sentita: contro il rivale di sempre se si gioca nelle prossime
+    gare, altrimenti contro il club più in alto in classifica tra quelli che si incontrano. Mai la prossima, per avere
+    il tempo di rispondere."""
+    st = lega.stagione
+    rivale = min((x.numero for x in lega.squadre if x is not s),
+                 key=lambda k: sp.impronta(lega.seme, "rivale", *sorted((k, s.numero))))
+    incontri = [(i + 1, a if b == s.numero else b)
+                for i in range(st.giornata + 1, min(len(st.calendario), st.giornata + 1 + gare))
+                for a, b in st.calendario[i] if s.numero in (a, b)]
+    return next((x for x in incontri if x[1] == rivale), None) or min(
+        incontri, key=lambda x: (st.provvisoria[x[1]], x[0]), default=None)
+
+
+def possibili_presidente(lega, s):
+    """LEG193: tipo → i dati della richiesta, per quelle che oggi hanno senso."""
+    st, seme = lega.stagione, lega.seme
+    totale, giornata = len(st.calendario), st.giornata
+    gare = pd.durata(totale)
+    mercato = min(giornata + gare, meta(lega))
+    esito = {}
+    migliori = sorted(s.rosa, key=lambda g: (-g.valore, g.id))
+    contate = min(gare, totale - giornata)      # verso la fine se ne contano meno
+    if contate >= pd.GARE[1]:
+        giovani = [g for g in migliori if g.eta <= tt.ETA_GIOVANI and not g.salute.fuori
+                   and media_minuti(lega, g) < pd.MEDIA_GIOVANE]
+        if giovani:
+            g = giovani[0]
+            media = media_minuti(lega, g)
+            piena, leggera = (round(max(pd.MINUTI_GIOVANE[0], min(pd.MINUTI_GIOVANE[1], media + x)))
+                              for x in pd.MINUTI_IN_PIU)
+            esito[pd.GIOVANE] = {"id": g.id, "soglia": piena, "leggera_a": leggera, "servono": contate,
+                                 "scadenza": min(totale, giornata + gare + pd.SCARTO_GARE)}
+        ritmo = tecnico_in_panchina(lega, s).dimensioni[pd.DIMENSIONE_RITMO]
+        if ritmo <= pd.RITMO_MASSIMO and not mandato_ritmo(s):
+            esito[pd.RITMO] = {"soglia": ritmo + pd.RITMO_IN_PIU[0], "leggera_a": ritmo + pd.RITMO_IN_PIU[1],
+                               "servono": contate, "scadenza": min(totale, giornata + gare + pd.SCARTO_GARE)}
+    if mercato - giornata >= pd.MARGINE_MERCATO:
+        esito[pd.STELLA] = {"soglia": pd.PRIMI_STELLA[0], "leggera_a": pd.PRIMI_STELLA[1], "scadenza": mercato}
+        primi = migliori[:pd.SCELTA_PREFERITO]
+        g = min(primi, key=lambda g: (sp.impronta(seme, "preferito", s.numero, g.id), g.id))
+        esito[pd.PREFERITO] = {"id": g.id, "soglia": mercato, "leggera_a": giornata + (mercato - giornata + 1) // 2,
+                               "scadenza": mercato}
+        soglia = ct.soglia_tassa(lega.regole.tetto, lega.contesto.tetto)
+        eccesso = s.monte() - soglia
+        if eccesso > cs.EPS:
+            piena, leggera = (soglia + x * eccesso for x in pd.QUOTA_TASSA)
+            esito[pd.TASSA] = {"soglia": piena, "leggera_a": leggera, "scadenza": mercato}
+    sentita = prossima_sentita(lega, s, gare)
+    if sentita is not None:
+        esito[pd.PARTITA] = {"avversario": sentita[1], "scadenza": sentita[0], "soglia": pd.SCARTO_PARTITA[0],
+                             "leggera_a": pd.SCARTO_PARTITA[1]}
+    return esito
+
+
+def possibili_tecnico(lega, s):
+    """LEG197: tipo → i dati della richiesta del tecnico, per quelle che oggi hanno senso."""
+    st = lega.stagione
+    if s.tecnico is None:
+        return {}
+    totale, giornata = len(st.calendario), st.giornata
+    gare = pd.durata(totale)
+    mercato = min(giornata + gare, meta(lega))
+    migliori = sorted(s.rosa, key=lambda g: (-g.valore, g.id))
+    esito = {}
+    if mercato - giornata >= pd.MARGINE_MERCATO:
+        primi = migliori[:pd.PRIMI_RUOLO]
+        servono = {r: c.MINIMI[r] / sum(c.MINIMI.values()) for r in c.RUOLI}
+        ruolo = min(c.RUOLI, key=lambda r: sum(g.valore for g in primi if g.ruolo == r) / servono[r])
+        esito[pd.RUOLO] = {"ruolo": ruolo, "soglia": pd.PRIMI_RUOLO, "scadenza": mercato}
+    contate = min(gare, totale - giornata)      # verso la fine se ne contano meno
+    if contate >= pd.GARE[1]:
+        stanchi = [g for g in s.rosa if g.eta >= pd.ETA_RIPOSO and not g.salute.fuori
+                   and media_minuti(lega, g) >= pd.MEDIA_RIPOSO]
+        if stanchi:
+            g = max(stanchi, key=lambda g: (media_minuti(lega, g), g.id))
+            esito[pd.RIPOSO] = {"id": g.id, "soglia": round(media_minuti(lega, g) - pd.MINUTI_RIPOSO),
+                                "servono": contate, "scadenza": min(totale, giornata + gare + pd.SCARTO_GARE)}
+    return esito
+
+
+def nuova_richiesta(lega, s):
+    """LEG193, LEG197: dopo una giornata, la richiesta di oggi se è arrivato il suo posto e non ce n'è una in corso.
+    Restituisce la richiesta o None."""
+    st = lega.stagione
+    if not lega.regole.motore or aperta(st) is not None or not 0 < st.giornata < len(st.calendario):
+        return None
+    usati = {(r.da, r.posto) for r in st.presidenza}
+    fatti = {r.tipo for r in st.presidenza}
+    for quando, da, posto in pd.posti(lega.seme, st.numero, len(st.calendario)):
+        if (da, posto) in usati or not quando <= st.giornata <= quando + pd.ATTESA_POSTO:
+            continue
+        possibili = possibili_presidente(lega, s) if da == pd.PRESIDENTE else possibili_tecnico(lega, s)
+        tipi = [t for t in possibili if t not in fatti]
+        if not tipi:
+            continue
+        tipo = pd.scegli_tipo(lega.seme, st.numero, posto, carattere_presidente(lega, s), tipi)
+        r = pd.Richiesta(da, tipo, posto, st.giornata, presenti=frozenset(g.id for g in s.rosa), **possibili[tipo])
+        st.presidenza.append(r)
+        return r
+    return None
+
+
+def dai_fiducia(lega, s, r, punti):
+    """LEG194: muove la fiducia per una richiesta: in su al massimo 5 punti a stagione, in giù mai sotto 1."""
+    d = s.direttore
+    if punti > 0:
+        punti = pd.guadagno(lega.stagione.presidenza, punti)
+        dopo = pd.limita(d.fiducia + punti)
+    else:
+        dopo = min(d.fiducia, pd.limita(d.fiducia + punti, pd.MINIMO_FIDUCIA))
+    r.fiducia += dopo - d.fiducia
+    d.fiducia = dopo
+
+
+def fissa_minuti(s, gid, minuti):
+    """LEG195, LEG197: il tecnico mette d'accordo la rotazione con la richiesta: i minuti fissati del giocatore in ogni
+    rotazione dell'utente. Errore se le indicazioni dell'utente non lasciano spazio."""
+    in_rosa = {g.id for g in s.rosa}
+    nuove = {}
+    for quale in dict.fromkeys((tt.TUTTE, *s.rotazioni)):
+        x = s.rotazioni.get(quale) or tt.Indicazioni()
+        nuove[quale] = tt.Indicazioni(
+            x.uomini, {i: v for i, v in x.ruoli.items() if i in in_rosa and (i != gid or v != tt.FUORI)},
+            {**{i: m for i, m in x.minuti.items() if i in in_rosa}, gid: int(minuti)})
+        problema = tt.problema_indicazioni(nuove[quale], in_rosa)
+        if problema:
+            raise ValueError(f"La tua rotazione non lascia spazio: {problema[0].lower()}{problema[1:]}")
+    s.rotazioni.update(nuove)
+
+
+def togli_minuti(s, gid, minuti):
+    """Finita la richiesta, i minuti fissati per lei si tolgono, se l'utente non li ha cambiati."""
+    for quale in sorted(s.rotazioni, key=lambda q: q == tt.TUTTE):
+        x = s.rotazioni[quale]
+        if x.minuti.get(gid) == int(minuti):
+            s.rotazioni[quale] = tt.Indicazioni(x.uomini, dict(x.ruoli), {i: m for i, m in x.minuti.items() if i != gid})
+    if tt.TUTTE in s.rotazioni and s.rotazioni[tt.TUTTE].vuote():
+        scegli_rotazione(s, tt.TUTTE, None)
+
+
+def metti_in_campo(lega, s, r):
+    """La richiesta accettata dal tecnico va in campo: i minuti nella rotazione, o il ritmo nel mandato."""
+    if r.tipo == pd.RITMO:
+        m = s.mandato or tt.Mandato()
+        r.prima = m.dimensione
+        s.mandato = dataclasses.replace(m, dimensione=(pd.DIMENSIONE_RITMO, 1))
+        lega.stagione.in_campo.pop(s.numero, None)
+    else:
+        fissa_minuti(s, r.id, r.soglia)
+    r.accordo = True
+
+
+def chiudi_richiesta(lega, s, r, stato):
+    """LEG194, LEG197: la fine di una richiesta, con quello che muove."""
+    st = lega.stagione
+    r.stato = stato
+    if r.accordo:
+        if r.tipo == pd.RITMO:
+            if mandato_ritmo(s):
+                s.mandato = dataclasses.replace(s.mandato, dimensione=r.prima)
+            st.in_campo.pop(s.numero, None)
+        else:
+            togli_minuti(s, r.id, r.soglia)
+    if stato == pd.CADUTA:
+        r.crediti = 0.0
+    elif r.da == pd.PRESIDENTE:
+        riesce, fallisce, rifiuto = pd.effetti(r, carattere_presidente(lega, s))
+        dai_fiducia(lega, s, r, {pd.RIUSCITA: riesce, pd.FALLITA: fallisce, pd.RIFIUTATA: rifiuto}[stato])
+    else:
+        muovi_rapporto(lega, s, {pd.RIUSCITA: "mantenuta", pd.FALLITA: "mancata", pd.RIFIUTATA: "no"}[stato])
+    if stato == pd.RIUSCITA and r.crediti:
+        cs.muovi(s, r.crediti, "Dal presidente")
+    st.storie.append((st.giornata, s.numero, "richiesta_" + stato, (st.presidenza.index(r),)))
+
+
+def accetta_richiesta(lega, s, r):
+    r.stato, r.giornata = pd.APERTA, lega.stagione.giornata
+
+
+def crediti_possibili(lega):
+    """LEG194: i crediti del presidente si chiedono una volta a stagione, a lui o per il tecnico."""
+    return not any(r.crediti for r in lega.stagione.presidenza)
+
+
+def risposte_possibili(lega, s, r):
+    return pd.risposte(r, s.tecnico is not None, crediti_possibili(lega))
+
+
+def parere_tecnico(lega, s, r):
+    """LEG195: se il tecnico è d'accordo con la richiesta."""
+    t = s.tecnico
+    preferenza = t.giovani if r.tipo == pd.GIOVANE else t.dimensioni[pd.DIMENSIONE_RITMO]
+    return pd.concorda(r.tipo, preferenza, t.competenze.get("flessibilita", 50.0), s.rapporto)
+
+
+def rispondi(lega, s, risposta):
+    """LEG194-LEG197: l'utente risponde alla richiesta di oggi. Restituisce (richiesta, esito): vero o falso quando
+    qualcun altro dice sì o no, altrimenti None."""
+    st = lega.stagione
+    r = aperta(st) if st is not None else None
+    if r is None or r.stato != pd.NUOVA:
+        raise ValueError("Non c'è nessuna richiesta a cui rispondere")
+    if risposta not in risposte_possibili(lega, s, r):
+        raise ValueError("Questa risposta ora non si può dare")
+    fiducia, quale = s.direttore.fiducia, carattere_presidente(lega, s)
+    prova = lambda voce, p: sp.impronta(lega.seme, voce, st.numero, r.da, r.posto) < p    # noqa: E731
+    crediti = round(pd.CREDITI_OFFERTI * cs.VOLTE.get(lega.regole.tetto, 1.0), 2)
+    if r.da == pd.TECNICO:
+        if risposta == "porta":
+            r.parere = prova("appoggio", pd.p_appoggio(r.tipo, fiducia, quale))
+            if r.parere:
+                if r.tipo == pd.RIPOSO:
+                    metti_in_campo(lega, s, r)
+                elif crediti_possibili(lega):
+                    r.crediti = crediti
+                accetta_richiesta(lega, s, r)
+            return r, r.parere
+        if risposta == "rifiuta":
+            chiudi_richiesta(lega, s, r, pd.RIFIUTATA)
+            return r, None
+        if r.tipo == pd.RIPOSO:
+            metti_in_campo(lega, s, r)
+        dai_fiducia(lega, s, r, pd.FIDUCIA_CONTRO if r.parere is False else pd.FIDUCIA_SENZA[r.tipo])
+        accetta_richiesta(lega, s, r)
+        return r, None
+    if risposta in pd.TRATTATIVE:
+        r.trattata, r.concessa = risposta, prova("tratta", pd.p_trattativa(risposta, fiducia, quale))
+        if r.concessa and risposta == pd.CREDITI:
+            r.crediti = crediti
+        elif r.concessa:
+            r.soglia = r.leggera_a
+            if r.tipo == pd.PREFERITO:
+                r.scadenza = int(r.leggera_a)
+        return r, r.concessa
+    if risposta == "senti":
+        concorda = parere_tecnico(lega, s, r)
+        if concorda:
+            metti_in_campo(lega, s, r)
+            muovi_rapporto(lega, s, "concorda")
+            accetta_richiesta(lega, s, r)
+        r.parere = concorda
+        return r, concorda
+    if risposta == "convinci":
+        convinto = prova("convinci", pd.p_convinci(s.rapporto, s.tecnico.competenze.get("flessibilita", 50.0)))
+        if convinto:
+            metti_in_campo(lega, s, r)
+            accetta_richiesta(lega, s, r)
+        r.convinto = convinto
+        muovi_rapporto(lega, s, "convinto" if convinto else "non_convinto")
+        return r, convinto
+    if risposta == "insisti":
+        metti_in_campo(lega, s, r)
+        muovi_rapporto(lega, s, "imposto")
+        accetta_richiesta(lega, s, r)
+    elif risposta == "difendi":
+        muovi_rapporto(lega, s, "difeso")
+        chiudi_richiesta(lega, s, r, pd.RIFIUTATA)
+    elif risposta == "rifiuta":
+        chiudi_richiesta(lega, s, r, pd.RIFIUTATA)
+    else:
+        if r.tipo in pd.DI_CAMPO and s.tecnico is not None and not parere_tecnico(lega, s, r):
+            muovi_rapporto(lega, s, "scavalcato")
+        accetta_richiesta(lega, s, r)
+    return r, None
+
+
+def controlla_richieste(lega, s, minuti=None, fine=False):
+    """LEG193, LEG197: dopo ogni giornata (minuti: quelli della formazione, per id) e a fine regular season: la
+    richiesta di oggi è riuscita, fallita, senza risposta da troppo tempo o caduta."""
+    st = lega.stagione
+    r = aperta(st)
+    if r is None:
+        return
+    in_rosa = {g.id: g for g in s.rosa}
+    esito = giudica(lega, s, r, in_rosa, minuti or {}, fine)
+    if esito is not None:
+        chiudi_richiesta(lega, s, r, esito)
+
+
+def giudica(lega, s, r, in_rosa, minuti, fine):
+    """Lo stato nuovo della richiesta, o None se resta com'è."""
+    st = lega.stagione
+    if r.stato == pd.NUOVA:
+        if r.id is not None and r.id not in in_rosa:
+            return pd.FALLITA if r.tipo == pd.PREFERITO else pd.CADUTA
+        return pd.RIFIUTATA if fine or st.giornata >= min(r.giornata + pd.RISPOSTA, r.scadenza) else None
+    scaduta = fine or st.giornata >= r.scadenza
+    if r.tipo in (pd.GIOVANE, pd.RIPOSO):
+        if r.id not in in_rosa:
+            return pd.FALLITA if r.tipo == pd.GIOVANE else pd.CADUTA
+        if minuti and (r.id in minuti or not in_rosa[r.id].salute.fuori):
+            r.somma += minuti.get(r.id, 0.0)
+            r.gare += 1
+        if r.gare < r.servono and not scaduta:
+            return None
+        if r.gare < max(1, r.servono // 2):
+            return pd.CADUTA                        # infortunato: non se ne può fare una colpa a nessuno
+        media = r.somma / r.gare
+        bene = media >= r.soglia - pd.TOLLERANZA_MINUTI if r.tipo == pd.GIOVANE else (
+            media <= r.soglia + pd.TOLLERANZA_MINUTI)
+        return pd.RIUSCITA if bene else pd.FALLITA
+    if r.tipo == pd.RITMO:
+        r.gare += in_campo(lega, s).tecnico.dimensioni[pd.DIMENSIONE_RITMO] >= r.soglia if minuti else 0
+        return pd.RIUSCITA if r.gare >= r.servono else pd.FALLITA if scaduta else None
+    if r.tipo == pd.PREFERITO:
+        return pd.FALLITA if r.id not in in_rosa else pd.RIUSCITA if scaduta else None
+    if r.tipo == pd.TASSA:
+        return pd.RIUSCITA if s.monte() <= r.soglia + cs.EPS else pd.FALLITA if scaduta else None
+    if r.tipo == pd.PARTITA:
+        gara = next((x for x in reversed(st.risultati) if x.giornata == r.scadenza and s.numero in (x.casa, x.ospite)),
+                    None)
+        if gara is None:
+            return None
+        scarto = (gara.punti_casa - gara.punti_ospite) * (1 if gara.casa == s.numero else -1)
+        return pd.RIUSCITA if scarto > 0 or -scarto <= r.soglia else pd.FALLITA
+    primi = sorted(s.rosa, key=lambda g: (-g.valore, g.id))[:int(r.soglia)]
+    arrivato = any(g.id not in r.presenti and (r.ruolo is None or g.ruolo == r.ruolo) for g in primi)
+    return pd.RIUSCITA if arrivato else pd.FALLITA if scaduta else None
+
+
 def tecnico_libero(lega, tid):
     t = next((t for t in lega.tecnici if t.id == tid), None)
     if t is None or t.stato != tc.LIBERO:
@@ -1338,6 +1723,7 @@ def prendi_tecnico(lega, s, tid, anni=None):
     if vecchio is not None:
         tc.libera(s, esonero=k is not None)
     tc.firma(s, t, lega.contesto.media_tecnici, anni)
+    cambia_rapporto(lega, s)
     if lega.stagione is not None:
         allinea_intesa(lega, estate=lega.contesto.passo > NOMI_PASSI.index("playoff"))
     return t
@@ -1371,6 +1757,8 @@ def rinnova_scaduto(lega, s, chi, anni=None):
     x = s.tecnico if chi == "tecnico" else s.staff.get(chi)
     if x is None or in_corso(x) is not None:
         raise ValueError("Il contratto non è scaduto")
+    if chi == "tecnico" and rifiuta_rinnovo(s):
+        raise ValueError(f"{x.nome} non vuole rinnovare: il rapporto con te si è rotto")
     stipendio = tc.stipendio(x, lega.contesto.media_tecnici) if chi == "tecnico" else sf.stipendio(x)
     if not cs.accessibile(s, stipendio):
         raise ValueError(f"Cassa insufficiente: il rinnovo costa {cifra(cs.costo_firma(s, stipendio))} crediti, "
@@ -1406,6 +1794,7 @@ def lascia_utente(s):
     s.incarichi = []
     s.priorita = tt.NORMALE
     s.rotazioni = {}
+    s.rapporto = pd.RAPPORTO_INIZIO
 
 
 def nuovo_club(lega, numero):
@@ -1417,6 +1806,7 @@ def nuovo_club(lega, numero):
     s.utente, s.direttore = True, dr.utente()
     s.conoscenza.seme = f"{lega.seme}|utente|{numero}"   # DEC32
     st.club_offerti = []
+    st.presidenza = []        # le richieste erano del presidente di prima (DEC84)
     return s
 
 
@@ -1443,6 +1833,7 @@ def inizio(lega):
             sl.pausa_estiva(g)
     st = lega.stagione = lg.Stagione(numero=lega.contesto.stagione, matricole=matricole, valutazioni_prima=prima)
     for s in lega.squadre:
+        s.rapporto += pd.ESTATE * (pd.RAPPORTO_INIZIO - s.rapporto)   # LEG196
         cs.paga(s)
         dovuta = ct.tassa(lega.regole.tetto, lega.contesto.tetto, s.monte())
         mancano = cs.paga_tassa(s, dovuta)
@@ -1577,6 +1968,7 @@ def ritorno(lega):
     st.provvisoria = {k: i for i, k in enumerate(st.classifica, start=1)}
     if lega.regole.motore and lega.utente is not None:
         controlla_promesse(lega, lega.utente, fine=True)   # LEG190
+        controlla_richieste(lega, lega.utente, fine=True)  # LEG193
     st.problemi += cal.controlla_regular(numeri(lega), st.risultati, gironi(lega))
     st.conteggi["morale_fine_regular"] = statistics.fmean(s.morale for s in lega.squadre)
 

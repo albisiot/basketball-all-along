@@ -261,13 +261,14 @@ def lunghi(quintetto):
     return None if posti is None else sum(1 for p in posti if p in c.LUNGHI)
 
 
-def applica_mandato(tecnico, mandato):
+def applica_mandato(tecnico, mandato, ascolto=0.0):
     """LEG068: il tecnico in campo dopo il mandato. Ordine: quintetto, dimensione, giovani; quintetto e dimensione
-    consumano la stessa tolleranza."""
+    consumano la stessa tolleranza. ascolto: punti di tolleranza in più o in meno per il rapporto con l'utente
+    (LEG196); nei club del computer è 0."""
     if mandato is None or not mandato.richieste():
         return InCampo(tecnico=tecnico, esito={})
     comp = tecnico.competenze
-    resto, lontananza, esito = tolleranza(tecnico), 0.0, {}
+    resto, lontananza, esito = max(0.0, tolleranza(tecnico) + ascolto), 0.0, {}
     quintetto, dimensioni, giovani = tecnico.quintetto, dict(tecnico.dimensioni), 0.0
     if mandato.quintetto:
         if mandato.quintetto == tecnico.quintetto:
@@ -288,7 +289,7 @@ def applica_mandato(tecnico, mandato):
         else:
             esito["dimensione"] = 0.0
     if mandato.giovani:
-        accetta = tecnico.giovani + 0.5 * (comp.get("flessibilita", 50.0) - 50.0) >= GIOVANI_ACCETTA
+        accetta = tecnico.giovani + 0.5 * (comp.get("flessibilita", 50.0) - 50.0) + ascolto >= GIOVANI_ACCETTA
         esito["giovani"] = float(accetta)
         if accetta:
             giovani = BONUS_GIOVANI

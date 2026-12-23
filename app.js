@@ -1287,8 +1287,9 @@ async function ufficioStagione() {
       <p>La proprietà chiede di chiudere tra ${ilN(s.obiettivo[0])} e ${ilN(s.obiettivo[1])} posto. Fiducia: ${s.fiducia}.</p>
       <p class="tenue piccolo">Prima della prima giornata: dai il mandato al tecnico, scegli l'intensità degli allenamenti e fino a ${SC().posti_piani} piani individuali.</p></div>` : "";
   const proposte = s.scambi && (s.scambi.ricevute.length || s.scambi.controproposte.length);
-  return obiettivo + cartaProssima(cal, cl) + (proposte ? cartaFinestra() : "") + cartaUltima(cl) + cartaClassifica(cl) + cartaMercatoStagione()
-    + (proposte ? "" : cartaFinestra()) + cartaSquadra() + cartaUmoreSquadra() + cartaSpogliatoio() + cartaMandato(tec)
+  const sopra = richiestaNuova();
+  return obiettivo + (sopra ? cartaPresidenza() : "") + cartaProssima(cal, cl) + (proposte ? cartaFinestra() : "") + cartaUltima(cl) + cartaClassifica(cl) + cartaMercatoStagione()
+    + (proposte ? "" : cartaFinestra()) + cartaSquadra() + cartaUmoreSquadra() + cartaSpogliatoio() + (sopra ? "" : cartaPresidenza()) + cartaMandato(tec)
     + cartaAllenamento() + cartaRapporto(rap) + cartaNotizie() + cartaCassa() + cartaStaff();
 }
 
@@ -1378,7 +1379,7 @@ async function ufficioFinalEight() {
   return `<div class="carta in-evidenza"><h2>${esc(COPPA())} · ${esc(f.turno)}</h2>
       <p>${f.in_gara ? "Sei in gara: gare secche, un turno alla volta." : "Non sei in gara: puoi guardarla fino alla fine."}</p>${rigaImportanza()}
       <div class="bottoni"><button class="bottone" data-azione="final-eight">${f.in_gara ? `Gioca: ${esc(f.turno.toLowerCase())}` : `Gioca la ${esc(COPPA())}`}</button></div>${f.in_gara ? rigaRotazioneBreve() : ""}</div>
-    ${cartaBracket(fe.bracket)}${turniTabellone(fe.nomi, fe.turni).slice(-1).join("")}${cartaAllStar()}${cartaFinestra()}${cartaMercatoStagione()}${cartaSquadra()}`;
+    ${cartaBracket(fe.bracket)}${turniTabellone(fe.nomi, fe.turni).slice(-1).join("")}${cartaAllStar()}${cartaFinestra()}${cartaMercatoStagione()}${cartaSquadra()}${cartaPresidenza()}`;
 }
 
 function cartaProposta(p, bottoni, titolo) {
@@ -1416,7 +1417,7 @@ async function ufficioMeta() {
       ${fe.vincente ? `<p class="tenue piccolo">La ${esc(COPPA())} l'ha vinta ${esc(fe.vincente.nome)}${fe.mvp ? `; miglior giocatore ${esc(fe.mvp.nome)}` : ""}.</p>` : ""}
       <div class="bottoni"><button class="bottone" data-azione="continua-meta">Riprendi la stagione</button>
         ${s.cambio_tecnico ? `<button class="bottone secondario" data-azione="cambia-tecnico">Cambia tecnico</button>` : ""}</div>${rigaRotazioneBreve()}</div>
-    ${cartaAllStar()}${cartaFinestra()}${cartaMercatoStagione()}${cartaAnticipati()}${cartaSquadra()}${cartaUmoreSquadra()}${cartaSpogliatoio()}${cartaMandato(tec)}${cartaAllenamento()}${cartaRapporto(rap)}${cartaNotizie()}${cartaCassa()}`;
+    ${cartaAllStar()}${cartaFinestra()}${cartaMercatoStagione()}${cartaAnticipati()}${cartaSquadra()}${cartaUmoreSquadra()}${cartaSpogliatoio()}${cartaPresidenza()}${cartaMandato(tec)}${cartaAllenamento()}${cartaRapporto(rap)}${cartaNotizie()}${cartaCassa()}`;
 }
 
 function testoPlayoff(p) {
@@ -1500,9 +1501,9 @@ function ufficioTecnico() {
   const persone = [["tecnico", "Tecnico", s.tecnico], ...Object.entries(SC().ruoli_staff).map(([r, n]) => [r, n, s.staff[r]])];
   const righe = persone.map(([chi, nome, p]) => {
     const k = p && p.contratto;
-    const testo = !p ? "posto vuoto" : p.scaduto ? `<span class="t-rossa">contratto scaduto</span> · il rinnovo costa ${cr(p.rinnovo)} crediti a stagione`
+    const testo = !p ? "posto vuoto" : p.scaduto ? `<span class="t-rossa">contratto scaduto</span> · ${p.rifiuta ? "non vuole rinnovare: il rapporto con te si è rotto" : `il rinnovo costa ${cr(p.rinnovo)} crediti a stagione`}`
       : `${cr(k.stipendio)} crediti a stagione · ancora ${stagioni(k.anni)}`;
-    const bottoni = [p && p.scaduto ? `<button class="bottone piccolo" data-azione="rinnova-contratto" data-chi="${chi}">Rinnova per <span data-durata>${stagioni(durata ?? SC().anni_predefiniti)}</span></button>` : "",
+    const bottoni = [p && p.scaduto && !p.rifiuta ? `<button class="bottone piccolo" data-azione="rinnova-contratto" data-chi="${chi}">Rinnova per <span data-durata>${stagioni(durata ?? SC().anni_predefiniti)}</span></button>` : "",
       `<button class="bottone piccolo secondario" data-azione="${chi === "tecnico" ? "cambia-tecnico" : "cambia-staff"}" data-ruolo="${chi}">${p ? "Cambia" : "Assumi"}</button>`].join("");
     const nomeP = p ? (chi === "tecnico" ? `<button class="link" data-tecnico="${esc(p.id)}">${esc(p.nome)}</button>` : esc(p.nome)) : "nessuno";
     return `<div class="voce"><div class="corpo"><div class="nome">${esc(nome)}: ${nomeP}</div><div class="dett">${testo}</div><div class="bottoni">${bottoni}</div></div></div>`;
@@ -1847,6 +1848,64 @@ function cartaSpogliatoio() {
     ${s.promesse.length ? `<p class="tenue piccolo sotto">Le tue promesse (al massimo ${s.massimo_promesse} in corso)</p><div class="lista">${s.promesse.map((x) => rigaPromessa(x, true)).join("")}</div>` : ""}
     <p class="tenue piccolo">La pressione sale se sei sotto l'obiettivo, se perdi più partite di fila, se qualcuno chiede la cessione o se manchi una promessa. Sopra 50 pesa sull'umore. Le promesse si fanno dalla scheda di un giocatore scontento.</p></div>`;
 }
+
+// DEC84, DEC85: il presidente e il tecnico chiedono, l'utente sta in mezzo
+const TESTI_RISPOSTE = {
+  accetta: ["Accetta", "ci pensi tu"], senti: ["Senti il tecnico", "se è d'accordo ci pensa lui"],
+  leggera: ["Chiedi meno", "se cede, la richiesta è più facile ma vale la metà"],
+  crediti: ["Chiedi crediti", "se cede, arrivano solo se ci riesci; una volta a stagione"],
+  rifiuta: ["Rifiuta", "la fiducia scende subito"],
+  convinci: ["Prova a convincerlo", "conta il vostro rapporto; un tentativo solo"],
+  insisti: ["Imponiglielo", "lo farà, ma il rapporto scende molto"],
+  difendi: ["Difendi il tecnico", "dici di no al presidente e il rapporto sale"],
+  porta: ["Portala al presidente", "se è d'accordo, la fiducia non rischia"],
+};
+const TESTI_TECNICO = {
+  accetta: ["Digli di sì", "senza il presidente dalla tua parte puoi perdere fiducia"], rifiuta: ["Digli di no", "il rapporto scende"],
+};
+const testoSegno = (x) => `${x > 0 ? "+" : x < 0 ? "−" : ""}${num(Math.abs(x))}`;
+
+function cartaPresidenza() {
+  const p = stato.presidenza;
+  if (!p) return "";
+  const r = p.oggi;
+  const chi = (x) => (x.da === "presidente" ? "Presidente" : "Tecnico");
+  let oggi = '<p class="tenue piccolo sotto">Per ora nessuno ti chiede niente.</p>';
+  if (r) {
+    const e = r.effetti;
+    const testi = (k) => (r.da === "tecnico" && TESTI_TECNICO[k]) || TESTI_RISPOSTE[k];
+    const note = [r.parere === false ? (r.da === "presidente" ? "Il tecnico non è d'accordo." : "Il presidente ha detto di no.") : "",
+      r.trattata && !r.concessa ? "Il presidente non vuole trattare." : "", r.crediti ? `Se ci riesci arrivano ${cr(r.crediti)} crediti.` : "",
+      r.accordo ? "Se ne occupa il tecnico." : "", r.punto ? `A che punto sei: ${r.punto}.` : "",
+      r.risposte.length ? `Rispondi entro la giornata ${r.rispondi_entro}: dopo vale come un no.` : ""].filter(Boolean).join(" ");
+    oggi = `<div class="proposta"><div class="etichette"><span class="etichetta">${chi(r)}</span><span class="etichetta">${r.stato === "nuova" ? "da decidere" : "in corso"}</span></div>
+      <div class="nome">${esc(r.nome)}</div><p class="piccolo">${esc(r.testo)}.</p>
+      ${e ? `<p class="tenue piccolo">Fiducia: ${testoSegno(e[0])} se ci riesci, ${testoSegno(e[1])} se no${r.risposte.length ? `, ${testoSegno(e[2])} se rifiuti` : ""}.</p>` : ""}
+      ${note ? `<p class="tenue piccolo">${esc(note)}</p>` : ""}
+      ${r.risposte.length ? `<div class="bottoni">${r.risposte.map((k) => `<button class="bottone piccolo ${k === "accetta" ? "" : "secondario"}" data-azione="rispondi-richiesta" data-risposta="${k}">${esc(testi(k)[0])}</button>`).join("")}</div>
+        <p class="tenue piccolo">${r.risposte.map((k) => `<b>${esc(testi(k)[0])}</b>: ${esc(testi(k)[1])}`).join(". ")}.</p>` : ""}</div>`;
+  }
+  const ESITI = { riuscita: ["riuscita", "verde"], fallita: ["fallita", "rossa"], rifiutata: ["rifiutata", "rossa"], caduta: ["non vale più", ""] };
+  const chiuse = p.chiuse.length ? `<p class="tenue piccolo sotto">Già chiuse in questa stagione</p><div class="lista">${p.chiuse.map((x) => `<div class="voce"><div class="corpo">
+      <div class="nome">${esc(x.nome)}</div><div class="dett">${chi(x)}${x.fiducia ? ` · fiducia ${testoSegno(x.fiducia)}` : ""}</div>
+      <div class="etichette"><span class="etichetta ${ESITI[x.stato][1]}">${ESITI[x.stato][0]}</span></div></div></div>`).join("")}</div>` : "";
+  return `<div class="carta ${r && r.risposte.length ? "in-evidenza" : ""}"><h3>Presidente e tecnico</h3>
+    <p class="piccolo"><b>${esc(p.nome)}</b>, presidente. ${esc(p.carattere)}: ${esc(p.descrizione)}.</p>
+    ${p.rapporto != null ? barraValore(`Rapporto con il tecnico (${p.livello})`, p.rapporto) : ""}
+    ${oggi}${chiuse}
+    <p class="tenue piccolo">Se il rapporto con il tecnico è buono ascolta di più i tuoi mandati; sotto ${p.soglia_rinnovo} non rinnova il contratto.</p></div>`;
+}
+
+async function rispondiRichiesta(el) {
+  const s = await azione("rispondi", { risposta: el.dataset.risposta }, null);
+  const r = s && s.risposta_richiesta;
+  if (!r) return;
+  const cambi = [["fiducia", r.fiducia], ["rapporto", r.rapporto]].filter(([, [a, b]]) => a !== b).map(([k, [a, b]]) => `${k} ${a} → ${b}`);
+  avviso([r.testo, ...cambi].join(" · "), true);
+}
+
+// Una richiesta da decidere che la carta mette in cima
+const richiestaNuova = () => Boolean(stato.presidenza && stato.presidenza.oggi && stato.presidenza.oggi.risposte.length);
 
 // DEC45: l'umore della squadra nell'Ufficio
 function cartaUmoreSquadra() {
@@ -3542,7 +3601,7 @@ async function simulaCalendario() {
   };
   let s = null;
   try {
-    s = await chiama("gioca", { data });
+    s = await chiama("gioca", { data, richieste: true });
   } catch (e) {
     avviso(e.message);
   }
@@ -3554,7 +3613,8 @@ async function simulaCalendario() {
     if (stato.fase !== prima) nuovaFase();
   }
   disegna();
-  if (s && stato.fase === "final_eight") avviso(`${fineAndata()}: tocca alla ${COPPA()}, dall'Ufficio.`, true);
+  if (s && stato.fase === "stagione" && richiestaNuova()) avviso("C'è una richiesta da decidere, nell'Ufficio.", true);
+  else if (s && stato.fase === "final_eight") avviso(`${fineAndata()}: tocca alla ${COPPA()}, dall'Ufficio.`, true);
   else if (s && stato.fase === "playoff") avviso("Finita la regular season: play-in e playoff si giocano dall'Ufficio.", true);
 }
 
@@ -4021,7 +4081,7 @@ async function osserva(el) {
 
 function gioca(el) {
   // DEC49: l'Ufficio gioca la prossima giornata, oppure fino al giorno della prossima partita se prima c'è un riposo
-  return azione("gioca", el.dataset.data ? { data: el.dataset.data } : { fino: el.dataset.fino }, "Si gioca…");
+  return azione("gioca", { ...(el.dataset.data ? { data: el.dataset.data } : { fino: el.dataset.fino }), richieste: el.dataset.fino !== "tutto" }, "Si gioca…");
 }
 
 function giocaPlayoff(el) {
@@ -4073,6 +4133,7 @@ const AZIONI_PAGINA = {
   discorso,
   prometti,
   conferenza,
+  "rispondi-richiesta": rispondiRichiesta,
   mandato: () => azione("mandato", valoreMandato()),
   "assegna-piano": assegnaPiano,
   "togli-piano": (el) => azione("togli_piano", { id: el.dataset.id }, null),

@@ -400,6 +400,7 @@ button.risultato { cursor: pointer; border-color: var(--bordo-forte); }
 
 /* scambi e lotteria */
 .proposta { border: 1px solid var(--bordo); border-radius: var(--raggio); padding: 10px; margin-top: 10px; }
+.proposta .bottoni + p, .proposta + p { margin-top: 10px; }
 .proposta .due { align-items: start; }
 .nota-proposte { margin: 14px 0 0; }
 .proposta .nome { display: flex; align-items: center; gap: 6px; font-weight: 700; margin-bottom: 6px; }
