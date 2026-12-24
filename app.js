@@ -2131,6 +2131,14 @@ const LEGENDA_INTESA = `<p class="tenue piccolo legenda">Intesa con il tecnico: 
 
 // Mezzo campo con il canestro in basso, coordinate su 100×64: quintetto in Rosa e posizione nella scheda del giocatore
 const PUNTI_CAMPO = { PM: [50, 12], GU: [84, 26], AP: [16, 26], AG: [68, 47], CE: [32, 47] };
+// I cinque titolari nei cinque punti, dal playmaker al centro: se due hanno la stessa posizione (quintetto piccolo o
+// senza ruoli) il secondo prende il punto accanto, così nessuno ne copre un altro
+function puntiQuintetto(posti) {
+  const ordine = Object.keys(PUNTI_CAMPO), punti = [];
+  posti.map((p, i) => [ordine.indexOf(p), i]).sort((a, b) => a[0] - b[0] || a[1] - b[1])
+    .forEach(([, i], k) => { punti[i] = PUNTI_CAMPO[ordine[k]]; });
+  return punti;
+}
 const LINEE_CAMPO = `<g fill="none" stroke="currentColor" stroke-width="0.9"><rect x="2" y="2" width="96" height="60" rx="1"/>
   <path d="M35 62V38h30v24M10 62v-6a40 40 0 0 1 80 0v6M44 2a6 6 0 0 0 12 0M46 59h8"/><circle cx="50" cy="38" r="6"/><circle cx="50" cy="56.5" r="1.8"/></g>`;
 
@@ -2955,14 +2963,15 @@ function cartaFormazione(r) {
   if (!f) return `<div class="carta"><h3>Quintetto e rotazione</h3><p class="tenue piccolo">${r.tecnico ? "Ancora nessuna formazione." : "Senza tecnico non c'è una formazione."}</p></div>`;
   const titolari = f.rotazione.filter((x) => x.titolare);
   const riserve = f.rotazione.filter((x) => !x.titolare);
-  const maglia = (x) => {
-    const [px, py] = PUNTI_CAMPO[x.posto] || [50, 32];
+  const punti = puntiQuintetto(titolari.map((x) => x.posto));
+  const maglia = (x, i) => {
+    const [px, py] = punti[i];
     return `<button class="maglia" data-giocatore="${esc(x.id)}" style="left:${px}%;top:${(py / 64) * 100}%" title="${esc(x.nome)}${x.compito ? `: ${esc(x.compito)}` : ""}">
       <b>${esc(x.posto)}${x.posto !== x.pos ? ` <span>(${esc(x.pos)})</span>` : ""}</b>${pallino(x.intesa)}<span class="cognome">${esc(x.cognome)}</span><small class="${x.fissati ? "tuoi" : ""}">${x.minuti}'</small></button>`;
   };
   const conIntesa = f.rotazione.some((x) => x.intesa != null);
   return `<div class="carta" id="carta-formazione"><h3>Quintetto e rotazione</h3>
-    <p class="tenue piccolo">Quintetto ${esc(String(f.quintetto_tipo).toLowerCase())} · attacco ${esc(f.sistema)} · difesa ${esc(f.difesa)}. Minuti previsti secondo l'importanza della partita.</p>
+    <p class="tenue piccolo">Quintetto ${esc(f.quintetto.toLowerCase())}${f.quintetto !== f.quintetto_tipo ? ` (di solito ${esc(f.quintetto_tipo.toLowerCase())})` : ""} · attacco ${esc(f.sistema)} · difesa ${esc(f.difesa)}. Minuti previsti secondo l'importanza della partita.</p>
     <div class="chips livelli">${Object.entries(SC().importanze).map(([k, nome]) =>
     `<button class="chip ${k === livelloRosa ? "attiva" : ""}" data-azione="livello-rosa" data-livello="${k}">${esc(nome.split(" ")[0])}</button>`).join("")}</div>
     <p class="tenue piccolo">${f.rotazione.length} uomini. ${f.tua ? "La tua rotazione: in evidenza i minuti decisi da te." : TESTI_IMPORTANZA[livelloRosa]}</p>

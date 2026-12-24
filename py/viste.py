@@ -110,11 +110,6 @@ def semplice(testo):
     return "".join(ch for ch in t if not unicodedata.combining(ch)).strip()
 
 
-def cognome(nome):   # per la ricerca; all_star.cognome tiene anche «Jr.»
-    parti = nome.split()
-    return parti[-1] if parti else nome
-
-
 def tetto(lega):
     return round(lega.contesto.tetto, 2) if not math.isinf(lega.contesto.tetto) else None
 
@@ -848,7 +843,7 @@ def formazione(car, s, importanza=tt.NORMALE):
         if x.minuti <= 0:
             continue
         g = L.giocatori[x.id]
-        d = {"id": x.id, "nome": x.nome, "cognome": cognome(x.nome), "pos": x.posizione, "posto": x.posto,
+        d = {"id": x.id, "nome": x.nome, "cognome": asg.cognome(x.nome), "pos": x.posizione, "posto": x.posto,
              "titolare": i < c.IN_CAMPO, "minuti": interi[i], "compito": compiti.get(x.compito, {}).get("nome")}
         if ind is not None and x.id in ind.minuti:
             d["fissati"] = True   # DEC75: i minuti li ha decisi l'utente
@@ -856,8 +851,16 @@ def formazione(car, s, importanza=tt.NORMALE):
             d["intesa"] = round(adesioni[x.id], 1)
         righe.append(d)
     t = campo.tecnico
-    return {"quintetto_tipo": t.quintetto, "sistema": t.sistema, "difesa": t.difesa, "rotazione": righe,
-            "tua": ind is not None}
+    return {"quintetto_tipo": t.quintetto, "quintetto": quintetto_schierato(f, t.quintetto), "sistema": t.sistema,
+            "difesa": t.difesa, "rotazione": righe, "tua": ind is not None}
+
+
+def quintetto_schierato(f, tipo):
+    """Il quintetto tipo dei cinque titolari: il tecnico può passare dal suo al classico o al piccolo (LEG101)."""
+    if f.senza_ruoli:
+        return tipo
+    piccolo = sorted(x.posto for x in f.giocatori[:c.IN_CAMPO]) == sorted(c.QUINTETTI_TIPO["Piccolo"])
+    return "Piccolo" if piccolo else "Classico" if tipo == "Piccolo" else tipo
 
 
 def tondi(minuti):
@@ -929,7 +932,7 @@ def rotazione(car, quale=tt.TUTTE, prova=False, uomini=None, ruoli=None, minuti=
                 if x.posto and c.scarto_posizione(x.posizione, x.secondarie, x.posto) < c.SCARTO_SECONDARIA:
                     previsti[x.id]["fuori_ruolo"] = True
     stat = statistiche(car) if torneo is None else torneo.stat
-    giocatori = [{**breve(car, g, stat), "cognome": cognome(g.nome), "scelta": ind.ruoli.get(g.id),
+    giocatori = [{**breve(car, g, stat), "cognome": asg.cognome(g.nome), "scelta": ind.ruoli.get(g.id),
                   "fissati": ind.minuti.get(g.id), **previsti.get(g.id, {})} for g in rosa]
     giocatori.sort(key=lambda d: (not d.get("titolare"), -(d.get("previsti") or 0), -(d["fissati"] or 0),
                                   d["scelta"] == tt.FUORI, -d["stima"], d["id"]))
@@ -997,7 +1000,7 @@ def schemi(car):
                        "del_tecnico": x.attacco if attacco else x.difesa, "schemi": righe}
     studio = {"nome": x.studio, "giornate": sk.giornate_studio(x, tecnico, x.studio)} if x.studio else None
     stat = statistiche(car)
-    giocatori = [{**breve(car, g, stat), "cognome": cognome(g.nome)} for g in u.rosa]
+    giocatori = [{**breve(car, g, stat), "cognome": asg.cognome(g.nome)} for g in u.rosa]
     giocatori.sort(key=lambda d: (-d["stima"], d["id"]))
     return {**parti, "studio": studio, "tecnico": tecnico_breve(u.tecnico), "nome_tecnico": tecnico.nome,
             "gerarchie": gerarchie_breve(car), "situazioni": situazioni(car), "giocatori": giocatori,
@@ -1021,7 +1024,7 @@ def tiro_da_fuori(car, g, stat):
 
 def nome_breve(car, gid):
     g = car.lega.giocatori[gid]
-    return {"id": gid, "nome": g.nome, "cognome": cognome(g.nome)}
+    return {"id": gid, "nome": g.nome, "cognome": asg.cognome(g.nome)}
 
 
 def descrivi_piano(car, piano):
@@ -1052,7 +1055,7 @@ def piano(car, club_avversario=None):
     migliore = possibili[0][1]
 
     def riga(x):
-        return {**breve(car, L.giocatori[x.id], stat), "cognome": cognome(x.nome), "previsti": round(x.minuti),
+        return {**breve(car, L.giocatori[x.id], stat), "cognome": asg.cognome(x.nome), "previsti": round(x.minuti),
                 "tre": tiro_da_fuori(car, L.giocatori[x.id], stat)}
     marcatori = []
     for x, v in possibili:
@@ -1109,7 +1112,7 @@ def gerarchie_breve(car):
     x = sg.gerarchie_club(car.u)
     if x is None:
         return {}
-    return {voce: {"id": i, "nome": car.lega.giocatori[i].nome, "cognome": cognome(car.lega.giocatori[i].nome)}
+    return {voce: {"id": i, "nome": car.lega.giocatori[i].nome, "cognome": asg.cognome(car.lega.giocatori[i].nome)}
             for voce in sk.VOCI_GERARCHIE if (i := getattr(x, voce)) is not None}
 
 
