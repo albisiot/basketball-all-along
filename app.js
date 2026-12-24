@@ -551,7 +551,7 @@ const TESTI_TETTO = {
 };
 // DEC37, DEC62: da dove vengono giocatori e tecnici
 const TESTI_GIOCATORI = {
-  veri: "I giocatori di tutte le epoche, dall'NBA all'Europa, con un'età a caso: i draft degli anni dopo pescano tra quelli rimasti fuori.",
+  veri: "I giocatori di tutte le epoche, dall'NBA all'Europa, con un'età a caso: i draft degli anni dopo pescano tra quelli rimasti fuori e, quando finiscono, tra giovani inventati.",
   oggi: "Chi gioca in NBA e in EuroLeague nella stagione 2026-27, con l'età vera e il valore di oggi, e i tecnici di oggi. I giovani dei draft degli anni dopo sono inventati.",
   inventati: "Gli inventati hanno le stesse fasce e gli stessi ruoli del catalogo vero, ma nessuno è un giocatore o un tecnico esistito.",
 };
@@ -910,6 +910,7 @@ document.addEventListener("change", (ev) => {
     return provaRotazione();
   }
   if (ev.target.dataset.gerarchia) return cambiaGerarchia(ev.target.dataset.gerarchia, ev.target.value);
+  if (ev.target.dataset.contro) return salvaContromosse(ev.target.dataset.contro, ev.target.value || null);
   if (id === "n-squadre") {
     const sel = $("#n-posizione");
     const scelta = Number(sel.value) <= Number(ev.target.value) ? sel.value : "";
@@ -2717,7 +2718,7 @@ function htmlPartita(p) {
     <div class="punteggio-grande"><div>${stemma(a.club.colori, a.club.sigla)}<span>${esc(a.club.nome)}</span>${conta(a)}</div>
       <b>${p.punti[0]}–${p.punti[1]}</b><div>${stemma(b.club.colori, b.club.sigla)}<span>${esc(b.club.nome)}</span>${conta(b)}</div></div>
     ${a.importanza ? '<p class="tenue piccolo importanza centro">Sotto i nomi, quanto contava la partita per i due tecnici.</p>' : ""}
-    <div class="carta">${parziali}</div>${graficoAndamento(p, colori)}${barreSquadre(p, colori)}
+    <div class="carta">${parziali}</div>${graficoAndamento(p, colori)}${barreSquadre(p, colori)}${htmlPiani(p)}
     <div id="tabellini">${htmlTabellini(p)}</div>
     <p class="tenue piccolo">Sottolineati i titolari. TIRI: da due e da tre insieme. Tocca una voce per ordinare i giocatori (di nuovo per l'ordine inverso), un giocatore per la sua scheda.</p>${htmlCronaca(p, colori)}`;
 }
@@ -3034,13 +3035,98 @@ function rigaRotazioneBreve() {
   const chi = (k) => [...new Map(Object.values(r).flatMap((x) => x[k]).map((x) => [x.id, x.nome])).values()].map(esc).join(", ");
   const fermi = chi("fermi"), partiti = chi("partiti");
   return `<p class="piccolo riga-breve"><span>Rotazione: ${testo}.${fermi ? ` <span class="t-rossa">Oggi manca: ${fermi}.</span>` : ""}${partiti ? ` <span class="t-rossa">Non più in rosa: ${partiti}.</span>` : ""}</span>
-    <button class="bottone secondario piccolo" data-azione="rotazione">Rotazione</button></p>${["prestagione", "stagione"].includes(stato.fase) ? "" : rigaSchemiBreve()}`;
+    <button class="bottone secondario piccolo" data-azione="rotazione">Rotazione</button></p>${["prestagione", "stagione"].includes(stato.fase) ? "" : rigaSchemiBreve()}${rigaPianoBreve()}`;
+}
+
+// ------------------------------------------------------------ DEC96: piano per l'avversario
+// Chi marca la loro stella, quanto raddoppiarla, a chi lasciare il tiro. Ogni tocco vale subito, per tutte le partite
+// contro quel club in questa stagione; dove non si sceglie decide il tecnico.
+let contromosse = null;
+const RADDOPPI = { mai: "Mai", normale: "Ogni tanto", spesso: "Spesso" };
+
+function rigaPianoBreve() {
+  const c = stato.contromosse;
+  if (!c || c.avversario == null) return "";
+  const p = c.piano;
+  const scelte = p ? [p.marcatore && `${esc(p.marcatore.cognome)} sulla stella`, p.raddoppio && `raddoppi: ${RADDOPPI[p.raddoppio].toLowerCase()}`,
+    p.lasciato ? `tiro lasciato: ${esc(p.lasciato.cognome)}` : p.lasciato === "" && "nessun tiro lasciato"].filter(Boolean).join(", ") : "";
+  return `<p class="piccolo riga-breve"><span>Piano per l'avversario: ${scelte || "decide il tecnico"}.</span>
+    <button class="bottone secondario piccolo" data-azione="contromosse">Piano</button></p>`;
+}
+
+async function apriContromosse() {
+  try {
+    contromosse = await chiama("piano");
+    if (!contromosse.club) return avviso("Il prossimo avversario non si conosce ancora");
+    if (!contromosse.stella) return avviso(contromosse.problema);
+    apriFoglio(`<h2>Piano per l'avversario</h2><div id="contromosse">${htmlContromosse(contromosse)}</div>`);
+  } catch (e) { avviso(e.message); }
+}
+
+async function salvaContromosse(voce, valore) {
+  const t = contromosse.tuo, id = (x) => (x && x.id ? x.id : x);
+  const args = voce ? { marcatore: id(t.marcatore), raddoppio: t.raddoppio, lasciato: id(t.lasciato), [voce]: valore } : {};
+  const club = contromosse.club.numero;
+  try {
+    stato = await chiama("piano_avversario", { club, ...args });
+    contromosse = await chiama("piano", { club_avversario: club });
+    disegna();
+  } catch (e) { avviso(e.message); }
+  const box = $("#contromosse");
+  if (box) box.innerHTML = htmlContromosse(contromosse);
+}
+
+function treTesto(t) {
+  if (!t) return "nessun dato sul tiro da tre";
+  if (t.percentuale == null) return "non tira da tre";
+  return `${num(t.tentati)} tiri da tre a partita, ${num(t.percentuale)}%${t.scorsa ? " (stagione scorsa)" : ""}`;
+}
+
+function htmlContromosse(p) {
+  const s = p.stella, t = p.tuo, x = p.tecnico, suo = esc(p.nome_tecnico);
+  const chip = (voce, valore, testo, attiva) => `<button class="chip ${attiva ? "attiva" : ""}" aria-pressed="${attiva}" data-azione="contro-scegli" data-voce="${voce}" ${valore == null ? "" : `data-valore="${esc(valore)}"`}>${testo}</button>`;
+  const marca = p.marcatori.find((g) => t.marcatore && g.id === t.marcatore.id);
+  const riga = (g) => {
+    const scelto = t.lasciato && t.lasciato.id === g.id;
+    return `<div class="voce"><div class="corpo"><div class="nome">${esc(g.nome)} <span class="tenue">${esc(g.pos)}, ${g.previsti} minuti</span></div>
+      <div class="dett">${treTesto(g.tre)}</div></div>${!g.lasciabile ? '<span class="tenue piccolo">gioca poco</span>'
+    : scelto ? '<span class="etichetta verde">libero</span>' : `<button class="bottone secondario piccolo" data-azione="contro-scegli" data-voce="lasciato" data-valore="${esc(g.id)}">Lascialo tirare</button>`}</div>`;
+  };
+  const gare = p.precedenti.map((g) => `<button class="link" data-partita="${esc(g.chiave)}">${g.punti[0] > g.punti[1] ? "vinta" : "persa"} ${g.punti[0]}–${g.punti[1]}</button>${g.stella != null ? ` (${esc(s.cognome)} ${g.stella} punti)` : ""}`).join(", ");
+  return `<div class="voce">${mini(p.club)}<div class="corpo"><div class="nome">${esc(p.club.nome)}</div><div class="dett">Il piano vale per tutte le partite contro di loro in questa stagione.</div></div></div>
+    ${gare ? `<p class="piccolo">Già giocate: ${gare}.</p>` : ""}
+    <div class="carta"><h3>La loro stella</h3><button class="voce" data-giocatore="${esc(s.id)}"><div class="corpo"><div class="nome">${esc(s.nome)}</div>
+      <div class="dett">${esc(s.pos)}${s.punti != null ? ` · ${num(s.punti)} punti e ${num(s.assist)} assist a partita` : ""}</div><div class="dett">${treTesto(s.tre)}</div></div><div class="valore">${s.stima}</div></button>
+      <div class="campo"><label for="contro-marcatore">Chi la marca</label><select id="contro-marcatore" data-contro="marcatore"><option value="">Il più adatto in campo</option>
+        ${p.marcatori.map((g) => `<option value="${esc(g.id)}" ${marca === g ? "selected" : ""}>${esc(g.nome)} (${esc(g.pos)}, ${esc(g.adatto)})</option>`).join("")}</select>
+        <div class="tenue piccolo">Chi la marca si stanca di più. Quando riposa, tocca al più adatto tra quelli in campo.</div></div></div>
+    <div class="carta"><h3>Raddoppio</h3><div class="chips">${chip("raddoppio", null, "Decide il tecnico", t.raddoppio == null)}${Object.entries(RADDOPPI).map(([k, nome]) => chip("raddoppio", k, nome, t.raddoppio === k)).join("")}</div>
+      <p class="tenue piccolo">Con due uomini addosso la stella deve passare la palla. Conviene se passa male e i compagni tirano poco e male da tre; se passa bene e loro segnano${p.tre_lega != null ? ` (media della lega ${num(p.tre_lega)}%)` : ""}, si paga.</p>
+      <p class="piccolo">${suo} farebbe: <b>${RADDOPPI[x.raddoppio].toLowerCase()}</b>.</p></div>
+    <div class="carta"><h3>A chi lasciare il tiro</h3><div class="chips">${chip("lasciato", null, "Decide il tecnico", t.lasciato == null)}${chip("lasciato", "", "A nessuno", t.lasciato === "")}</div>
+      <p class="tenue piccolo">Chi lo marca sta lontano e aiuta sugli altri quattro. Lui però tira libero e riceve più palloni: scegli uno che da tre tira poco e male.</p>
+      <div class="lista">${p.compagni.map(riga).join("")}</div>
+      <p class="piccolo">${suo} lascerebbe tirare: <b>${x.lasciato ? esc(x.lasciato.nome) : "nessuno"}</b>.</p></div>
+    <p class="tenue piccolo">Più il tecnico è bravo a preparare le partite, più i suoi consigli sono giusti.</p>
+    ${t.marcatore || t.raddoppio != null || t.lasciato != null ? '<div class="bottoni"><button class="bottone secondario" data-azione="contro-togli">Fai decidere tutto al tecnico</button></div>' : ""}`;
+}
+
+// Pagina di una partita: che cosa avevano preparato i due tecnici e com'è andata
+function htmlPiani(p) {
+  if (!p.squadre.every((s) => s.piano)) return "";
+  const cerca = (lato, id) => p.squadre[lato].giocatori.find((g) => g.id === id);
+  return `<div class="carta"><h3>I piani</h3>${p.squadre.map((s, lato) => {
+    const x = s.piano, stella = cerca(1 - lato, x.stella.id), libero = x.lasciato && cerca(1 - lato, x.lasciato.id);
+    const n = s.statistiche.raddoppi;
+    return `<p class="piccolo"><b>${esc(s.club.nome)}</b> su ${esc(x.stella.nome)}${stella ? ` (${stella.punti} punti)` : ""}: ${x.marcatore ? `lo marcava ${esc(x.marcatore.nome)}` : "lo marcava il più adatto in campo"}, ${n ? `${n} ${n === 1 ? "raddoppio" : "raddoppi"}` : "nessun raddoppio"}.
+      ${libero ? `Tiro lasciato: ${esc(x.lasciato.nome)}, ${tiri(libero["3p"])} da tre, ${libero.punti} punti.` : "Nessun tiro lasciato."}</p>`;
+  }).join("")}</div>`;
 }
 
 // ------------------------------------------------------------ DEC91, DEC92: schemi e gerarchie
-// Il foglio ha tre schede: attacco, difesa e gerarchie. Ogni tocco vale subito, dalla prossima partita.
+// Il foglio ha quattro schede: attacco, difesa, gerarchie e situazioni (DEC97). Ogni tocco vale subito, dalla prossima partita.
 let sch = null;          // {quale, dati}
-const SCHEDE_SCHEMI = { attacco: "Attacco", difesa: "Difesa", gerarchie: "Gerarchie" };
+const SCHEDE_SCHEMI = { attacco: "Attacco", difesa: "Difesa", gerarchie: "Gerarchie", situazioni: "Situazioni" };
 const COLORI_ADATTO = { 5: "verde", 4: "verde", 3: "", 2: "gialla", 1: "rossa" };
 const VOCI_GERARCHIE = { prima: "Prima scelta", seconda: "Seconda scelta", terza: "Terza scelta", regia: "Porta palla", finale: "Tira nel finale" };
 const adattoB = (x) => (x.adatto ? `<span class="etichetta ${COLORI_ADATTO[x.grado]}">${esc(x.adatto)}</span>` : "");
@@ -3106,6 +3192,7 @@ function htmlSchemi() {
   const schede = `<div class="chips livelli" role="tablist">${Object.entries(SCHEDE_SCHEMI).map(([k, nome]) => `<button class="chip ${k === q ? "attiva" : ""}" role="tab"
     aria-selected="${k === q}" data-azione="sch-quale" data-quale="${k}">${nome}</button>`).join("")}</div>`;
   if (q === "gerarchie") return schede + htmlGerarchie(s);
+  if (q === "situazioni") return schede + htmlSituazioni(s);
   const d = s[q];
   return `${schede}
     <p class="tenue piccolo">Scegli tra ${q === "attacco" ? "gli attacchi" : "le difese"} che ${esc(s.nome_tecnico)} conosce. Con uno schema nuovo all'inizio si gioca un po' peggio: la squadra lo impara partita dopo partita.
@@ -3126,6 +3213,36 @@ function htmlGerarchie(s) {
     <div class="carta"><h3>Compiti</h3>${campo("regia", "Decide il gioco")}${campo("finale", "I due migliori in campo")}
       <p class="tenue piccolo">Chi porta palla gioca più pick and roll e fa più passaggi: scegli uno che lo sa fare. Chi tira nel finale è in campo e ha più palloni quando la partita è punto a punto.</p></div>
     ${Object.keys(s.gerarchie).length ? '<div class="bottoni"><button class="bottone secondario" data-azione="ger-togli">Togli tutte le gerarchie</button></div>' : ""}`;
+}
+
+const PRESSING_SCELTE = { no: "Mai", tecnico: "Decide il tecnico", si: "Sempre" };
+const ZONA_SCELTE = { mai: "Mai", tecnico: "Decide il tecnico", presto: "Appena si può" };
+
+function htmlSituazioni(s) {
+  const x = s.situazioni, scelti = x.finale.map((g) => g.id), tecnico = esc(s.nome_tecnico);
+  const chips = (voce, scelte) => `<div class="chips">${Object.entries(scelte).map(([k, nome]) => `<button class="chip ${x[voce] === k ? "attiva" : ""}" aria-pressed="${x[voce] === k}"
+    data-azione="sit-scegli" data-voce="${voce}" data-valore="${k}">${nome}</button>`).join("")}</div>`;
+  const ignota = (voce, nome) => (x.conosce[voce] ? "" : `<p class="piccolo t-rossa">${tecnico} non conosce ${nome}: la squadra la farebbe peggio.</p>`);
+  return `<div class="carta"><h3>Quintetto del finale</h3>
+      <p class="tenue piccolo">Chi vuoi in campo negli ultimi 4 minuti, se la partita è punto a punto (fino a 10 punti di scarto). Scegline fino a cinque: gli altri posti vanno a chi gioca di più.</p>
+      <div class="chips">${s.giocatori.map((g) => `<button class="chip ${scelti.includes(g.id) ? "attiva" : ""}" aria-pressed="${scelti.includes(g.id)}" data-azione="sit-finale" data-id="${esc(g.id)}">${esc(g.cognome)} <small>${esc(g.pos)}</small></button>`).join("")}</div>
+      <p class="piccolo">${scelti.length ? `Scelti ${scelti.length} su 5.` : "Decide il tecnico."}</p></div>
+    <div class="carta"><h3>Pressing quando sei sotto</h3>${chips("pressing", PRESSING_SCELTE)}
+      <p class="tenue piccolo">Negli ultimi 7 minuti, sotto di 6 punti o più, la squadra pressa a tutto campo finché non ricuce. Si recuperano più palloni e si gioca più in fretta, ma ci si stanca e si fanno più falli. Il tecnico lo usa solo se lo conosce.</p>${ignota("pressing", "la difesa a tutto campo")}</div>
+    <div class="carta"><h3>Zona a partita in corso</h3>${chips("zona", ZONA_SCELTE)}
+      <p class="tenue piccolo">Se gli avversari sbagliano da tre, conviene chiudere l'area. Un tecnico che legge bene le partite lo fa all'intervallo, se conosce la zona; con «${ZONA_SCELTE.presto}» la squadra ci prova alla fine di ogni quarto.</p>${ignota("zona", "la zona")}</div>
+    ${scelti.length || x.pressing !== "tecnico" || x.zona !== "tecnico" ? '<div class="bottoni"><button class="bottone secondario" data-azione="sit-togli">Fai decidere tutto al tecnico</button></div>' : ""}`;
+}
+
+function cambiaSituazione(nuovo) {
+  const x = sch.dati.situazioni;
+  return salvaSchemi("scegli_situazioni", { finale: x.finale.map((g) => g.id), pressing: x.pressing, zona: x.zona, ...nuovo });
+}
+
+function cambiaFinale(id) {
+  const ora = sch.dati.situazioni.finale.map((g) => g.id);
+  if (!ora.includes(id) && ora.length >= 5) return avviso("Nel finale giocano in cinque: prima togline uno");
+  return cambiaSituazione({ finale: ora.includes(id) ? ora.filter((x) => x !== id) : [...ora, id] });
 }
 
 // Prima, seconda e terza scelta restano in fila e senza doppioni: chi si sposta lascia il posto di prima
@@ -4644,6 +4761,12 @@ const AZIONI_PAGINA = {
   "sch-usa": usaSchema,
   "sch-studia": (el) => salvaSchemi("studia_schema", { nome: el.dataset.nome || null }, el.dataset.nome ? `Il tecnico studia ${el.dataset.nome}` : ""),
   "ger-togli": () => salvaSchemi("scegli_gerarchie", {}),
+  "sit-scegli": (el) => cambiaSituazione({ [el.dataset.voce]: el.dataset.valore }),
+  "sit-finale": (el) => cambiaFinale(el.dataset.id),
+  "sit-togli": () => salvaSchemi("scegli_situazioni", {}),
+  contromosse: apriContromosse,
+  "contro-scegli": (el) => salvaContromosse(el.dataset.voce, el.dataset.valore ?? null),
+  "contro-togli": () => salvaContromosse(),
   priorita: (el) => azione("priorita", { priorita: el.dataset.priorita }, null),
   intensita: (el) => azione("scegli_intensita", { intensita: el.dataset.intensita }, null),
   discorso,

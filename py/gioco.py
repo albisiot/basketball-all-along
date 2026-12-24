@@ -36,6 +36,7 @@ import cassa as cs
 import club as cb
 import conoscenza as cn
 import contratti as ct
+import contromosse as cm
 import costanti as c
 import direttore as dr
 import draft
@@ -598,6 +599,7 @@ class Carriera:
         a, b = u.direttore.obiettivo
         self.notizia(f"Stagione {self.stagione}: la proprietà chiede di chiudere tra il {a}° e il {b}° posto.",
                      "utente")
+        self.avvisa_leva()
         self.presenta_presidente()
         if u.numero in L.stagione.imparati:   # LEG209
             self.notizia(f"{u.tecnico.nome} torna dall'estate con uno schema in più: "
@@ -610,6 +612,13 @@ class Carriera:
                                                                        "insufficiente: la proprietà se ne ricorda"
                                                                        if mancano > 0 else "") + ".", "utente")
         self.fase = "prestagione"
+
+    def avvisa_leva(self):
+        """LEG221: nelle carriere con i veri di sempre, la prima volta che entrano gli inventati."""
+        L = self.lega
+        if L.stagione.conteggi.get("leva") and L.leva["numero"] == 1 and not (L.regole.inventati or L.regole.oggi):
+            self.notizia("I giocatori veri rimasti fuori dalla lega stanno per finire: da questa stagione nei draft "
+                         "arrivano anche giovani inventati.", "lega")
 
     def presenta_presidente(self):
         """DEC84, LEG192: alla prima stagione con un club il presidente si presenta."""
@@ -673,6 +682,26 @@ class Carriera:
         decide il gioco, come sempre."""
         self.in_fase(*FASI_STAGIONE)
         sg.scegli_gerarchie(self.u, sk.Gerarchie(prima, seconda, terza, regia, finale))
+
+    def piano_avversario(self, club=None, marcatore=None, raddoppio=None, lasciato=None):
+        """DEC96, LEG226: chi marca la stella di un avversario, quanto raddoppiarla e a chi lasciare il tiro («» = a
+        nessuno), in tutte le gare contro quel club di questa stagione; quello che manca lo decide il tecnico. Senza
+        club vale per il prossimo avversario."""
+        self.in_fase(*FASI_STAGIONE)
+        if club is None:
+            gara = vs.prossima_gara(self)
+            if gara is None or gara[1] is None:
+                raise ValueError("Il prossimo avversario non si conosce ancora")
+            club = gara[1]
+        if club not in self.lega.per_numero:
+            raise ValueError(f"Club sconosciuto: {club}")
+        sg.scegli_piano(self.u, self.lega.per_numero[club], cm.Piano(marcatore, raddoppio, lasciato))
+
+    def scegli_situazioni(self, finale=None, pressing=cm.TECNICO, zona=cm.TECNICO):
+        """DEC97, LEG227-LEG229: fino a cinque giocatori per i finali punto a punto, il pressing quando si è sotto e la
+        zona a partita in corso; senza niente decide il tecnico."""
+        self.in_fase(*FASI_STAGIONE)
+        sg.scegli_situazioni(self.u, cm.Situazioni(tuple(finale or ()), pressing, zona))
 
     def notizia_schemi(self, quando):
         """LEG210: che cosa ha scelto il tecnico, a inizio e a metà stagione, se qualcosa non è di casa sua."""
@@ -1587,6 +1616,7 @@ class Carriera:
             esito.update({"giornata": st.giornata, "giornate": len(st.calendario), "morale": round(u.morale, 1),
                           "priorita": u.priorita, "importanza": vs.importanza_prossima(self),
                           "rotazione": vs.rotazione_breve(self), "schemi": vs.schemi_breve(self),
+                          "contromosse": vs.contromosse_breve(self),
                           "mandato": dataclasses.asdict(u.mandato) if u.mandato is not None else None,
                           "posizione": st.provvisoria.get(self.numero), "puo_parlare": self.puo_parlare()})
         if self.fase in ("tecnico_iniziale", "staff_iniziale", "draft_iniziale", "draft"):
@@ -1859,7 +1889,8 @@ class Carriera:
         self.lega.regole.__dict__.setdefault("oggi", False)     # salvataggi di prima di DEC62
         # salvataggi di prima dei formati della lotteria (DEC56): vero vale moderna, falso nessuna
         self.lega.regole.__dict__["lotteria"] = draft.modo_lotteria(self.lega.regole.lotteria)
-        self.lega.dati = inv.dati_carriera(SESSIONE.dati, self.lega.inventati)
+        self.lega.__dict__.setdefault("leva", None)             # salvataggi di prima di DEC95
+        self.lega.dati = inv.dati_carriera(SESSIONE.dati, self.lega.inventati, self.lega.leva)
         cx = self.lega.contesto
         if "con_summer" not in cx.__dict__:   # DEC86: il passo della Summer League sta prima degli scambi estivi
             cx.con_summer = True
@@ -1908,8 +1939,11 @@ class Carriera:
         for s in self.lega.squadre:
             s.__dict__.setdefault("durate", {})
             s.__dict__.setdefault("rotazioni", {})
+            s.__dict__.setdefault("contro", {})   # DEC96
             s.__dict__.setdefault("rapporto", pd.RAPPORTO_INIZIO)   # DEC85
         migra_scelte(self.lega)
+        if sg.completa_classe(self.lega):   # DEC95: carriere già ferme, o quasi, con la riserva finita
+            self.avvisa_leva()
 
 
 PASSI_PRIMA = tuple(x for x in sg.NOMI_PASSI if x not in ("espansione", "riunione"))   # prima di DEC93
@@ -2019,8 +2053,9 @@ AZIONI = {
     "avvia_draft", "avanza_draft", "scegli_giocatore", "scelta_automatica", "completa_draft", "osserva",
     "proteggi", "chiudi_espansione", "estrai_lotteria", "convoca_summer", "gioca_summer", "chiudi_summer", "vota",
     "chiudi_riunione", "mandato", "gioca", "gioca_final_eight", "continua_meta", "gioca_playoff", "priorita",
-    "scegli_rotazione", "togli_rotazione", "scegli_schemi", "studia_schema", "scegli_gerarchie", "discorso", "prometti", "conferenza", "rispondi", "scegli_intensita", "assegna_piano", "togli_piano",
-    "piani_automatici", "continua", "nuovo_club",
+    "scegli_rotazione", "togli_rotazione", "scegli_schemi", "studia_schema", "scegli_gerarchie", "piano_avversario",
+    "scegli_situazioni", "discorso", "prometti", "conferenza", "rispondi", "scegli_intensita", "assegna_piano",
+    "togli_piano", "piani_automatici", "continua", "nuovo_club",
     "rinnova", "conferma_rinnovi", "taglia", "rinnova_anticipato", "proponi_scambio", "cerca_offerte",
     "accetta_controproposta", "rifiuta_controproposta", "accetta_proposta", "rifiuta_proposta", "chiudi_scambi", "offri",
     "ritira_offerta", "giornata_mercato", "chiudi_mercato", "firma_minimo", "completa_minimi", "inizia_stagione", "ritira_maglia",

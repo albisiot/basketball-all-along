@@ -13,7 +13,9 @@ arrivano come «bonus» ed «energia» dei giocatori e della squadra (condizione
 adesione e piano partita da tattica.py), più il rischio di infortunio di ogni giocatore, l'intesa delle coppie
 (intesa.py: dei cinque in campo nei giochi di squadra, della coppia portatore-lungo nel pick and roll) e il ritmo del
 piano partita: senza di loro valgono 0, 100, 0 (nessun infortunio), nessuna intesa e ritmo 1. All'intervallo un
-tecnico che legge bene la gara può cambiare difesa (LEG071). Uscita: Esito, con punteggio, parziali, statistiche di
+tecnico che legge bene la gara può cambiare difesa (LEG071). Il piano per l'avversario (chi marca la stella, quanto
+raddoppiarla, a chi lasciare il tiro: LEG223-LEG225) e le situazioni di gara (cinque del finale, zona e pressing a
+partita in corso: LEG227-LEG229) li prepara contromosse.py. Uscita: Esito, con punteggio, parziali, statistiche di
 squadra e tabellino; nel tabellino l'infortunio in partita, i tecnici e le espulsioni, che la stagione passa a
 salute.py. Con il registro anche la cronaca (canestri, stoppate, falli tecnici e antisportivi, uscite per falli,
 infortuni, espulsioni, cambi, periodi) e l'andamento del punteggio: scriverli non estrae niente, la partita resta
@@ -59,7 +61,7 @@ DIFESE = (UOMO, CAMBI, DROP, ZONA, PRESSING)
 CENTRO = 70.0                 # capacità «media» delle formule: le percentuali di base valgono a 70 contro 70
 
 # LEG100: tempo e possessi
-DURATA_SCHIERATO = 16.0       # s di un attacco schierato con ritmo 50: 16 × (1,15 − 0,30 × ritmo/100)
+DURATA_SCHIERATO = 15.8       # s di un attacco schierato con ritmo 50: 15,8 × (1,15 − 0,30 × ritmo/100)
 RITMO_DURATA = (1.15, 0.30)
 QUOTA_IMPOSTAZIONE = 0.60     # parte della durata prima del primo duello
 QUOTA_DUELLO = 0.30           # durata di ogni duello, come parte della durata
@@ -99,7 +101,7 @@ SISTEMA_TRE = {"Cinque fuori": 1.2, "Corsa e tiro": 1.1, "Gioco interno": 0.85, 
 PESO_QUINTETTO = 0.5          # quanto l'uso dei cinque in campo cambia la frequenza di un tipo di gioco
 USO_RICEVE = {PIAZZATO: 0.4, TAGLI: 0.5, ROLLA: 0.7, BLOCCHI: 0.7, CONTROPIEDE: 0.6}   # esponente dell'uso
 USO_TETTO = 4.0               # l'uso si comprime verso questo tetto: u / (1 + u / tetto)
-K_USO = 0.11                 # uso: exp(K_USO × (capacità del tipo di gioco − 70)) × tendenza × compito
+K_USO = 0.13                 # uso: exp(K_USO × (capacità del tipo di gioco − 70)) × tendenza × compito
 STELLE_FINALE = 1.2           # nei finali punto a punto: uso dei due migliori in campo
 SEGUITO = {                   # dopo un passaggio con vantaggio: tipo di gioco di chi riceve
     PNR: ((ROLLA, 0.70), (PIAZZATO, 0.22), (TAGLI, 0.08)),
@@ -116,6 +118,26 @@ ROLLATORE = (0.1, 0.25, 0.6, 1.2, 1.4)   # chi fa il blocco del pick and roll, p
 
 # LEG212: gerarchie (Schierato.uso, regia e finale, da schemi.py)
 CARICO = 3.0                  # punti d'attacco persi nei duelli per logaritmo dell'uso in più (guadagnati se in meno)
+# LEG223: chi marca la stella (il più forte dell'avversario tra i cinque in campo)
+MARCA_ESTERNA = (0.4, 0.0, 0.6)   # quanto uno è adatto: difesa sull'uomo, in post e contestazione, su una stella esterna …
+MARCA_LUNGA = (0.3, 0.3, 0.4)     # … e su un'ala grande o un centro
+MARCA_DISTANZA = 3.0          # punti di difesa persi per ogni posizione di distanza dalla stella oltre la prima
+MARCA_FATICA = 1.15           # chi la marca consuma più energia: per questo …
+MARCA_RISPARMIO = 4.0         # … la propria stella marca l'altra solo se il migliore dopo di lei è peggio di 4 punti
+# LEG224: raddoppio sulla stella
+MAI, NORMALE, SPESSO = "mai", "normale", "spesso"
+RADDOPPI = (MAI, NORMALE, SPESSO)
+RADDOPPIO = (0.02, 0.2)       # normale: 0,02 per punto di valore sopra il secondo in campo, al più 0,2 …
+RADDOPPIO_SPESSO = 0.20       # … e spesso: 0,2 in più
+SCARICO_PASSAGGIO = (82.0, 1.2)   # chi riceve dal raddoppio e tira subito è più libero: punti di contestazione in meno
+SCARICO_TIRO = (70.0, 4.0)        #  per punto di passaggio della stella e di tiro da tre medio dei quattro compagni …
+SCARICO_MASSIMO = 30.0            #  … da −30 a +30
+# LEG225: il tiro lasciato a un avversario
+LASCIATO_USO = 1.4            # i compagni lo trovano più spesso: uso del tiro piazzato e dai blocchi
+LASCIATO_CONTESTO = 12.0      # punti di contestazione in meno sui suoi tiri da fuori
+LASCIATO_AIUTO = 4.0          # punti di difesa in più sugli altri quattro, nei duelli e in area …
+LASCIATO_SOLO = 2.0           # … e in meno su di lui
+
 REGIA = (1.6, 0.8, 1.1)       # chi porta palla: pick and roll e giro di palla, lui e i compagni; e almeno 1,1 volte
                               #  il compagno che ne ha di più, anche se non è il suo mestiere
 USO_FINALE = 2.2              # chi tira nei finali punto a punto (al posto di STELLE_FINALE)
@@ -126,8 +148,7 @@ K_DUELLO = 0.05               # logit per punto di differenza tra attacco e dife
 BASE_DUELLO = {PNR: 0.0, ISO: -0.15, POST: -0.05, BLOCCHI: 0.0, PIAZZATO: 0.15, TAGLI: 0.1, ROLLA: 0.1,
                CONTROPIEDE: 0.9, SECONDI: 0.6, ALTRO: -1.0, CIRCOLAZIONE: -0.1}
 VANTAGGIO_PASSAGGIO = 0.8     # logit in più nel duello di chi riceve dopo un passaggio con vantaggio
-MARCATURA = 0.8               # sulla stella avversaria va il miglior difensore sul perimetro
-RADDOPPIO = (0.02, 0.0, 0.2)  # raddoppio sulla stella: 0,02 per punto di valore sopra il secondo in campo, al più 0,2
+MARCATURA = 0.8               # sulla stella avversaria va chi la deve marcare (LEG223), invece del difensore del posto
 K_VISIONE = 0.02              # logit nei duelli per punto di passaggio medio dei cinque in campo sopra 70
 PESO_BLOCCO = 0.25            # punti d'attacco nel pick and roll e nei blocchi per punto di CAP024 del miglior bloccante
 K_PASSAGGIO = 0.05            # in più per punto di passaggio del passatore sopra 70
@@ -287,6 +308,16 @@ GIOCHI_SQUADRA = (BLOCCHI, PIAZZATO, TAGLI, CONTROPIEDE)
 # LEG071: cambio di difesa all'intervallo
 LETTURA_CAMBIO = 85.0         # lettura della gara minima del tecnico (nel catalogo va da 72 a 97)
 TIRI_CAMBIO = 8               # tiri da tre dell'avversario nel primo tempo, almeno
+# LEG229: la zona a partita in corso, se l'utente la chiede: alla fine di ognuno dei primi tre quarti
+PRESTO, DECIDE_LUI = "presto", "tecnico"
+ZONE = (MAI, DECIDE_LUI, PRESTO)
+TIRI_PRESTO = 6
+# LEG228: pressing da sotto
+PRESSING_DA = 420.0           # negli ultimi 7 minuti della partita …
+PRESSING_SOTTO = (6, 19)      # … con tanti punti di svantaggio; si smette quando sono al massimo 2 o almeno 20
+PRESSING_FINE = 2
+PRESSING_RITMO = 0.85         # chi attacca contro il pressing arriva prima al tiro
+PRESSING_SORPRESA = 5.0       # punti di difesa in più: per pochi minuti coglie di sorpresa
 TRE_MALE, TRE_BENE = 0.30, 0.42   # sotto: si passa a zona; sopra, contro la zona: si torna a uomo
 
 
@@ -358,6 +389,13 @@ class Formazione:
     ritmo: float = 1.0            # moltiplica la durata dei possessi: piano partita (LEG070)
     punti_attacco: float = 0.0    # punti in duelli e tiri d'attacco: lo schema in uso (LEG211)
     punti_difese: dict | None = None   # difesa che il tecnico conosce → punti in duelli e tiri; None = le conosce tutte
+    marcatore: str | None = None  # chi marca la stella avversaria (LEG223); None = il più adatto in campo
+    raddoppio: str = NORMALE      # quanto raddoppiarla (LEG224)
+    lasciato: str | None = None   # l'avversario a cui lasciare il tiro (LEG225)
+    ultimi: tuple = ()            # chi vuole in campo l'utente nel finale (LEG227)
+    pressing: bool = False        # pressing quando è sotto nel finale (LEG228)
+    zona: str = DECIDE_LUI        # quando passa a zona a partita in corso (LEG229)
+    punti_situazioni: dict | None = None   # punti di zona e pressing chiesti anche se il tecnico non li conosce
 
 
 @dataclass
@@ -374,7 +412,7 @@ class Esito:
 VOCI_SQUADRA = ("punti", "possessi", "t2f", "t2t", "t3f", "t3t", "tlf", "tlt", "rimbalzi_offensivi",
                 "rimbalzi_difensivi", "assist", "recuperi", "stoppate", "palle_perse", "falli", "punti_contropiede",
                 "punti_area", "punti_panchina", "massimo_vantaggio", "uscite_falli", "tecnici", "antisportivi",
-                "falli_sistematici", "infortuni", "espulsioni", "cambi_difesa")
+                "falli_sistematici", "infortuni", "espulsioni", "cambi_difesa", "raddoppi", "pressing")
 
 
 # ---------------------------------------------------------------- giocatore in partita
@@ -446,9 +484,7 @@ class InCampo:
         }
         # difesa
         self.d_pnr = 0.6 * k["CAP030"] + 0.4 * k["CAP028"]
-        self.d_uomo = 0.8 * k["CAP028"] + 0.2 * k["CAP029"]
-        self.d_post = 0.8 * k["CAP033"] + 0.2 * k["CAP031"]
-        self.d_contesto = k["CAP034"]
+        self.d_uomo, self.d_post, self.d_contesto = difesa_persona(k)
         self.d_ferro = k["CAP032"]
         self.d_aiuto = k["CAP031"]
         self.d_recupero = k["CAP029"]
@@ -496,6 +532,11 @@ class InCampo:
         quota, massimo = MALUS_ENERGIA
         return min(massimo, quota * max(0.0, 100.0 - self.energia(adesso))) - self.pen
 
+    def marca(self, stella):
+        """LEG223: quanto è adatto a marcare questa stella."""
+        uomo, post, contesto = pesi_marca(stella)
+        return uomo * self.d_uomo + post * self.d_post + contesto * self.d_contesto + self.pen - fuori_misura(self, stella)
+
     def giocati(self, adesso):
         return self.secondi + (adesso - self.entrato if self.in_campo else 0.0)
 
@@ -529,16 +570,16 @@ class Lato:
 
     def __init__(self, f, casa, avversaria_difesa):
         self.f, self.nome, self.casa = f, f.nome, casa
+        self.marcatore = self.lasciato = self.prima_del_pressing = None   # LEG223, LEG225, LEG228
+        self.fuori_misura = self.raddoppio = self.scarico = self.aiuti = 0.0
         self.giocatori = [InCampo(s, f.bonus) for s in f.giocatori]
         self.salute = any(g.fragilita > 0 for g in self.giocatori)
         self.prevenzione = f.prevenzione
         self.dim = f.dimensioni
         self.comp = f.competenze
-        self.difesa = f.difesa
         self.senza_ruoli = f.senza_ruoli
         d = self.dim
-        self.intensita = intensita_difesa(d, f.difesa)
-        self.fisicita = (0.85 + 0.3 * d["DIM11"] / 100.0) * (PRESSING_FALLI if f.difesa == PRESSING else 1.0)
+        self.con_difesa(f.difesa)
         self.contatto = FISICITA_DUELLO * (d["DIM11"] - 50.0)
         self.passaggio_tecnico = 0.75 + 0.5 * d["DIM06"] / 100.0
         self.ritmo = f.ritmo * (RITMO_DURATA[0] - RITMO_DURATA[1] * d["DIM01"] / 100.0)
@@ -550,8 +591,6 @@ class Lato:
         self.scoperto = SCOPERTO[0] + SCOPERTO[1] * d["DIM01"] / 100.0
         self.tre_tecnico = (0.6 + 0.8 * d["DIM02"] / 100.0) * SISTEMA_TRE.get(f.sistema, 1.0)
         self.media_tecnico = 0.6 + 0.8 * d["DIM08"] / 100.0
-        self.pressione = PRESSIONE_TECNICO * (d["DIM09"] - 50.0) + (PRESSING_PALLE_PERSE if f.difesa == PRESSING
-                                                                     else 0.0)
         self.rimbalzo_tecnico = RIMBALZO_TECNICO * (d["DIM10"] - 50.0)
         self.base_gioco = {}
         for tipo, peso in BASE_GIOCO.items():
@@ -559,7 +598,6 @@ class Lato:
             self.base_gioco[tipo] = (peso * (minimo + ampiezza * d[dim] / 100.0)
                                      * SISTEMA_GIOCO.get(f.sistema, {}).get(tipo, 1.0))
         self.punti_attacco = f.punti_attacco
-        self.punti_difesa = (f.punti_difese or {}).get(f.difesa, 0.0)
         self.regia = next((g for g in self.giocatori if g.s.regia), None)
         self.finale = next((g for g in self.giocatori if g.s.finale), None)
         if self.regia is not None:
@@ -567,10 +605,9 @@ class Lato:
                 g.u[PNR] = p
         self.lettura = self.comp.get("lettura_gara", 50.0)
         self.analisi = self.comp.get("analisi", 50.0)
-        # quote di tiro di ogni giocatore, con la difesa avversaria
-        mod_difesa = DIFESA_TIRO.get(avversaria_difesa, {})
-        for g in self.giocatori:
-            g.tiri = self.quote_tiro(g, mod_difesa, avversaria_difesa)
+        self.prima = max(self.giocatori, key=lambda g: (g.m > 0, g.valore))   # la stella della squadra
+        self.quote = {}      # difesa avversaria → quote di tiro di ogni giocatore
+        self.contro(avversaria_difesa)
         self.campo = []
         self.punti = 0
         self.falli_periodo = 0
@@ -579,6 +616,42 @@ class Lato:
         self.tipi = {t: [0, 0] for t in TIPI_GIOCO}          # possessi finiti, punti
         self.tiri = {t: [0, 0, 0] for t in TIPI_TIRO}         # tentati, segnati, stoppati
         self.parziali = []
+
+    def con_difesa(self, difesa):
+        """Quello che dipende dalla difesa in uso: intensità, falli, pressione e punti dello schema (LEG106, LEG211)."""
+        d, f = self.dim, self.f
+        self.difesa = difesa
+        self.intensita = intensita_difesa(d, difesa)
+        self.fisicita = (0.85 + 0.3 * d["DIM11"] / 100.0) * (PRESSING_FALLI if difesa == PRESSING else 1.0)
+        self.pressione = PRESSIONE_TECNICO * (d["DIM09"] - 50.0) + (PRESSING_PALLE_PERSE if difesa == PRESSING else 0.0)
+        note, altre = f.punti_difese or {}, f.punti_situazioni or {}
+        self.punti_difesa = note.get(difesa, altre.get(difesa, 0.0))
+
+    def contro(self, difesa):
+        """Quote di tiro di ogni giocatore contro questa difesa."""
+        if difesa not in self.quote:
+            mod = DIFESA_TIRO.get(difesa, {})
+            self.quote[difesa] = [self.quote_tiro(g, mod, difesa) for g in self.giocatori]
+        for g, tiri in zip(self.giocatori, self.quote[difesa]):
+            g.tiri = tiri
+
+    def accoppia(self, A):
+        """Contro i cinque di A in campo ora: chi marca la stella, quanto raddoppiarla e a chi si lascia il tiro."""
+        stella = A.stella
+        scelto = next((g for g in self.campo if g.id == self.f.marcatore), None) if self.f.marcatore else None
+        self.marcatore = scelto or max(self.campo, key=lambda g: g.marca(stella) - (MARCA_RISPARMIO if g is self.stella
+                                                                                     else 0.0))
+        self.fuori_misura = fuori_misura(self.marcatore, stella)
+        pendenza, massimo = RADDOPPIO
+        quota = max(0.0, min(massimo, pendenza * (stella.valore - A.secondo)))
+        if stella is A.prima:          # la scelta vale per la stella vera: quando riposa si torna al normale
+            quota = {MAI: 0.0, SPESSO: quota + RADDOPPIO_SPESSO}.get(self.f.raddoppio, quota)
+        self.raddoppio = quota
+        altri = [g.s.capacita["CAP001"] for g in A.campo if g is not stella]
+        self.scarico = max(-SCARICO_MASSIMO, min(SCARICO_MASSIMO, SCARICO_PASSAGGIO[1] * (
+            stella.passaggio - SCARICO_PASSAGGIO[0]) + SCARICO_TIRO[1] * (sum(altri) / len(altri) - SCARICO_TIRO[0])))
+        self.lasciato = next((g for g in A.campo if g.id == self.f.lasciato), None) if self.f.lasciato else None
+        self.aiuti = LASCIATO_AIUTO if self.lasciato is not None else 0.0
 
     def quote_tiro(self, g, mod, difesa):
         """Per ogni tipo di gioco: elenco cumulativo di (soglia, tipo di tiro, capacità)."""
@@ -643,10 +716,7 @@ class Lato:
         if self.finale in campo:
             self.migliori, self.uso_finale = [self.finale], USO_FINALE
         self.stella = max(campo, key=lambda g: g.valore)
-        altri = sorted(g.valore for g in campo if g is not self.stella)
-        self.raddoppio = max(0.0, min(RADDOPPIO[2], RADDOPPIO[0] * (self.stella.valore - altri[-1] - RADDOPPIO[1])))
-        perimetro = [g for g in campo if g.scala <= 2] or campo
-        self.marcatore = max(perimetro, key=lambda g: g.d_uomo + g.pen)
+        self.secondo = max(g.valore for g in campo if g is not self.stella)
         self.visione = K_VISIONE * (sum(g.passaggio + g.pen for g in campo) / c.IN_CAMPO - CENTRO)
         lunghi = [g for g in campo if g.scala >= 2] or campo
         self.bloccante = max(lunghi, key=lambda g: g.s.capacita["CAP024"] + g.pen)
@@ -665,6 +735,21 @@ class Lato:
         k, massimo = INTESA_COPPIA
         v = self.intesa.get((a.id, b.id) if a.id < b.id else (b.id, a.id), 50.0)
         return max(-massimo, min(massimo, k * (v - 50.0)))
+
+
+def difesa_persona(k):
+    """Dalle capacità la difesa sull'uomo, in post e nel contestare i tiri."""
+    return 0.8 * k["CAP028"] + 0.2 * k["CAP029"], 0.8 * k["CAP033"] + 0.2 * k["CAP031"], k["CAP034"]
+
+
+def pesi_marca(stella):
+    """LEG223: quanto conta ognuna delle tre difese per marcare questa stella. scala da 0 (playmaker) a 4 (centro)."""
+    return MARCA_ESTERNA if stella.scala <= 2 else MARCA_LUNGA
+
+
+def fuori_misura(g, stella):
+    """LEG223: punti di difesa persi da chi marca una stella di un'altra taglia: niente fino a una posizione di distanza."""
+    return MARCA_DISTANZA * max(0, abs(g.scala - stella.scala) - 1)
 
 
 def intensita_difesa(dimensioni, difesa):
@@ -691,6 +776,11 @@ class Partita:
         self.r = self.rng.random
         self.casa = Lato(casa, True, ospite.difesa)
         self.ospite = Lato(ospite, False, casa.difesa)
+        for A, D in ((self.casa, ospite), (self.ospite, casa)):   # LEG225: chi è lasciato libero riceve di più
+            for g in A.giocatori:
+                if D.lasciato is not None and g.id == D.lasciato:
+                    g.u[PIAZZATO] *= LASCIATO_USO
+                    g.u[BLOCCHI] *= LASCIATO_USO
         self.neutro, self.playoff = neutro, playoff
         self.cronaca = [] if registro else None
         self.andamento = [] if registro else None
@@ -748,6 +838,7 @@ class Partita:
         casa, ospite = self.casa, self.ospite
         for s in (casa, ospite):
             self.entra_quintetto(s)
+        self.accoppia()
         palla_a_due = casa if self.r() < 0.5 else ospite
         while True:
             self.periodo += 1
@@ -771,6 +862,8 @@ class Partita:
             for s in (casa, ospite):
                 s.falli_periodo = s.falli_finale = 0
                 s.inizio_periodo = s.punti
+                if s.prima_del_pressing is not None:
+                    self.fine_pressing(s)
             self.nota(attacco, "periodo", f"inizio del {self.nome_periodo()}")
             inizio, precedente = PERIODO, None
             while self.tempo > 0:
@@ -781,7 +874,7 @@ class Partita:
             for s in (casa, ospite):
                 s.parziali.append(s.punti - s.inizio_periodo)
             self.nota(casa, "periodo", f"fine del {self.nome_periodo()}: {casa.punti}-{ospite.punti}")
-            if self.periodo == c.QUARTI // 2:
+            if self.periodo < c.QUARTI:
                 self.cambio_difesa()
             if self.periodo >= c.QUARTI and casa.punti != ospite.punti:
                 break
@@ -789,10 +882,15 @@ class Partita:
 
     def cambio_difesa(self):
         """LEG071: all'intervallo un tecnico con lettura della gara alta passa a zona se l'avversario tira male da
-        tre, o torna a uomo se contro la sua zona l'avversario tira bene; solo con una difesa che conosce (LEG209)."""
+        tre, o torna a uomo se contro la sua zona l'avversario tira bene; solo con una difesa che conosce (LEG209).
+        LEG229: se l'utente la chiede «presto» lo fa ogni tecnico alla fine di ognuno dei primi tre quarti, anche senza
+        conoscere la zona; con «mai» nessuno."""
+        intervallo = self.periodo == c.QUARTI // 2
         for D in (self.casa, self.ospite):
-            A = self.altra(D)
-            if D.lettura < LETTURA_CAMBIO or A.stat["t3t"] < TIRI_CAMBIO:
+            A, quando = self.altra(D), D.f.zona
+            if quando == MAI or quando == DECIDE_LUI and (not intervallo or D.lettura < LETTURA_CAMBIO):
+                continue
+            if A.stat["t3t"] < (TIRI_PRESTO if quando == PRESTO else TIRI_CAMBIO):
                 continue
             quota = A.stat["t3f"] / A.stat["t3t"]
             if D.difesa in (UOMO, CAMBI, DROP) and quota < TRE_MALE:
@@ -802,17 +900,51 @@ class Partita:
             else:
                 continue
             note = D.f.punti_difese
-            if note is not None and nuova not in note:
+            if note is not None and nuova not in note and not (nuova == ZONA and quando == PRESTO):
                 nuova = next((d for d in (CAMBI, DROP) if nuova == UOMO and d in note), None)
                 if nuova is None:
                     continue
-            D.difesa = nuova
-            D.punti_difesa = (note or {}).get(nuova, 0.0)
-            mod = DIFESA_TIRO.get(nuova, {})
-            for g in A.giocatori:
-                g.tiri = A.quote_tiro(g, mod, nuova)
+            self.usa_difesa(D, nuova)
             D.stat["cambi_difesa"] += 1
-            self.nota(D, "difesa", f"all'intervallo passa alla difesa «{nuova}»")
+            momento = "all'intervallo" if intervallo else f"dopo il {self.nome_periodo()}"
+            self.nota(D, "difesa", f"{momento} passa alla difesa «{nuova}»")
+
+    def usa_difesa(self, D, nuova):
+        """D cambia difesa a partita in corso."""
+        D.con_difesa(nuova)
+        self.altra(D).contro(nuova)
+        for g in D.campo:
+            g.ancora(self.adesso)
+            g.ritmo_energia = self.ritmo_energia(D, g)
+
+    def pressing(self, D):
+        """LEG228: chi è sotto nel finale passa al pressing, e torna alla sua difesa quando ha ricucito o non serve più."""
+        sotto = self.altra(D).punti - D.punti
+        minimo, massimo = PRESSING_SOTTO
+        if D.prima_del_pressing is not None:
+            if sotto <= PRESSING_FINE or sotto > massimo:
+                self.fine_pressing(D)
+        elif minimo <= sotto <= massimo and D.difesa != PRESSING:
+            D.prima_del_pressing = D.difesa
+            self.usa_difesa(D, PRESSING)
+            D.punti_difesa += PRESSING_SORPRESA
+            D.stat["pressing"] += 1
+            self.nota(D, "difesa", f"sotto di {sotto} passa al pressing a tutto campo")
+
+    def fine_pressing(self, D):
+        self.usa_difesa(D, D.prima_del_pressing)
+        D.prima_del_pressing = None
+
+    def accoppia(self):
+        """LEG223: dopo i cambi si rifanno le marcature; chi marca la stella fa più fatica."""
+        for D in (self.casa, self.ospite):
+            prima = D.marcatore
+            D.accoppia(self.altra(D))
+            if D.marcatore is not prima:
+                for g in (prima, D.marcatore):
+                    if g is not None and g.in_campo:
+                        g.ancora(self.adesso)
+                        g.ritmo_energia = self.ritmo_energia(D, g)
 
     def nome_periodo(self):
         if self.periodo <= c.QUARTI:
@@ -841,7 +973,8 @@ class Partita:
     # -------------------------------------------- energia e cambi
     def ritmo_energia(self, s, g):
         base, peso, tetto = ENERGIA_CAMPO
-        return (base + peso * s.intensita / 100.0) * max(0.1, tetto - g.s.ten / 100.0) * self.fatica
+        return ((base + peso * s.intensita / 100.0) * max(0.1, tetto - g.s.ten / 100.0) * self.fatica
+                * (MARCA_FATICA if g is s.marcatore else 1.0))
 
     def entra(self, s, g, posto):
         g.ancora(self.adesso)
@@ -891,6 +1024,8 @@ class Partita:
         if chiusura:
             ordine = sorted((g for g in disponibili if g.falli < c.FALLI_USCITA - 1 or self.periodo >= c.QUARTI),
                             key=lambda g: -g.m)
+            if s.f.ultimi:                 # LEG227: chi vuole in campo l'utente
+                ordine.sort(key=lambda g: g.id not in s.f.ultimi)
             if s.finale in ordine:         # LEG212: chi tira nel finale è in campo
                 ordine.remove(s.finale)
                 ordine.insert(0, s.finale)
@@ -955,6 +1090,7 @@ class Partita:
         if cambiato:
             self.riassegna_posti(s)
             s.aggiorna_quintetto()
+        return cambiato
 
     def riassegna_posti(self, s):
         """Dopo i cambi il tecnico rimescola i posti tra i cinque in campo: abbinamento goloso giocatore-posto, poi
@@ -1011,8 +1147,12 @@ class Partita:
         """Un possesso di A. Restituisce (squadra con il prossimo possesso, inizio del prossimo possesso)."""
         r = self.r
         if inizio in PALLA_MORTA or any(g.fuori for g in A.campo) or any(g.fuori for g in D.campo):
-            self.cambi(A)
-            self.cambi(D)
+            if self.cambi(A) | self.cambi(D):
+                self.accoppia()
+            if self.periodo >= c.QUARTI and self.tempo <= PRESSING_DA:
+                for s in (A, D):
+                    if s.f.pressing:
+                        self.pressing(s)
         # fine periodo con poco tempo: tiro disperato
         if self.tempo <= 2.0 and inizio in (CANESTRO, RIMBALZO, PERIODO):
             dt = self.tempo
@@ -1066,6 +1206,8 @@ class Partita:
         diff = A.punti - D.punti
         if self.periodo >= c.QUARTI and self.tempo <= c.SECONDI_FINALE and diff > 0:
             impostazione *= TENERE_VANTAGGIO
+        if D.prima_del_pressing is not None:
+            impostazione *= PRESSING_RITMO
         if self.tempo <= orologio:
             # ultimo possesso del periodo: si tiene il pallone per l'ultimo tiro
             obiettivo = self.tempo - duello - (TENERE_PALLA[0] + (TENERE_PALLA[1] - TENERE_PALLA[0]) * r())
@@ -1131,6 +1273,7 @@ class Partita:
         r = self.r
         adesso = self.adesso
         duello_base = DURATA_SCHIERATO * A.ritmo * QUOTA_DUELLO
+        scarico = 0.0
         for n in range(DUELLI_MASSIMI):
             if tempo_iniziale is not None and n == 0:
                 dt = tempo_iniziale
@@ -1164,16 +1307,18 @@ class Partita:
                 if esito is not None:
                     return esito
                 orologio = max(orologio, float(c.SECONDI_DOPO_RIMBALZO))
-                passatore, vantaggio = None, 0.0
+                passatore, vantaggio, scarico = None, 0.0, 0.0
                 tipo = self.primo_gioco(A)
                 if tipo == CIRCOLAZIONE:
                     tipo = PNR
                 prot = self.protagonista(A, tipo, None)
                 continue
             # raddoppio sulla stella: passa a un compagno libero
-            if prot is A.stella and n < DUELLI_MASSIMI - 1 and orologio >= OROLOGIO_BREVE and r() < A.raddoppio:
+            if prot is A.stella and n < DUELLI_MASSIMI - 1 and orologio >= OROLOGIO_BREVE and r() < D.raddoppio:
+                D.stat["raddoppi"] += 1
                 passatore = prot
                 vantaggio = self.spinta_passaggio(prot, tipo)
+                scarico = D.scarico
                 tipo = self.seguito(tipo if tipo in SEGUITO else CIRCOLAZIONE)
                 prot = self.protagonista(A, tipo, passatore)
                 continue
@@ -1201,6 +1346,10 @@ class Partita:
             if self.punto_a_punto():
                 attacco += prot.freddezza
             difesa = self.difesa_di(D, difensore, tipo) - difensore.malus(adesso) + D.punti_difesa
+            if prot is A.stella and difensore is D.marcatore:
+                difesa -= D.fuori_misura
+            if D.lasciato is not None:
+                difesa += D.aiuti if prot is not D.lasciato else -LASCIATO_SOLO
             x = (BASE_DUELLO[tipo] + K_DUELLO * SATURAZIONE * math.tanh((attacco - difesa) / SATURAZIONE)
                  + self.campo_a_favore(A, CAMPO_DUELLO)
                  + COSTO_RISCHIO * (D.pressione + RISCHIO_RECUPERO * (D.rischio - 50.0)) + self.punteggio(A, D) + A.visione
@@ -1216,6 +1365,7 @@ class Partita:
             if orologio < OROLOGIO_BREVE:
                 p_passa *= 0.3
             if n < DUELLI_MASSIMI - 1 and r() < p_passa:
+                scarico = 0.0
                 passatore = prot
                 vantaggio = self.spinta_passaggio(prot, tipo) if ha_vantaggio else 0.0
                 if ha_vantaggio:
@@ -1226,12 +1376,12 @@ class Partita:
                         tipo = self.seguito(CIRCOLAZIONE)
                 prot = self.protagonista(A, tipo, passatore)
                 continue
-            return self.tiro(A, D, prot, tipo, ha_vantaggio, passatore, difensore=difensore)
+            return self.tiro(A, D, prot, tipo, ha_vantaggio, passatore, difensore=difensore, scarico=scarico)
         return self.tiro(A, D, prot, tipo, False, passatore)
 
     def difensore_di(self, A, D, g):
-        """LEG104: il difensore diretto è quello del posto; sulla stella va spesso il miglior difensore."""
-        if g is A.stella and D.marcatore is not None and self.r() < MARCATURA:
+        """LEG104, LEG223: il difensore diretto è quello del posto; sulla stella va spesso chi la deve marcare."""
+        if g is A.stella and self.r() < MARCATURA:
             return D.marcatore
         return D.campo[A.campo.index(g)]
 
@@ -1257,8 +1407,9 @@ class Partita:
         return 0.5 * g.d_contesto + 0.5 * D.aiuto
 
     # -------------------------------------------- tiro
-    def tiro(self, A, D, g, tipo, vantaggio, passatore, forzato=None, difensore=None):
-        """LEG107: tipo di tiro, fallo sul tiro, stoppata, canestro; poi assist o rimbalzo."""
+    def tiro(self, A, D, g, tipo, vantaggio, passatore, forzato=None, difensore=None, scarico=0.0):
+        """LEG107: tipo di tiro, fallo sul tiro, stoppata, canestro; poi assist o rimbalzo. scarico: quanto è libero chi
+        ha ricevuto dalla stella raddoppiata (LEG224)."""
         r = self.r
         adesso = self.adesso
         if difensore is None:
@@ -1297,7 +1448,14 @@ class Partita:
             contesto = 0.5 * difensore.d_contesto + 0.5 * D.aiuto
         else:
             contesto = difensore.d_contesto
-        contesto += D.punti_difesa - difensore.malus(adesso)
+        contesto += D.punti_difesa - difensore.malus(adesso) - scarico
+        if D.lasciato is not None:
+            if tiro in IN_AREA:
+                contesto += D.aiuti if g is not D.lasciato else -LASCIATO_SOLO
+            elif g is D.lasciato:
+                contesto -= LASCIATO_CONTESTO
+        if g is A.stella and difensore is D.marcatore:
+            contesto -= D.fuori_misura
         if D.difesa == ZONA:
             contesto += ZONA_CONTESTO.get(tiro, 0.0)
         contesto += (CONTESTO_VANTAGGIO[0] if vantaggio else CONTESTO_VANTAGGIO[1]) + CONTESTO_TIPO[tiro]
@@ -1485,8 +1643,11 @@ class Partita:
                                                   and D.falli_finale >= c.FALLI_BONUS_FINALE - 1)
 
     def fallo(self, S, g, vittima, conta_squadra=True):
-        """Fallo personale di g (squadra S): conta per il bonus se conta_squadra; tecnico e uscita per falli."""
+        """Fallo personale di g (squadra S): conta per il bonus se conta_squadra; tecnico e uscita per falli. Chi è già
+        fuori e aspetta il cambio non ne fa altri: nella stessa azione il fallo è del compagno che ne ha meno."""
         r = self.r
+        if g.fuori:
+            g = min((x for x in S.campo if not x.fuori), key=lambda x: x.falli, default=g)
         g.falli += 1
         S.stat["falli"] += 1
         if conta_squadra:

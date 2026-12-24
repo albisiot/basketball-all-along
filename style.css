@@ -795,3 +795,4 @@ button.gg { cursor: pointer; }
 .st-sotto { color: var(--verde); }
 .st-sopra { color: #92400e; }
 .st-tassa { color: var(--rosso); }
+.chips + p { margin-top: 8px; }

@@ -26,6 +26,7 @@ import cassa as cs
 import club as cb
 import conoscenza as cn
 import contratti as ct
+import contromosse as cm
 import costanti as c
 import draft
 import espansione as es
@@ -53,6 +54,7 @@ RIGHE = 80                    # righe al massimo negli elenchi, più il totale
 LEADER = 15                   # giocatori in ogni classifica dei leader
 ULTIME_GARE = 10              # classifica: bilancio delle ultime 10
 COMPAGNI = 3                  # scheda: le migliori e le peggiori intese con i compagni
+PARTITE_TIRO = 5              # piano: prima di tante partite il tiro da tre è quello della scorsa stagione
 INFORTUNI_TENUTI = 12         # scheda: infortuni della carriera nella lega
 # LEG096: futuro tra 3 stagioni
 STAGIONI_FUTURO = 3
@@ -756,15 +758,26 @@ def importanza_prossima(car):
     """DEC74, LEG172: quanto conta per il tecnico la prossima gara dell'utente: il giudizio con il suo motivo e il
     livello che vale in campo con la priorità scelta (LEG074). None se non c'è una gara da giocare o non si conosce
     ancora l'avversario."""
+    L, u = car.lega, car.u
+    gara = prossima_gara(car)
+    if gara is None:
+        return None
+    competizione, altro, diff, turno = gara
+    giudizio, motivo = sg.importanza_gara(L, u, L.per_numero.get(altro), competizione, diff, turno)
+    livello = tt.con_priorita(giudizio, u.priorita, True) if competizione == sg.REGULAR else giudizio
+    return {"giudizio": giudizio, "motivo": motivo, "livello": livello}
+
+
+def prossima_gara(car):
+    """La prossima gara dell'utente: (competizione, numero dell'avversario o None se non si conosce ancora, differenza
+    di forza prevista, turno); None se non c'è."""
     L, u, n = car.lega, car.u, car.numero
     st = L.stagione
     if st is None or not L.regole.motore:
         return None
 
     def esito(competizione, altro=None, diff=0.0, turno=None):
-        giudizio, motivo = sg.importanza_gara(L, u, L.per_numero.get(altro), competizione, diff, turno)
-        livello = tt.con_priorita(giudizio, u.priorita, True) if competizione == sg.REGULAR else giudizio
-        return {"giudizio": giudizio, "motivo": motivo, "livello": livello}
+        return competizione, altro, diff, turno
     if car.fase in ("prestagione", "stagione", "meta"):
         for k in range(st.giornata, len(st.calendario)):
             coppia = next((x for x in st.calendario[k] if n in x), None)
@@ -961,7 +974,108 @@ def schemi(car):
     giocatori = [{**breve(car, g, stat), "cognome": cognome(g.nome)} for g in u.rosa]
     giocatori.sort(key=lambda d: (-d["stima"], d["id"]))
     return {**parti, "studio": studio, "tecnico": tecnico_breve(u.tecnico), "nome_tecnico": tecnico.nome,
-            "gerarchie": gerarchie_breve(car), "giocatori": giocatori, "si_puo": car.puo_ruotare()}
+            "gerarchie": gerarchie_breve(car), "situazioni": situazioni(car), "giocatori": giocatori,
+            "si_puo": car.puo_ruotare()}
+
+
+def tiro_da_fuori(car, g, stat):
+    """Il tiro da tre di un giocatore: tentati a partita e percentuale di questa stagione, o della scorsa finché ha
+    giocato poco; None se non si sa."""
+    x, scorsa = stat.giocatori.get(g.id) if stat is not None else None, False
+    if x is None or x["partite"] < PARTITE_TIRO:
+        righe = car.carriere.get(g.id)
+        prima = dict(zip(VOCI_CARRIERA, righe[-1][2])) if righe and righe[-1][2] else None
+        if prima and prima["partite"]:
+            x, scorsa = prima, True
+    if x is None or not x["partite"]:
+        return None
+    return {"tentati": round(x["t3t"] / x["partite"], 1), "scorsa": scorsa,
+            "percentuale": round(100.0 * x["t3f"] / x["t3t"], 1) if x["t3t"] else None}
+
+
+def nome_breve(car, gid):
+    g = car.lega.giocatori[gid]
+    return {"id": gid, "nome": g.nome, "cognome": cognome(g.nome)}
+
+
+def descrivi_piano(car, piano):
+    """LEG226: un piano per l'app, con i nomi."""
+    return {"marcatore": nome_breve(car, piano.marcatore) if piano.marcatore else None, "raddoppio": piano.raddoppio,
+            "lasciato": piano.lasciato if piano.lasciato in (None, cm.NESSUNO) else nome_breve(car, piano.lasciato)}
+
+
+def piano(car, club_avversario=None):
+    """DEC96, LEG223-LEG226: il piano contro un club (il prossimo avversario se manca): la sua stella, chi dei tuoi può
+    marcarla, che cosa si sa dei compagni (tiro da tre, minuti), quello che hai deciso, quello che farebbe il tecnico e
+    com'è andata nelle gare già giocate contro di loro. Le percentuali sono quelle pubbliche: il tecnico consiglia, ma
+    può sbagliare."""
+    L, u = car.lega, car.u
+    gara = prossima_gara(car)
+    n = numero(club_avversario, "Club") if club_avversario is not None else gara[1] if gara is not None else None
+    if n is None or n not in L.per_numero or n == u.numero or L.stagione is None or not L.regole.motore:
+        return {"club": None, "si_puo": False}
+    altro = L.per_numero[n]
+    loro, noi = prevista(L, altro), prevista(L, u)
+    if loro is None or noi is None:
+        return {"club": club(car, n), "si_puo": False, "problema": "Una delle due squadre non ha cinque giocatori disponibili"}
+    f, stat = loro[0], statistiche(car)
+    s = cm.stella(f)
+    dal_tecnico = sg.piano_tecnico(L, u, altro, f)
+    tuo = sg.piano_utente(u, altro) or cm.Piano()
+    possibili = cm.marcatori(noi[0], s)
+    migliore = possibili[0][1]
+
+    def riga(x):
+        return {**breve(car, L.giocatori[x.id], stat), "cognome": cognome(x.nome), "previsti": round(x.minuti),
+                "tre": tiro_da_fuori(car, L.giocatori[x.id], stat)}
+    marcatori = []
+    for x, v in possibili:
+        grado = sum(v - migliore >= soglia for soglia, _ in cm.TESTI_MARCA)
+        marcatori.append({**riga(x), "grado": grado,
+                          "adatto": cm.TESTI_MARCA[-grado][1] if grado else cm.INADATTO})
+    compagni = sorted((x for x in cm.rotazione(f) if x is not s), key=lambda x: (-x.minuti, x.id))
+    lasciabili = {x.id for x in cm.candidati_lasciati(f)}
+    tre = [sum(x[k] for x in stat.giocatori.values()) for k in ("t3f", "t3t")] if stat is not None else (0, 0)
+    return {"club": club(car, n), "prossimo": gara is not None and gara[1] == n, "stella": riga(s),
+            "marcatori": marcatori,
+            "compagni": [{**riga(x), "lasciabile": x.id in lasciabili} for x in compagni],
+            "tre_lega": round(100.0 * tre[0] / tre[1], 1) if tre[1] else None,
+            "tuo": descrivi_piano(car, tuo), "tecnico": descrivi_piano(car, dal_tecnico),
+            "nome_tecnico": sg.tecnico_in_panchina(L, u).nome, "precedenti": precedenti(car, n, s.id),
+            "si_puo": car.puo_ruotare()}
+
+
+def precedenti(car, n, stella):
+    """Le gare di questa stagione già giocate dall'utente contro un club, con i punti della sua stella."""
+    righe = []
+    for chiave, d in car.lega.stagione.dettagli.items():
+        if d["utente"] and n in (d["casa"], d["ospite"]):
+            lato = 0 if d["casa"] == n else 1
+            punti = next((dict(zip(sg.VOCI_TABELLINO, voci))["punti"]
+                          for gid, _, *voci, _, _ in d["tabellino"][lato] if gid == stella), None)
+            righe.append({"chiave": chiave, "punti": [d["punti"][1 - lato], d["punti"][lato]], "stella": punti})
+    return righe
+
+
+def situazioni(car):
+    """DEC97, LEG227-LEG229, per la pagina «Schemi e gerarchie»: che cosa hai deciso e che cosa sa fare il tecnico."""
+    u = car.u
+    x = sg.situazioni_club(u) or cm.Situazioni()
+    noti = sk.conosce(sg.tecnico_in_panchina(car.lega, u))
+    return {"finale": [nome_breve(car, i) for i in x.finale], "pressing": x.pressing, "zona": x.zona,
+            "conosce": {"pressing": pt.PRESSING in noti, "zona": pt.ZONA in noti}}
+
+
+def contromosse_breve(car):
+    """DEC96, DEC97, per l'Ufficio: quello che l'utente ha deciso per il prossimo avversario e per le situazioni; None
+    dove decide tutto il tecnico."""
+    gara = prossima_gara(car)
+    altro = car.lega.per_numero.get(gara[1]) if gara is not None else None
+    deciso = sg.piano_utente(car.u, altro) if altro is not None else None
+    x = sg.situazioni_club(car.u)
+    return {"avversario": altro.numero if altro is not None else None,
+            "piano": descrivi_piano(car, deciso) if deciso is not None else None,
+            "situazioni": {"finale": len(x.finale), "pressing": x.pressing, "zona": x.zona} if x is not None else None}
 
 
 def gerarchie_breve(car):
@@ -1907,9 +2021,10 @@ def partita(car, chiave):
                 "valutazione": x["valutazione"], "infortunio": infortunio, "espulso": espulso})
             if a is not None:
                 giocatori[-1]["sigla"] = club(car, a.club[gid])["sigla"]
-        livelli = d.get("importanze")     # DEC74: non c'è nelle gare giocate prima
+        livelli, piani = d.get("importanze"), d.get("piani")   # DEC74, DEC96: non ci sono nelle gare di prima
         squadre.append({"club": il_club, "giocatori": giocatori,
                         "importanza": livelli[lato] if livelli else None,
+                        "piano": piano_giocato(car, piani[lato]) if piani else None,
                         "statistiche": dict(zip(pt.VOCI_SQUADRA, d["squadre"][lato]))})
     cronaca = d["cronaca"]
     periodi = [60 * c.MINUTI_QUARTO * (i + 1) for i in range(c.QUARTI)]
@@ -1924,6 +2039,14 @@ def partita(car, chiave):
             "andamento": [list(x) for x in d["andamento"]] if d["andamento"] is not None else None,
             "cronaca": [{"periodo": p, "tempo": t, "lato": lato, "tipo": tipo, "testo": testo}
                         for p, t, lato, tipo, testo in cronaca] if cronaca is not None else None}
+
+
+def piano_giocato(car, x):
+    """DEC96: il piano di una squadra in una gara giocata: la stella da fermare, chi la marcava, il raddoppio e
+    l'avversario lasciato libero."""
+    stella, marcatore, raddoppio, lasciato = x
+    return {"stella": nome_breve(car, stella),
+            **descrivi_piano(car, cm.Piano(marcatore, raddoppio, lasciato or cm.NESSUNO))}
 
 
 def leader_percentuale(statistica, stat):
@@ -2835,5 +2958,5 @@ LETTURE = {
     "mercato_cerca": mercato_cerca, "movimenti": movimenti, "contratti": contratti, "stipendi": stipendi,
     "rapporto": rapporto, "statistiche_squadre": statistiche_squadre,
     "albo": albo_lega, "confronto": confronto, "cerca_giocatori": cerca_giocatori, "rotazione": rotazione,
-    "schemi": schemi, "all_star": all_star, "summer": summer, "summer_liberi": summer_liberi,
+    "schemi": schemi, "piano": piano, "all_star": all_star, "summer": summer, "summer_liberi": summer_liberi,
 }

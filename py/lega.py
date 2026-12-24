@@ -21,9 +21,15 @@ import giocatori as gm
 import intesa as it
 import inventati as inv
 import mercato as mc
+import nomi as nm
 import staff as sf
 import tattica as tt
 import tecnici as tc
+
+
+# LEG221, DEC95: quando nella riserva restano meno di 2 classi del draft entra una leva di inventati per 10 stagioni
+CLASSI_MINIME = 2
+STAGIONI_LEVA = 10
 
 
 @dataclass(frozen=True)
@@ -229,6 +235,8 @@ class Lega:
     inizio: dict = field(default_factory=dict)   # creazione: ordine del draft iniziale, tappa, turni; poi le scelte
     inventati: dict | None = None   # catalogo inventato della carriera (inventati.genera), None con quello vero
     riunioni: list = field(default_factory=list)   # tutte le riunioni di lega, dalla più vecchia (DEC93)
+    leva: dict | None = None   # giocatori inventati entrati a riserva finita: numero di leve, giocatori, info, nazioni
+                               #  (inventati.genera_leva, LEG221); None finché basta la riserva di partenza
 
     @property
     def utente(self):
@@ -296,6 +304,36 @@ def crea(regole, dati, seme, utente=None):
                 inizio={"ordine": [s.numero for s in ordine], "passo": 0, "bacino": bacino,
                         "turni_tecnici": list(turni), "turni_staff": list(turni), "draft": None},
                 inventati=inventati)
+
+
+def rifornisci(lega):
+    """LEG221, DEC95: se nella riserva restano meno di 2 classi del draft, entra una leva: tanti giocatori inventati
+    quanti ne servono per 10 stagioni, con le stesse fasce e posizioni della riserva di partenza. Vale per tutte le
+    carriere. Non usa il caso della lega: fino alla prima leva la carriera resta identica. Restituisce quanti ne sono
+    entrati."""
+    classe = draft.quanti_in_classe(len(lega.squadre), lega.regole.giri_annuali)
+    if len(lega.riserva) >= CLASSI_MINIME * classe:
+        return 0
+    veri = lega.dati.veri if lega.dati.veri is not None else lega.dati
+    prima = lega.leva or {"numero": 0, "giocatori": {}, "info": {}, "nazioni": {}}
+    numero = prima["numero"] + 1
+    # la riserva di partenza: quello che resta del catalogo dopo il bacino, o tutti gli inventati (LEG166)
+    quote = {f: 1.0 if lega.regole.oggi else 1.0 - q for f, q in draft.BACINO.items()}
+    primo = 1 + max((int(i[len(inv.PREFISSO_GIOCATORI):]) for i in lega.giocatori
+                     if i.startswith(inv.PREFISSO_GIOCATORI)), default=0)
+    persone = [x.nome for x in (*lega.giocatori.values(), *lega.tecnici, *lega.staff.persone)]
+    vietati = {nm.normalizza(x) for x in persone + [x["nome"] for x in (*veri.giocatori.values(), *veri.tecnici)]}
+    nuova = inv.genera_leva(veri, lega.seme, numero, STAGIONI_LEVA * classe, quote, primo, vietati)
+    lega.leva = {"numero": numero, **{k: {**prima[k], **nuova[k]} for k in ("giocatori", "info", "nazioni")}}
+    lega.dati = inv.con_leva(lega.dati, nuova)
+    lega.staff.vietati = lega.staff.vietati | {nm.normalizza(x["nome"]) for x in nuova["giocatori"].values()}
+    rnd = random.Random(f"{lega.seme}|leva|{numero}|carriera")
+    profili = gm.profili_medi(list(veri.giocatori.values()), veri.pesi_aree)
+    for i, scheda in nuova["giocatori"].items():
+        g = lega.giocatori[i] = gm.crea(i, scheda, rnd, veri.pesi_aree, profili, copia=False)
+        g.z_pubblico = rnd.gauss(0, 1)
+        lega.riserva.append(g)
+    return len(nuova["giocatori"])
 
 
 def ordine_iniziale(lega):

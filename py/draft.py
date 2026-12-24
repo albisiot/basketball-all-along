@@ -532,9 +532,13 @@ def ordine_annuale(classifica, ai_playoff, lotteria, rnd, f=None, perdente=None,
     return Ordine(primo, base, estratte, base)
 
 
-def estrai_classe(riserva, squadre, giri, rnd):
+def quanti_in_classe(squadre, giri):
+    """LEG021: giocatori della classe di un draft annuale."""
+    return round(giri * squadre * CANDIDATI_PER_SCELTA)
+
+
+def estrai_classe(riserva, richiesti, rnd):
     """LEG021: classe del prossimo draft, presa a caso dalla riserva, età round(triangolare(18, 22, 19))."""
-    richiesti = round(giri * squadre * CANDIDATI_PER_SCELTA)
     rnd.shuffle(riserva)
     classe = riserva[:richiesti]
     del riserva[:len(classe)]

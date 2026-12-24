@@ -30,6 +30,7 @@ import cassa as cs
 import club
 import conoscenza as cn
 import contratti as ct
+import contromosse as cm
 import costanti as c
 import direttore as dr
 import draft
@@ -261,6 +262,7 @@ def schemi_inizio(lega):
     st.profilo = profilo_schemi(lega)
     for s in lega.squadre:
         x, t = schemi_club(lega, s), tecnico_in_panchina(lega, s)
+        s.contro = {}                  # LEG226: un piano vale una stagione
         sk.nuova_stagione(x, t)
         if s.tecnico is not None and st.numero > 1:
             nome = sk.estate(t, *(sp.impronta(lega.seme, voce, st.numero, t.id) for voce in ("impara", "che cosa")))
@@ -334,6 +336,62 @@ def schemi_in_gara(lega, s, f, adatti, x):
     f.punti_attacco = punti(x.in_uso(True))
     f.punti_difese = {n: punti(n) for n in sk.noti(tecnico, False)}
     sk.in_campo(gerarchie_club(s), f)
+
+
+# ---------------------------------------------------------------- piano per l'avversario e situazioni (DEC96, DEC97)
+
+def piano_tecnico(lega, s, avversario, formazione_avversaria):
+    """LEG226: il piano che il tecnico di s prepara contro questa formazione. Il suo errore viene dal seme della
+    carriera: contro lo stesso club è uguale per tutta la stagione."""
+    numero = lega.stagione.numero
+    return cm.del_tecnico(tecnico_in_panchina(lega, s).competenze, formazione_avversaria,
+                          lambda voce: sp.impronta(lega.seme, "piano", numero, s.numero, avversario.numero, voce))
+
+
+def piano_utente(s, avversario):
+    """LEG226: quello che l'utente ha deciso contro questo club, senza chi ha lasciato le due rose; None = niente."""
+    if not s.utente:
+        return None
+    return cm.senza(s.contro.get(avversario.numero), {g.id for g in s.rosa}, {g.id for g in avversario.rosa})
+
+
+def scegli_piano(s, avversario, piano):
+    """LEG226: il piano dell'utente contro un club, per tutte le gare della stagione; vuoto = decide il tecnico."""
+    if avversario is s:
+        raise ValueError("Il piano si prepara contro un altro club")
+    if piano.vuoto():
+        s.contro.pop(avversario.numero, None)
+        return
+    problema = cm.problema_piano(piano, {g.id for g in s.rosa}, {g.id for g in avversario.rosa})
+    if problema:
+        raise ValueError(problema)
+    s.contro[avversario.numero] = piano
+
+
+def scegli_situazioni(s, situazioni):
+    """LEG227-LEG229: il quintetto del finale, il pressing da sotto e la zona a partita in corso che vuole l'utente."""
+    problema = cm.problema_situazioni(situazioni, {g.id for g in s.rosa})
+    if problema:
+        raise ValueError(problema)
+    s.situazioni = None if situazioni.vuote() else situazioni
+
+
+def situazioni_club(s):
+    """Le situazioni dell'utente senza chi non è più in rosa; None nei club del computer."""
+    x = s.situazioni if s.utente else None
+    if x is None:
+        return None
+    rosa = {g.id for g in s.rosa}
+    x = dataclasses.replace(x, finale=tuple(i for i in x.finale if i in rosa))
+    return None if x.vuote() else x
+
+
+def contromosse_in_gara(lega, s, avversario, f, fa):
+    """LEG223-LEG229: scrive nella formazione della gara il piano contro l'avversario e le situazioni."""
+    cm.in_campo(cm.completo(piano_utente(s, avversario), piano_tecnico(lega, s, avversario, fa)), f)
+    tecnico, adatti = tecnico_in_panchina(lega, s), lega.stagione.adatti[s.numero]
+    costi = {n: sk.punti(tecnico, n, adatti[n], 0.0) for n in (pt.ZONA, pt.PRESSING) if n not in f.punti_difese}
+    cm.situazioni_in_campo(situazioni_club(s), f, f.punti_difese, costi)
 
 
 def richieste_formazione(lega, f, tecnico):
@@ -470,9 +528,12 @@ def gare(lega, competizione, playoff=False):
             approccio, giusto, f.bonus, f.ritmo = tt.piano_partita(st.in_campo[s.numero].tecnico.competenze, d,
                                                                     lega.rnd)
             st.piani.append((competizione, s.numero, approccio, giusto))
+        contromosse_in_gara(lega, a, b, fa, fb)
+        contromosse_in_gara(lega, b, a, fb, fa)
         esito = pt.gioca_partita(fa, fb, lega.rnd.getrandbits(32), neutro=neutro, playoff=playoff, registro=registro)
         if registro:
-            registra_gara(lega, competizione, casa, ospite, esito, turno, [livello for livello, _ in giudizi])
+            registra_gara(lega, competizione, casa, ospite, esito, turno, [livello for livello, _ in giudizi],
+                          [(cm.stella(altra).id, f.marcatore, f.raddoppio, f.lasciato) for f, altra in ((fa, fb), (fb, fa))])
         sts.registra(st.statistiche.setdefault(competizione, sts.Statistiche()), esito, casa, ospite)
         if competizione == REGULAR:
             asg.registra(st.periodi, st.giornata + 1, esito, casa, ospite)
@@ -516,7 +577,7 @@ def chiave_serie(t, s):
     return f"p{turno}-{s.alta}-{s.bassa}"
 
 
-def registra_gara(lega, competizione, casa, ospite, esito, turno=None, importanze=None):
+def registra_gara(lega, competizione, casa, ospite, esito, turno=None, importanze=None, piani=None):
     """DEC32: il dettaglio di una gara per l'app (solo nelle carriere con l'utente, non applica regole). Si tengono
     tabellino e statistiche di tutte le gare dell'utente nella stagione e di tutte quelle dell'ultima giornata;
     cronaca e andamento delle ultime 10 gare dell'utente e di tutte quelle dell'ultima giornata."""
@@ -532,7 +593,7 @@ def registra_gara(lega, competizione, casa, ospite, esito, turno=None, importanz
             d["cronaca"] = d["andamento"] = None
     st.dettagli[chiave_gara(lega, competizione, casa, ospite, turno)] = {
         "competizione": competizione, "giorno": st.giorno, "casa": casa, "ospite": ospite, "utente": mia,
-        "importanze": importanze, **dettaglio(esito)}
+        "importanze": importanze, "piani": piani, **dettaglio(esito)}
     albo.registra_gara(st.massimi, st.numero, st.giorno, competizione, casa, ospite, tuple(esito.punti), esito.tabellino)
 
 
@@ -627,6 +688,7 @@ def umore_giornata(lega):
             controlla_richieste(lega, s, minuti)
         promesse = punti_promesse(st) if s.utente else {}
         gerarchie = s.gerarchie = gerarchie_club(s)
+        s.situazioni = situazioni_club(s)
         pressione_media(lega, s, strisce.get(s.numero, 0))
         comunicazione = campo.tecnico.competenze.get("comunicazione", 50.0)
         leader, amici, attriti = spogliatoio_giornata(lega, s, posti)
@@ -1973,7 +2035,8 @@ def lascia_utente(s):
     s.incarichi = []
     s.priorita = tt.NORMALE
     s.rotazioni = {}
-    s.gerarchie = None
+    s.gerarchie = s.situazioni = None
+    s.contro = {}
     if s.schemi is not None:
         s.schemi.voluti, s.schemi.studio = {}, None
     s.rapporto = pd.RAPPORTO_INIZIO
@@ -2026,7 +2089,11 @@ def inizio(lega):
             st.tasse[s.numero] = (dovuta, mancano)
         if mancano > 0:
             dr.premia(s.direttore, -ct.MALUS_TASSA * mancano)
-    st.classe = draft.estrai_classe(lega.riserva, len(lega.squadre), lega.regole.giri_annuali, lega.rnd)
+    leva = lg.rifornisci(lega)               # LEG221: prima che la riserva finisca
+    if leva:
+        st.conteggi["leva"] = leva
+    st.classe = draft.estrai_classe(lega.riserva, draft.quanti_in_classe(len(lega.squadre), lega.regole.giri_annuali),
+                                    lega.rnd)
     for s in lega.squadre:
         s.calcola_rotazione()
     st.forze_rose = {s.numero: s.rotazione.forza for s in lega.squadre}
@@ -2043,6 +2110,21 @@ def inizio(lega):
     if lega.regole.motore:
         st.imparati = schemi_inizio(lega)
     apri_finestra_stagione(lega)
+
+
+def completa_classe(lega):
+    """LEG221: nelle carriere salvate prima di DEC95 la riserva può essere già finita e la classe di questa stagione
+    vuota o corta: prima del draft si completa con una leva. Restituisce quanti giocatori ha aggiunto."""
+    st = lega.stagione
+    if st is None or st.numero != lega.contesto.stagione or st.draft is not None:
+        return 0
+    # i club di inizio stagione: le squadre nuove dell'estate non allargano la classe (LEG220)
+    mancano = draft.quanti_in_classe(len(st.record), lega.regole.giri_annuali) - len(st.classe)
+    if mancano <= 0:
+        return 0
+    st.conteggi["leva"] = lg.rifornisci(lega)
+    st.classe += draft.estrai_classe(lega.riserva, mancano, lega.rnd)
+    return mancano
 
 
 def gioca_giornate(lega, fino):

@@ -15,8 +15,12 @@ Il caso è ripetibile: tre generatori con il seme della carriera, uno per i valo
 così i valori (gli unici che il motore usa) non dipendono dalle informazioni pubbliche caricate né dai nomi. I nomi
 non sono quelli di nessun giocatore o tecnico vero e sono tutti diversi tra loro. Il catalogo inventato si salva con
 la carriera (Lega.inventati): un catalogo vero cambiato in una versione nuova non cambia le carriere già iniziate.
+
+Quando la riserva da cui nascono le classi del draft sta per finire, in qualsiasi carriera entra una leva: un gruppo
+di giocatori inventati nuovi, fatti allo stesso modo (genera_leva; LEG221, DEC95), salvati con lei (Lega.leva).
 """
 import bisect
+import itertools
 import math
 import random
 import statistics
@@ -77,13 +81,43 @@ def genera(dati, seme, con_tecnici=True):
     vietati = ({nomi.normalizza(x["nome"]) for x in dati.giocatori.values()}
                | {nomi.normalizza(t["nome"]) for t in dati.tecnici})
     usati = set()
-    for gid, g in giocatori.items():
-        origine = nazioni[gid][0] if nomi.conosciuta(nazioni[gid][0]) else NAZIONE_RIPIEGO
-        g["nome"] = nomi.genera(per_nomi, origine, vietati, usati)[0]
+    _battezza(giocatori, nazioni, per_nomi, vietati, usati)
     for t in tecnici:
         t["nome"] = nomi.genera(per_nomi, info_tecnici[t["id"]]["nazione"], vietati, usati)[0]
     return {"versione": VERSIONE, "giocatori": giocatori, "info": info, "nazioni": nazioni, "tecnici": tecnici,
             "info_tecnici": info_tecnici}
+
+
+def _battezza(giocatori, nazioni, per_nomi, vietati, usati):
+    """I nomi dei giocatori, secondo la prima nazionalità."""
+    for gid, g in giocatori.items():
+        origine = nazioni[gid][0] if nomi.conosciuta(nazioni[gid][0]) else NAZIONE_RIPIEGO
+        g["nome"] = nomi.genera(per_nomi, origine, vietati, usati)[0]
+
+
+def genera_leva(veri, seme, numero, quanti, quote, primo, vietati):
+    """LEG221, DEC95: la leva numero «numero» della carriera: quanti giocatori inventati nuovi, con gli id da «primo»
+    in poi. I posti vengono dal catalogo vero in proporzione a fascia e posizione, ogni fascia con il suo peso (quote:
+    fascia → peso). Il caso viene solo dal seme della carriera e dal numero della leva. vietati: i nomi già usati,
+    normalizzati. Restituisce giocatori, informazioni e nazioni, come in genera."""
+    base = f"{seme}|leva|{numero}"
+    valori = random.Random(base)
+    posti = _posti_leva(veri.giocatori, quanti, quote, valori)
+    giocatori, info, nazioni = _giocatori(veri, valori, random.Random(f"{base}|fisico"), posti, primo)
+    _battezza(giocatori, nazioni, random.Random(f"{base}|nomi"), vietati, set())
+    return {"giocatori": giocatori, "info": info, "nazioni": nazioni}
+
+
+def _posti_leva(schede, quanti, quote, rnd):
+    """Estrazione a passo costante sui posti in fila per fascia e posizione: ogni gruppo ha la sua parte, più o meno
+    uno, e nessun posto esce due volte."""
+    fila = sorted(schede)
+    rnd.shuffle(fila)
+    fila.sort(key=lambda i: (schede[i]["fascia"], schede[i]["posizione"]))
+    somme = list(itertools.accumulate(quote[schede[i]["fascia"]] for i in fila))
+    passo = somme[-1] / quanti
+    partenza = rnd.random() * passo
+    return [fila[min(len(fila) - 1, bisect.bisect_right(somme, partenza + k * passo))] for k in range(quanti)]
 
 
 def genera_oggi(dati, seme):
@@ -99,8 +133,21 @@ def genera_oggi(dati, seme):
     return inventati
 
 
-def dati_carriera(dati, inventati):
-    """I dati che la carriera usa: il catalogo vero, o con il catalogo inventato al posto di giocatori, tecnici,
+def con_leva(dati, leva):
+    """I dati della carriera con i giocatori di una o più leve (LEG221); quelli di prima non cambiano."""
+    if not leva:
+        return dati
+    return replace(dati, giocatori={**dati.giocatori, **leva["giocatori"]}, info={**dati.info, **leva["info"]},
+                   nazioni={**dati.nazioni, **leva["nazioni"]}, veri=dati.veri if dati.veri is not None else dati)
+
+
+def dati_carriera(dati, inventati, leva=None):
+    """I dati che la carriera usa, con le leve entrate finora (LEG221): catalogo_carriera più con_leva."""
+    return con_leva(catalogo_carriera(dati, inventati), leva)
+
+
+def catalogo_carriera(dati, inventati):
+    """I dati della carriera alla creazione: il catalogo vero, o con il catalogo inventato al posto di giocatori, tecnici,
     nazioni e informazioni (niente compagni di squadra veri); il catalogo vero resta in «veri» per «Simile a»
     (LEG099). Nelle carriere della stagione 2026-27 (LEG166) i giocatori veri della stagione più gli inventati, i
     tecnici della lega moderna più gli inventati della riserva (LEG167; nessuno nelle carriere create prima), i
@@ -173,7 +220,8 @@ def _vicini(ordinati, livelli, livello, escluso):
     return sorted(esito)
 
 
-def _giocatori(dati, rnd, fisico):
+def _giocatori(dati, rnd, fisico, posti=None, primo=1):
+    """Un inventato per ogni posto (id di un giocatore vero), con gli id da «primo» in poi; senza posti, tutti."""
     schede, formule = dati.giocatori, dati.formule
     ids = sorted(schede)
     aree = list(schede[ids[0]]["aree"])
@@ -214,12 +262,12 @@ def _giocatori(dati, rnd, fisico):
         for nome, (elenco, rumore) in colonne.items():
             medie[p][nome] = [statistics.fmean(col) for col in elenco]
             medie[p]["fattori_" + nome] = [_fattore(col, rumore) for col in elenco]
-    posti = list(ids)
+    posti = list(ids if posti is None else posti)
     rnd.shuffle(posti)
-    cifre = max(5, len(str(len(posti))))
+    cifre = max(5, len(str(primo + len(posti) - 1)))
     gauss = rnd.gauss
     giocatori, info, nazioni = {}, {}, {}
-    for numero, posto in enumerate(posti, start=1):
+    for numero, posto in enumerate(posti, start=primo):
         gid = f"{PREFISSO_GIOCATORI}{numero:0{cifre}d}"
         sorgente = schede[posto]
         p, livello = sorgente["posizione"], sorgente["livello"]

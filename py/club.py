@@ -151,6 +151,8 @@ class Squadra:
     rotazioni: dict = field(default_factory=dict)   # «tutte» e «importanti» → tattica.Indicazioni (LEG174)
     schemi: object = None                        # schemi.Schemi con il tecnico di oggi (LEG210)
     gerarchie: object = None                     # schemi.Gerarchie decise dall'utente (LEG212)
+    contro: dict = field(default_factory=dict)   # numero di un avversario → contromosse.Piano dell'utente (LEG226)
+    situazioni: object = None                    # contromosse.Situazioni decise dall'utente (LEG227-LEG229)
 
     def conta(self, ruolo):
         return sum(1 for g in self.rosa if g.ruolo == ruolo)
