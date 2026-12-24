@@ -449,8 +449,8 @@ class _Club:
     """Quello che un club sa di sé durante la sessione degli svincolati: stime, rotazione, forza vera. In stagione
     (DEC54) la rotazione si fa senza gli «assenti» (gli infortunati lunghi), che non si tagliano."""
 
-    def __init__(self, s, rnd, assenti=frozenset()):
-        self.s, self.rnd, self.assenti = s, rnd, frozenset(assenti)
+    def __init__(self, s, rnd, assenti=frozenset(), protetti=()):
+        self.s, self.rnd, self.assenti, self.protetti = s, rnd, frozenset(assenti), frozenset(protetti)
         self.libera_tenuti()
         self.aggiorna()
 
@@ -473,9 +473,10 @@ class _Club:
         nei_posti = [self.valori[g.id] + c.scarto_posizione(g.posizione, g.secondarie, p) for g, p in rot.quintetto]
         piena = len(rot.quintetto) + len(rot.riserve) == len(c.MINUTI_QUINTETTO) + len(c.MINUTI_RISERVE)
         self.soglia = min(nei_posti + [self.valori[g.id] for g in rot.riserve]) if piena else -math.inf
-        self.dentro = ({g.id for g, _ in self.rotazione.quintetto} | {g.id for g in self.rotazione.riserve}
-                       | self.assenti)
-        self.forza = c.rotazione(s.rosa, lambda g: g.valore).forza
+        vera = c.rotazione(s.rosa, lambda g: g.valore)
+        self.forza = vera.forza
+        # LEG089: chi non si taglia, perché gioca (secondo il club o davvero) o perché è protetto
+        self.dentro = club.in_rotazione(rot) | club.in_rotazione(vera) | self.assenti | self.protetti
         self.copertura = s.copertura()
 
 
@@ -519,15 +520,16 @@ def offerta_parziale(spazio):
 
 
 def da_tagliare(stato, g, v, monte, limite, tagli):
-    """LEG089: la riserva (fuori dalla rotazione) da tagliare per far posto a uno svincolato che vale almeno 5 di più
-    secondo il club, senza scendere sotto i minimi di ruolo; con un limite, il taglio deve anche liberare abbastanza
-    monte. Al massimo un taglio per club e sessione; None se non conviene."""
+    """LEG089: la riserva da tagliare per far posto a uno svincolato che secondo il club vale almeno 5 di più e almeno
+    quanto la riserva può ancora diventare, senza scendere sotto i minimi di ruolo; con un limite, il taglio deve anche
+    liberare abbastanza monte. Non si taglia chi è nella rotazione, quella vera o quella che farebbe il club, né una
+    prima scelta di quest'estate (DEC100). Al massimo un taglio per club e sessione; None se non conviene."""
     s = stato.s
     if s.utente or tagli.get(s.numero, 0) + stato.tagli >= TAGLI_SESSIONE:
         return None
     possibili = [x for x in s.rosa if x.id not in stato.dentro
                  and s.conta(x.ruolo) - 1 + (g.ruolo == x.ruolo) >= c.MINIMI[x.ruolo]
-                 and v - stato.valori[x.id] >= SCARTO_TAGLIO
+                 and v >= max(stato.valori[x.id] + SCARTO_TAGLIO, club.tetto_visto(x, stato.valori[x.id]))
                  and (limite is None or monte - x.contratto.stipendio / 2 <= limite + EPS)]
     return min(possibili, key=lambda x: (stato.valori[x.id], x.id), default=None)
 
@@ -614,6 +616,7 @@ class Mercato:
                                                      #  club ha messo da parte nell'ultima giornata
     risposte: dict = field(default_factory=dict)     # id → la risposta all'offerta dell'utente dopo l'ultima giornata
     attesa: float | None = None                      # quanto piacciono di solito, quest'estate, le offerte migliori
+    protetti: tuple = ()                             # id delle prime scelte dell'estate: il computer non le taglia
 
     @property
     def finito(self):
@@ -645,9 +648,9 @@ def soglia_firma(m, giorno, ambizione):
     return -math.inf if giorno >= GIORNI_MERCATO else m.attesa + SOGLIE_FIRMA[giorno - 1] + ambizione
 
 
-def stati_club(squadre, rnd):
-    """Quello che ogni club sa di sé (per numero) e la forza media della lega."""
-    stati = {s.numero: _Club(s, rnd) for s in squadre}
+def stati_club(squadre, rnd, protetti=()):
+    """Quello che ogni club sa di sé (per numero) e la forza media della lega. protetti: chi il computer non taglia."""
+    stati = {s.numero: _Club(s, rnd, protetti=protetti) for s in squadre}
     return stati, statistics.fmean(x.forza for x in stati.values())
 
 
@@ -690,7 +693,7 @@ def sondaggio(m, squadre, liberi, modo, valore_tetto, rif, rnd):
     lo spazio e i posti che hanno e senza contare chi stanno aspettando. All'apertura anche quanto piacciono di solito
     le offerte migliori (l'attesa: la mediana sui primi 3 giocatori per club)."""
     m.interesse = {}
-    stati, media = stati_club(squadre, rnd)
+    stati, media = stati_club(squadre, rnd, m.protetti)
     gusti, migliori = {s.numero: 0.0 for s in squadre}, []
     for i, g in enumerate(candidati_mercato(squadre, liberi)):
         rich = richiesta(g, rif, valore_tetto)
@@ -713,7 +716,7 @@ def giornata_mercato(m, squadre, liberi, modo, valore_tetto, rif, rnd, conteggi)
         sondaggio(m, squadre, liberi, modo, valore_tetto, rif, rnd)
     giorno = m.giorno + 1
     m.tenuti = {}
-    stati, media = stati_club(squadre, rnd)
+    stati, media = stati_club(squadre, rnd, m.protetti)
     firmati, tagliati = set(), []
     for g in candidati_mercato(squadre, liberi):
         cercato = g.prelazione is not None or any(s.utente and g.id in s.offerte for s in squadre)
@@ -824,7 +827,7 @@ def offerte_di_oggi(squadre, g, modo, valore_tetto, rif, rnd, m=None, quadro=Non
     taglierebbe qualcuno per fargli posto e quanto gli piace; dalla preferita, o da quella di chi ha la prelazione se la
     pareggia (LEG202). quadro: stati_club già calcolato. Non firma e non taglia nessuno; le stime che i club estraggono
     qui per la prima volta le tiene da parte chi chiama (le letture non cambiano la carriera, DEC32)."""
-    stati, media = quadro or stati_club(squadre, rnd)
+    stati, media = quadro or stati_club(squadre, rnd, m.protetti if m is not None else ())
     for numero, stato in stati.items():   # quello che i club tengono per chi viene prima di lui (LEG207)
         stato.libera_tenuti()
         for fila, stipendio, taglio in (m.tenuti.get(numero, ()) if m is not None else ()):

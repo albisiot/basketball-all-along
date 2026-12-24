@@ -1482,6 +1482,8 @@ def taglia(lega, s, gid):
     g = lega.giocatori[gid]
     if g.squadra != s.numero:
         raise ValueError(f"non è nella rosa: {gid}")
+    if g.contratto is None:   # LEG234: durante il draft le scelte non hanno ancora firmato
+        raise ValueError(f"{g.nome} non ha ancora firmato: a draft finito decidi se tenerlo")
     lega.liberi.append(club.taglia(s, g))
 
 
@@ -2542,8 +2544,36 @@ def scelta_draft(lega, gid=None):
     return draft.avanza(d, lega.per_numero, lega.rnd, lega.giocatori[gid] if gid is not None else None)
 
 
+def scelte_da_firmare(lega):
+    """LEG234: i giovani che l'utente ha preso nel draft appena finito, prima che firmino: (giro, numero della scelta,
+    giocatore, contratto da esordiente)."""
+    fatte = [(numero, x) for numero, x in enumerate(lega.stagione.draft.fatte, start=1) if x[3] is not None]
+    return [(giro, numero, lega.giocatori[gid], ct.esordiente(posto, len(fatte)))
+            for posto, (numero, (giro, _, chi, gid)) in enumerate(fatte, start=1) if chi == lega.utente.numero]
+
+
+def rinuncia_scelte(lega, ids):
+    """LEG234: a draft finito l'utente non firma questi giovani: diventano svincolati come chi non è stato scelto, e nel
+    monte non resta niente."""
+    st, u = lega.stagione, lega.utente
+    prese = {g.id: g for _, _, g, _ in scelte_da_firmare(lega)}
+    if len(set(ids)) < len(ids) or any(i not in prese for i in ids):
+        raise ValueError("Puoi rinunciare solo ai giovani che hai appena scelto")
+    for i in ids:
+        lega.liberi.append(club.rinuncia(u, prese[i]))
+    st.rinunce = list(ids)
+    return [prese[i] for i in ids]
+
+
+def prime_scelte(lega):
+    """LEG089, LEG233: gli id delle scelte del primo giro di quest'estate, che i club del computer non tagliano."""
+    st = lega.stagione
+    return tuple(sorted(gid for giro, _, _, gid in st.scelte if giro == 1 and gid not in st.rinunce))
+
+
 def draft_annuale(lega):
-    """17. Lotteria e draft annuale (LEG021-LEG024), una scelta alla volta; contratti da esordiente (LEG084)."""
+    """17. Lotteria e draft annuale (LEG021-LEG024), una scelta alla volta; contratti da esordiente (LEG084), tranne a
+    chi l'utente ha rinunciato (LEG234)."""
     st = lega.stagione
     d = apri_draft(lega)
     while not d.finito:
@@ -2551,7 +2581,8 @@ def draft_annuale(lega):
     st.scelte = [x for x in d.fatte if x[3] is not None]
     non_scelti = d.candidati.rimasti()
     for numero, (_, _, chi, gid) in enumerate(st.scelte, start=1):
-        mc.contratto_esordiente(lega.giocatori[gid], lega.per_numero[chi], numero, len(st.scelte))
+        if gid not in st.rinunce:
+            mc.contratto_esordiente(lega.giocatori[gid], lega.per_numero[chi], numero, len(st.scelte))
     if st.scelte:
         st.conteggi["deviazione_scelte"] = statistics.fmean(
             lega.per_numero[chi].conoscenza.deviazione(lega.giocatori[gid]) for _, _, chi, gid in st.scelte)
@@ -2796,7 +2827,7 @@ def mercato(lega):
     """LEG207: il mercato degli svincolati di quest'estate; se non è ancora aperto, uno nuovo (non salvato). Il caso dei
     giocatori viene dal seme della carriera e dalla stagione."""
     st = lega.stagione
-    return st.mercato or mc.Mercato(f"{lega.seme}|mercato|{st.numero}")
+    return st.mercato or mc.Mercato(f"{lega.seme}|mercato|{st.numero}", protetti=prime_scelte(lega))
 
 
 def apri_mercato(lega):
@@ -2825,7 +2856,7 @@ def risposte_mercato(lega, m):
     u, cx, modo = lega.utente, lega.contesto, lega.regole.tetto
     if u is None or m.finito or not u.offerte:
         return {}
-    quadro = mc.stati_club(lega.squadre, lega.rnd)
+    quadro = mc.stati_club(lega.squadre, lega.rnd, m.protetti)
     risposte = {}
     for gid in sorted(u.offerte):
         g = lega.giocatori[gid]
@@ -2857,8 +2888,8 @@ def completamento(lega):
     (LEG025-LEG026), piani che non valgono più tolti (LEG076), riassunto, poi la stagione dopo."""
     st = lega.stagione
     ordine = [lega.per_numero[k] for k in st.ordine_draft]
-    tagliati = {s.numero: {g.id for g in draft.taglia_esuberi(s, lega.rnd, lega.liberi)} for s in ordine}
-    prime = {gid for giro, _, _, gid in st.scelte if giro == 1}
+    prime = prime_scelte(lega)
+    tagliati = {s.numero: {g.id for g in draft.taglia_esuberi(s, lega.rnd, lega.liberi, prime)} for s in ordine}
     lega.liberi, cambi = draft.rinnova_panchine(ordine, lega.liberi, lega.rnd, tagliati, prime)
     lega.liberi, conte = draft.completa_rose(ordine, lega.liberi, lega.riserva, lega.rnd)
     mc.completa_contratti(lega.squadre)

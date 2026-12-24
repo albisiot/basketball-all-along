@@ -77,7 +77,8 @@ RAPPORTO_RUOLO = 5            # giocatori per ruolo che servono al confronto
 RAPPORTO_RUMORE = 0.25        # errore della lettura (in percentile) con analisi dei dati zero
 COMPETIZIONI = {"regular": sg.REGULAR, "final_eight": sg.FINAL_EIGHT, "play_in": sg.PLAY_IN, "playoff": sg.PLAYOFF}
 ORDINI = ("stima", "eta", "pubblico", "nome", "stipendio")
-TIPI_MOVIMENTO = ("draft", "firma", "rinnovo", "scambio", "espansione", "taglio", "scadenza", "ritiro")
+TIPI_MOVIMENTO = ("draft", "firma", "rinnovo", "scambio", "espansione", "taglio", "rinuncia", "scadenza",
+                  "ritiro")
 FASI_DRAFT = ("draft_iniziale", "draft")
 FASI_INIZIALI = ("tecnico_iniziale", "staff_iniziale", "draft_iniziale")   # prima del draft iniziale: il bacino
 FASI_MERCATO = ("svincolati", "completamento")
@@ -557,6 +558,21 @@ def rinnovi(car):
     return {"in_scadenza": righe,
             "prossima_stagione": {"tetto": round(tetto, 2) if math.isfinite(tetto) else None,
                                   "firmati": round(firmati, 2), "scelti": round(scelti, 2)}}
+
+
+def firme_draft(car):
+    """DEC100, LEG234: a draft finito, i giovani che l'utente ha scelto, con il contratto da esordiente che
+    firmerebbero, e la rosa e il monte senza di loro."""
+    L, u = car.lega, car.u
+    indice, righe = indice_simili(car), []
+    for giro, numero, g, k in sg.scelte_da_firmare(L):
+        s = stima(car, g)
+        righe.append({**breve(car, g, s=s), **prospetto(car, g, s, indice), "giro": giro, "numero": numero,
+                      "contratto": {"stipendio": k.stipendio, "anni": k.anni, "opzione": ct.opzione(k).anni,
+                                    "stipendio_opzione": ct.opzione(k).stipendio}})
+    tetto = L.contesto.tetto
+    return {"scelte": righe, "rosa": len(u.rosa) - len(righe), "massima": c.ROSA_MASSIMA, "monte": round(u.monte(), 2),
+            "tetto": round(tetto, 2) if math.isfinite(tetto) else None}
 
 
 def invitati_summer(car):
@@ -2383,7 +2399,7 @@ def draft_in_corso(car):
     L = car.lega
     if car.fase == "draft_iniziale":
         return L.inizio.get("draft")
-    if car.fase == "draft" and L.stagione is not None:
+    if car.fase in ("draft", "firme_draft") and L.stagione is not None:
         return L.stagione.draft
     return None
 
@@ -2742,14 +2758,14 @@ def tabellone_draft(car, indice=None):
     L = car.lega
     d = draft_in_corso(car) if indice is None else None
     if d is not None:
-        turni, fatte, stagione = d.turni, d.fatte, (None if d.iniziale else car.stagione)
+        turni, fatte, stagione, rinunce = d.turni, d.fatte, (None if d.iniziale else car.stagione), ()
         avviato, iniziale = True, d.iniziale
     elif indice is not None or car.archivio_draft:
         k = numero(indice, "Indice") if indice is not None else 0
         if not 0 <= k < len(car.archivio_draft):
             raise ValueError("Draft non trovato")
         voce = car.archivio_draft[-1 - k]
-        fatte = voce["scelte"]
+        fatte, rinunce = voce["scelte"], voce.get("rinunce", ())
         turni, stagione, avviato, iniziale = [x[:3] for x in fatte], voce["stagione"], True, False
     elif car.fase in FASI_INIZIALI:
         ordine = L.inizio["ordine"]
@@ -2765,6 +2781,8 @@ def tabellone_draft(car, indice=None):
             g = L.giocatori[fatte[k - 1][3]]
             r["giocatore"] = {"id": g.id, "nome": g.nome, "pos": g.posizione, "eta": g.eta,
                               "stima": round(stima(car, g)[0])}
+            if g.id in rinunce:   # LEG234
+                r["rinuncia"] = True
         righe.append(r)
     esito = {"avviato": avviato, "iniziale": iniziale, "stagione": stagione, "scelte": righe,
              "archivio": len(car.archivio_draft)}

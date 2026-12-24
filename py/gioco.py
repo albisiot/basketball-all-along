@@ -72,13 +72,15 @@ FASI = {
     "prestagione": "Pre-stagione", "stagione": "Regular season", "final_eight": "Final Eight",
     "meta": "Metà stagione", "playoff": "Playoff", "fine_stagione": "Fine stagione", "esonerato": "Esonero",
     "fine_carriera": "Fine carriera", "tecnico": "Tecnico e staff", "rinnovi": "Rinnovi", "lotteria": "Lotteria",
-    "espansione": "Draft di espansione", "draft": "Draft", "summer": "Summer League", "riunione": "Riunione di lega",
+    "espansione": "Draft di espansione", "draft": "Draft",
+    "firme_draft": "Firma dei giovani", "summer": "Summer League", "riunione": "Riunione di lega",
     "scambi": "Scambi", "svincolati": "Svincolati", "completamento": "Completamento",
 }
 FASI_STAGIONE = ("prestagione", "stagione", "final_eight", "meta", "playoff")
-FASI_TAGLI = ("rinnovi", "lotteria", "draft", "scambi", "svincolati", "completamento")
+FASI_TAGLI = ("rinnovi", "lotteria", "draft", "firme_draft", "scambi", "svincolati", "completamento")
 FASI_FIRME = ("svincolati", "completamento")   # senza scambi: chi cambia club è stato tagliato e poi firmato
-FASI_ANTICIPATO = FASI_STAGIONE + ("lotteria", "draft", "scambi", "svincolati", "completamento")   # LEG205
+FASI_ANTICIPATO = FASI_STAGIONE + ("lotteria", "draft", "firme_draft", "scambi", "svincolati",
+                                   "completamento")   # LEG205
 FASI_SCAMBI = ("prestagione", "stagione", "final_eight", "meta", "scambi")   # DEC54: in stagione fino a metà
 FASI_DISCORSO = ("prestagione", "stagione", "meta", "playoff")
 GIOCA = ("giornata", "meta", "fine_regular", "tutto")
@@ -435,7 +437,6 @@ class Carriera:
             self.inizia()
             return
         st = L.stagione
-        sg.esegui(L, "draft")
         d = st.draft
         self.archivio_draft.append({"stagione": self.stagione, "ordine": list(st.ordine_draft),
                                     "estratte": list(st.estratte), "scelte": list(d.fatte)})
@@ -447,6 +448,31 @@ class Carriera:
         mie = [L.giocatori[x[3]].nome for x in d.fatte if x[2] == self.numero and x[3]]
         self.notizia("Draft finito" + (": prendi " + ", ".join(mie) if mie else ", senza scelte per te") + ".",
                      "utente")
+        if mie:
+            self.fase = "firme_draft"
+        else:
+            self.dopo_draft()
+
+    def firma_scelte(self, rinunce=()):
+        """LEG234: i giovani appena scelti firmano da esordienti, tranne quelli a cui l'utente rinuncia (rinunce: id),
+        che diventano svincolati."""
+        self.in_fase("firme_draft")
+        if not isinstance(rinunce, (list, tuple)) or not all(isinstance(i, str) for i in rinunce):
+            raise ValueError("Elenco delle rinunce non valido")
+        fuori = sg.rinuncia_scelte(self.lega, rinunce)
+        dentro = [g for _, _, g, _ in sg.scelte_da_firmare(self.lega) if g not in fuori]
+        if dentro:
+            self.notizia(f"{', '.join(g.nome for g in dentro)}: contratto da esordiente firmato.", "utente")
+        if fuori:
+            self.notizia(f"Rinunci a {', '.join(g.nome for g in fuori)}: ora "
+                         f"{'è svincolato' if len(fuori) == 1 else 'sono svincolati'}.", "utente")
+        self.archivio_draft[-1]["rinunce"] = list(rinunce)
+        self.dopo_draft()
+
+    def dopo_draft(self):
+        """Le firme delle scelte, poi la Summer League."""
+        L = self.lega
+        sg.esegui(L, "draft")
         if L.regole.motore:
             sg.apri_summer(L)
             self.fase = "summer"
@@ -1665,6 +1691,8 @@ class Carriera:
             esito.update(vs.rinnovi(self))
         if self.fase in FASI_ANTICIPATO:   # DEC53: chi si può rinnovare in anticipo, per l'avviso dell'Ufficio
             esito["anticipati"] = vs.anticipati(self)
+        if self.fase == "firme_draft":   # DEC100
+            esito["firme_draft"] = vs.firme_draft(self)
         if self.fase == "lotteria" or (self.fase == "draft" and st.estratte):
             esito["lotteria"] = [self.nome(k) for k in st.estratte]
         if self.fase in FASI_SCAMBI and st.finestra is not None:
@@ -1731,6 +1759,8 @@ class Carriera:
             azioni = []
             if self.fase in FASI_STAGIONE:
                 azioni += ["piano", "togli_piano"] if g.id in u.piani else ["piano"]
+            if g.contratto is None:   # scelto nel draft di quest'estate: firma o rinuncia a draft finito (LEG234)
+                return azioni
             if self.fase in FASI_TAGLI or (self.fase in FASI_STAGIONE and sg.svincolati_aperti(self.lega)):
                 azioni.append("taglia")
             if self.fase in FASI_ANTICIPATO:
@@ -1820,7 +1850,7 @@ class Carriera:
 
     def registra_movimenti(self, prima, fase, stagione):
         """I movimenti dell'ultima azione, dal confronto con la fotografia di prima: draft, firma, rinnovo, scambio,
-        taglio, scadenza, ritiro. Restituisce i nuovi."""
+        taglio, rinuncia, scadenza, ritiro. Restituisce i nuovi."""
         L = self.lega
         nuovi = []
         for gid, (da, k, stipendio, durata, ritirato) in prima.items():
@@ -1841,6 +1871,8 @@ class Carriera:
                 tipo, x = "espansione" if fase == "espansione" else "scambio", nuovo
             elif da is None and a is not None:
                 tipo, x = ("draft" if fase in vs.FASI_DRAFT else "firma"), nuovo
+            elif da is not None and a is None and k is None and fase == "firme_draft":   # LEG234
+                tipo, x = "rinuncia", None
             elif da is not None and a is None:
                 tipo, x = ("scadenza" if g.ex_squadra == da or (k is not None and k.anni <= 0) else "taglio"), k
             elif a is not None and nuovo is not None and (nuovo is not k or nuovo.stipendio != stipendio
@@ -1949,8 +1981,9 @@ class Carriera:
             for nome, vuoto in (("promesse", []), ("conferenze", []), ("storie", []), ("amici", {}), ("attriti", set()),
                                 ("presidenza", [])):
                 st.__dict__.setdefault(nome, vuoto)
-        if st is not None:   # DEC86
+        if st is not None:   # DEC86, DEC100
             st.__dict__.setdefault("summer", None)
+            st.__dict__.setdefault("rinunce", [])
         if st is not None and "importanze" not in st.__dict__:   # DEC74
             st.importanze = []
         if st is not None:   # DEC76: a stagione cominciata i premi partono dalla prossima giornata
@@ -2085,7 +2118,7 @@ LETTURE = {"stato": "stato", "tecnici": "tecnici_liberi", "staff_liberi": "staff
 assert not set(LETTURE) & set(vs.LETTURE)
 AZIONI = {
     "scegli_tecnico", "rinnova_contratto", "tieni_tecnico", "scegli_staff", "conferma_staff",
-    "avvia_draft", "avanza_draft", "scegli_giocatore", "scelta_automatica", "completa_draft", "osserva",
+    "avvia_draft", "avanza_draft", "scegli_giocatore", "scelta_automatica", "completa_draft", "firma_scelte", "osserva",
     "proteggi", "chiudi_espansione", "estrai_lotteria", "convoca_summer", "gioca_summer", "chiudi_summer", "vota",
     "presenta", "convinci", "chiudi_riunione", "mandato", "gioca", "gioca_final_eight", "continua_meta",
     "gioca_playoff", "priorita",

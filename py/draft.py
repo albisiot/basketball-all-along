@@ -562,30 +562,22 @@ def estrai_classe(riserva, richiesti, rnd):
     return classe
 
 
-def taglia_esuberi(s, rnd, liberi):
+def taglia_esuberi(s, rnd, liberi, protetti=()):
     """LEG025: sopra i 15 (lasciando spazio ai ruoli sotto il minimo) il club taglia chi vale meno per lui, contando
-    anche quanto resterebbe scoperta la sua posizione; metà dello stipendio resta nel monte (LEG089). Restituisce
-    i tagliati."""
+    anche quanto resterebbe scoperta la sua posizione; metà dello stipendio resta nel monte (LEG089). Finché c'è un
+    altro da tagliare restano chi gioca davvero e i protetti (id: le prime scelte dell'estate, DEC100). Restituisce i
+    tagliati."""
     tagliati = []
     mancanti = sum(max(0, c.MINIMI[r] - s.conta(r)) for r in c.RUOLI)
     while len(s.rosa) > c.ROSA_MASSIMA - mancanti:
         tagliabili = [g for g in s.rosa if s.conta(g.ruolo) > c.MINIMI[g.ruolo]]
+        restano = club.in_rotazione(c.rotazione(s.rosa, lambda g: g.valore)).union(protetti)
+        tagliabili = [g for g in tagliabili if g.id not in restano] or tagliabili
         peggiore = min(tagliabili, key=lambda g: (club.stima(s, g, rnd) + club.BONUS_POSIZIONE
                                                   * club.bisogno_posizione(g, s.copertura(escluso=g)), g.id))
         liberi.append(club.taglia(s, peggiore))
         tagliati.append(peggiore)
     return tagliati
-
-
-def tetto_visto(g, visto):
-    """LEG233: dove può ancora arrivare il giocatore per il club che oggi lo vede a «visto»: il massimo della forbice, o
-    la crescita che manca a chi non ha un potenziale."""
-    return visto + max(0.0, g.potenziale[1] - g.valore if g.potenziale_aperto else g.deficit)
-
-
-def in_rotazione(s, valori):
-    rot = c.rotazione(s.rosa, lambda g: valori[g.id])
-    return {g.id for g, _ in rot.quintetto} | {g.id for g in rot.riserve}
 
 
 def rinnova_panchine(ordine, liberi, rnd, tagliati=None, protetti=()):
@@ -602,11 +594,12 @@ def rinnova_panchine(ordine, liberi, rnd, tagliati=None, protetti=()):
         via = set((tagliati or {}).get(s.numero, ()))
         for _ in range(CAMBI_PANCHINA):
             visti = {g.id: club.stima_attuale(s, g, rnd) for g in s.rosa}
-            dentro = in_rotazione(s, visti) | in_rotazione(s, {g.id: g.valore for g in s.rosa})
+            dentro = (club.in_rotazione(c.rotazione(s.rosa, lambda g: visti[g.id]))
+                      | club.in_rotazione(c.rotazione(s.rosa, lambda g: g.valore)))
             soglie = {}
             for g in s.rosa:
                 if g.id not in dentro and g.id not in protetti:
-                    soglia = max(visti[g.id] + SCARTO_PANCHINA, tetto_visto(g, visti[g.id]))
+                    soglia = max(visti[g.id] + SCARTO_PANCHINA, club.tetto_visto(g, visti[g.id]))
                     soglie.setdefault(g.ruolo, []).append((soglia, g))
             migliore = None
             for x in sorted(liberi, key=lambda x: (-cn.pubblico(x), x.id))[:CONSIDERATI_PANCHINA]:

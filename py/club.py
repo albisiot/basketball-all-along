@@ -196,6 +196,25 @@ def taglia(s, g):
     return g
 
 
+def rinuncia(s, g):
+    """LEG234: il club non firma il giovane che ha appena scelto: diventa svincolato, e niente resta nel monte."""
+    s.rosa.remove(g)
+    g.squadra = None
+    s.piani.pop(g.id, None)
+    return g
+
+
+def tetto_visto(g, visto):
+    """LEG233: dove può ancora arrivare il giocatore per il club che oggi lo vede a «visto»: il massimo della forbice, o
+    la crescita che manca a chi non ha un potenziale."""
+    return visto + max(0.0, g.potenziale[1] - g.valore if g.potenziale_aperto else g.deficit)
+
+
+def in_rotazione(rot):
+    """Gli id di chi gioca in una rotazione."""
+    return {g.id for g, _ in rot.quintetto} | {g.id for g in rot.riserve}
+
+
 def stima_pubblica(g):
     """LEG079: ordine dei candidati: stima pubblica più metà della crescita che manca."""
     return cn.chiave_pubblica(g)

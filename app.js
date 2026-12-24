@@ -948,7 +948,7 @@ const VISTE_UFFICIO = {
   prestagione: ufficioStagione, stagione: ufficioStagione, final_eight: ufficioFinalEight, meta: ufficioMeta,
   playoff: ufficioPlayoff, fine_stagione: ufficioFineStagione, esonerato: ufficioEsonerato, fine_carriera: ufficioFineCarriera,
   tecnico: ufficioTecnico, rinnovi: ufficioRinnovi, lotteria: ufficioLotteria, scambi: ufficioScambi,
-  svincolati: ufficioSvincolati, completamento: ufficioCompletamento, summer: ufficioSummer, riunione: ufficioRiunione,
+  svincolati: ufficioSvincolati, completamento: ufficioCompletamento, summer: ufficioSummer, riunione: ufficioRiunione, firme_draft: ufficioFirmeDraft,
   espansione: ufficioEspansione,
 };
 
@@ -1044,6 +1044,59 @@ async function ufficioDraft() {
     ${contaRuoli()}${filtriElenco("Giocatori del draft")}${cartaUltimeScelte(d)}`;
 }
 
+// DEC100: a draft finito ogni giovane che hai scelto firma da esordiente o diventa svincolato. All'inizio firmano tutti;
+// la scelta resta nella pagina finché non la confermi.
+let rinunceDraft = null;   // {chiave, ids: [id]}
+
+function bottoneFirma(id, firma) {
+  const scelto = rinunceDraft.ids.includes(id) !== firma;
+  return `<button class="bottone voto ${scelto ? "" : "secondario"}" data-azione="firme-scegli" data-id="${esc(id)}" data-firma="${firma ? "si" : "no"}" aria-pressed="${scelto}">${firma ? "Firma" : "Rinuncia"}</button>`;
+}
+const bottoniFirma = (id) => bottoneFirma(id, true) + bottoneFirma(id, false);
+
+function riepilogoFirme() {
+  const f = stato.firme_draft, via = f.scelte.filter((g) => rinunceDraft.ids.includes(g.id)), firmano = f.scelte.filter((g) => !via.includes(g));
+  const rosa = f.rosa + firmano.length, monte = f.monte + firmano.reduce((s, g) => s + g.contratto.stipendio, 0);
+  const nomi = (xs) => xs.map((g) => esc(g.nome)).join(", ");
+  const punto = (via.length ? via : firmano).at(-1).nome.endsWith(".") ? "" : ".";   // «Jr.» ha già il suo
+  return `<div class="cifre tre">${cifra("rosa", `${rosa} su ${f.massima}`)}${cifra("monte", cr(monte))}${cifra("tetto", tettoT(f.tetto))}</div>
+    <p class="piccolo">${firmano.length ? `Firm${firmano.length === 1 ? "a" : "ano"} <b>${nomi(firmano)}</b>` : "Non firma nessuno"}${via.length ? `; divent${via.length === 1 ? "a svincolato" : "ano svincolati"} <b>${nomi(via)}</b>` : ""}${punto}</p>
+    ${rosa > f.massima ? `<p class="piccolo t-rossa">Prima della stagione dovrai tagliare: la rosa arriva al massimo a ${f.massima} giocatori.</p>` : ""}`;
+}
+
+function ufficioFirmeDraft() {
+  const f = stato.firme_draft, uno = f.scelte.length === 1, chiave = `${attiva}|${stato.stagione}`;
+  if (!rinunceDraft || rinunceDraft.chiave !== chiave) rinunceDraft = { chiave, ids: [] };
+  const voci = f.scelte.map((g) => {
+    const k = g.contratto;
+    return `<div class="con-bottoni">${voceGiocatore(g, null, ` · scelta ${g.numero}, giro ${g.giro}`)}
+      <p class="piccolo">Contratto da esordiente: <b>${cr(k.stipendio)}</b> a stagione per ${stagioni(k.anni)}. Poi puoi tenerlo altre ${stagioni(k.opzione)} a <b>${cr(k.stipendio_opzione)}</b>.</p>
+      <div class="bottoni" data-firme="${esc(g.id)}">${bottoniFirma(g.id)}</div></div>`;
+  }).join("");
+  return `<div class="carta in-evidenza"><h2>${uno ? "Il giovane che hai scelto" : "I giovani che hai scelto"}</h2>
+      <p>Decidi ${uno ? "se firma" : "chi firma"}. Se rinunci a un giovane diventa svincolato: non lo paghi, ma nel mercato lo può prendere chiunque.</p>
+      <p class="tenue piccolo">Se invece firma e lo tagli dopo, metà del suo stipendio resta nel monte della stagione. Tocca un giovane per la sua scheda.</p>
+      <div class="lista">${voci}</div></div>
+    <div class="carta"><div id="riepilogo-firme">${riepilogoFirme()}</div>
+      <div class="bottoni"><button class="bottone" data-azione="firme-conferma">Conferma</button></div></div>
+    ${contaRuoli()}`;
+}
+
+function scegliFirma(el) {
+  const { id, firma } = el.dataset;
+  rinunceDraft.ids = rinunceDraft.ids.filter((x) => x !== id);
+  if (firma === "no") rinunceDraft.ids.push(id);
+  document.querySelector(`[data-firme="${CSS.escape(id)}"]`).innerHTML = bottoniFirma(id);
+  $("#riepilogo-firme").innerHTML = riepilogoFirme();
+}
+
+async function confermaFirme() {
+  const via = stato.firme_draft.scelte.filter((g) => rinunceDraft.ids.includes(g.id));
+  if (via.length && !(await conferma({ titolo: `Rinunciare a ${via.map((g) => g.nome).join(" e ")}?`,
+    testo: `Divent${via.length === 1 ? "a svincolato" : "ano svincolati"}: dopo non si torna indietro.`, si: "Rinuncia" }))) return;
+  await azione("firma_scelte", { rinunce: via.map((g) => g.id) }, "Si prepara la Summer League…");
+}
+
 // Una scelta ogni 900 ms finché non tocca all'utente; «Pausa» ferma
 async function avanzaConCalma() {
   calma = true;
@@ -1077,7 +1130,7 @@ async function apriTabellone() {
     }
     const riga = (r) => `<div class="riga-scelta ${r.club.numero === stato.club.numero ? "mia" : ""}"><b>${r.numero}.</b> ${esc(r.club.nome)}`
       + `${r.origine ? ` <span class="tenue">(da ${esc(r.origine.nome)})</span>` : ""}`
-      + `${r.fatta ? ` · ${r.giocatore ? `<button class="link" data-giocatore="${esc(r.giocatore.id)}">${esc(r.giocatore.nome)}</button> <span class="tenue">${esc(r.giocatore.pos)}, ${r.giocatore.eta} anni</span>` : "passa"}` : ""}</div>`;
+      + `${r.fatta ? ` · ${r.giocatore ? `<button class="link" data-giocatore="${esc(r.giocatore.id)}">${esc(r.giocatore.nome)}</button> <span class="tenue">${esc(r.giocatore.pos)}, ${r.giocatore.eta} anni${r.rinuncia ? " · non firmato" : ""}</span>` : "passa"}` : ""}</div>`;
     apriFoglio(`<h2>Tabellone del draft${tb.iniziale ? " iniziale" : ` · stagione ${tb.stagione}`}</h2>
       ${[...giri].map(([g, righe]) => `<h3>Giro ${g}</h3><div class="carta">${righe.map(riga).join("")}</div>`).join("")}`);
   } catch (e) { avviso(e.message); }
@@ -4551,7 +4604,7 @@ const PARTI_ALBO = {
 // ------------------------------------------------------------ Mercato
 const SEZIONI_MERCATO = [["cerca", "Cerca"], ["trattative", "Le mie trattative"], ["contratti", "Contratti"], ["stipendi", "Stipendi"],
   ["movimenti", "Movimenti della lega"]];
-const NOMI_MOVIMENTI = { draft: "Draft", firma: "Firma", rinnovo: "Rinnovo", scambio: "Scambio", espansione: "Espansione", taglio: "Taglio", scadenza: "Scadenza", ritiro: "Ritiro" };
+const NOMI_MOVIMENTI = { draft: "Draft", firma: "Firma", rinnovo: "Rinnovo", scambio: "Scambio", espansione: "Espansione", taglio: "Taglio", rinuncia: "Rinuncia", scadenza: "Scadenza", ritiro: "Ritiro" };
 let sezioneMercato = "cerca";
 let filtroMercato = { ruolo: "", pos: "", eta_max: "", stima_min: "", club: "", prezzo_max: "", testo: "", ordine: "stima" };
 let filtroMovimenti = { club: "", stagione: "", tipo: "" };
@@ -4696,7 +4749,7 @@ function testoMovimento(x) {
   const k = x.stipendio != null && x.anni ? ` · ${cr(x.stipendio)} × ${x.anni}` : "";
   const testi = { draft: `scelto da ${x.a}`, firma: `firma con ${x.a}`, rinnovo: `rinnova con ${x.a}`, scambio: `da ${x.da} a ${x.a}`,
     espansione: `scelto da ${x.a}, lascia ${x.da}`,
-    taglio: `tagliato da ${x.da}`, scadenza: `lascia ${x.da} a contratto scaduto`, ritiro: `si ritira${x.da ? ` (${x.da})` : ""}` };
+    taglio: `tagliato da ${x.da}`, rinuncia: `non firmato da ${x.da} dopo il draft`, scadenza: `lascia ${x.da} a contratto scaduto`, ritiro: `si ritira${x.da ? ` (${x.da})` : ""}` };
   return esc(testi[x.tipo] || "") + k;
 }
 
@@ -4831,6 +4884,8 @@ const AZIONI_PAGINA = {
     && azione("completa_draft", {}, "Completo il draft…"),
   "scelta-auto": () => azione("scelta_automatica", {}, null),
   "scegli-giocatore": (el) => azione("scegli_giocatore", { id: el.dataset.id }, null),
+  "firme-scegli": scegliFirma,
+  "firme-conferma": confermaFirme,
   osserva,
   tabellone: apriTabellone,
   estrai: estraiLotteria,

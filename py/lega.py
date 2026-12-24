@@ -198,6 +198,7 @@ class Stagione:
     anno_draft: int = 0                               # il draft delle scelte di questa stagione (DEC57)
     esiti_scelte: list = field(default_factory=list)  # protette e coppie risolte al draft (LEG162, LEG163)
     scelte: list = field(default_factory=list)
+    rinunce: list = field(default_factory=list)       # id delle scelte che l'utente non ha firmato (DEC100, LEG234)
     draft: object = None                              # draft.Draft annuale in corso o finito (DEC31)
     summer: object = None                             # DEC86: summer.SummerLeague dell'estate
     mercato: object = None                            # DEC90: mercato.Mercato, le giornate degli svincolati
