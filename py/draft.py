@@ -13,6 +13,7 @@ import conoscenza as cn
 import costanti as c
 import giocatori as gm
 import staff as sf
+import umore as um
 
 # LEG020: bacino iniziale per fascia (stratificato per fascia e ruolo); il resto va in riserva
 BACINO = {"S": 0.30, "A": 0.30, "B": 0.40, "C": 0.40, "D": 0.40}
@@ -21,6 +22,12 @@ ETA_BACINO = (19, 34, 26)          # minimo, massimo, moda
 ETA_CLASSE = (18, 22, 19)
 CANDIDATI_PER_SCELTA = 2           # classe = giri × squadre × 2
 CANDIDATI_PER_POSIZIONE = 6
+# LEG232 (DEC99): quanto sale il picco dei giovani meno forti della classe: 6 punti fino a 62, poi sempre meno, 0 da 78
+RINFORZO, RINFORZO_PIENO, RINFORZO_FINE = 6.0, 62.0, 78.0
+# LEG233 (DEC99): a fine estate il computer cambia una riserva con uno svincolato che oggi vale almeno 8 di più
+SCARTO_PANCHINA = 8.0
+CAMBI_PANCHINA = 3                  # al massimo, per club e per estate
+CONSIDERATI_PANCHINA = 60           # gli svincolati che il club guarda: i migliori di oggi per stima pubblica
 # LEG022, DEC56: formati della lotteria, scelti a inizio carriera. Moderna (NBA dal 2019): prime 4 scelte tra le 14
 # peggiori fuori dai playoff; 1994 (NBA 1994-2018, pesi su 1000): prime 3 scelte tra le 14 peggiori; 1985: tutte le
 # squadre fuori dai playoff con la stessa probabilità, tutto il loro ordine estratto; nessuna: ordine inverso.
@@ -537,12 +544,20 @@ def quanti_in_classe(squadre, giri):
     return round(giri * squadre * CANDIDATI_PER_SCELTA)
 
 
+def rinforzo(picco):
+    """LEG232: punti in più al picco di un giovane della classe: 6 fino a 62, poi scendono fino a 0 a 78. L'ordine tra
+    due giovani non cambia mai."""
+    return RINFORZO * max(0.0, min(1.0, (RINFORZO_FINE - picco) / (RINFORZO_FINE - RINFORZO_PIENO)))
+
+
 def estrai_classe(riserva, richiesti, rnd):
-    """LEG021: classe del prossimo draft, presa a caso dalla riserva, età round(triangolare(18, 22, 19))."""
+    """LEG021: classe del prossimo draft, presa a caso dalla riserva, età round(triangolare(18, 22, 19)). Il picco dei
+    meno forti sale (LEG232), e con lui il valore d'ingresso e la forbice del potenziale."""
     rnd.shuffle(riserva)
     classe = riserva[:richiesti]
     del riserva[:len(classe)]
     for g in classe:
+        g.picco += rinforzo(g.picco)
         g.imposta_eta(round(rnd.triangular(*ETA_CLASSE)), rnd)
     return classe
 
@@ -562,6 +577,57 @@ def taglia_esuberi(s, rnd, liberi):
     return tagliati
 
 
+def tetto_visto(g, visto):
+    """LEG233: dove può ancora arrivare il giocatore per il club che oggi lo vede a «visto»: il massimo della forbice, o
+    la crescita che manca a chi non ha un potenziale."""
+    return visto + max(0.0, g.potenziale[1] - g.valore if g.potenziale_aperto else g.deficit)
+
+
+def in_rotazione(s, valori):
+    rot = c.rotazione(s.rosa, lambda g: valori[g.id])
+    return {g.id for g, _ in rot.quintetto} | {g.id for g in rot.riserve}
+
+
+def rinnova_panchine(ordine, liberi, rnd, tagliati=None, protetti=()):
+    """LEG233: nell'ordine del draft ogni club del computer cambia fino a 3 riserve con svincolati dello stesso ruolo
+    che oggi, secondo lui, valgono almeno 8 di più e almeno quanto la riserva può ancora diventare. Prima il cambio che
+    rende di più. Riserva è chi resta fuori dalla rotazione, quella vera e quella che farebbe il club con le sue stime:
+    chi gioca non si taglia per un giudizio sbagliato. Non si tagliano i protetti (id: le prime scelte dell'estate). Il
+    club non riprende chi ha appena tagliato (tagliati: numero → id) né chi lo ha lasciato troppo scontento (LEG153).
+    Restituisce (svincolati rimasti, cambi)."""
+    liberi, cambi = list(liberi), 0
+    for s in ordine:
+        if s.utente:
+            continue
+        via = set((tagliati or {}).get(s.numero, ()))
+        for _ in range(CAMBI_PANCHINA):
+            visti = {g.id: club.stima_attuale(s, g, rnd) for g in s.rosa}
+            dentro = in_rotazione(s, visti) | in_rotazione(s, {g.id: g.valore for g in s.rosa})
+            soglie = {}
+            for g in s.rosa:
+                if g.id not in dentro and g.id not in protetti:
+                    soglia = max(visti[g.id] + SCARTO_PANCHINA, tetto_visto(g, visti[g.id]))
+                    soglie.setdefault(g.ruolo, []).append((soglia, g))
+            migliore = None
+            for x in sorted(liberi, key=lambda x: (-cn.pubblico(x), x.id))[:CONSIDERATI_PANCHINA]:
+                if x.id in via or (x.ex_squadra == s.numero and um.fedelta(x.umore) is None):
+                    continue
+                v = club.stima_attuale(s, x, rnd)
+                for soglia, g in soglie.get(x.ruolo, ()):
+                    chiave = (v - visti[g.id], x.id, g.id)
+                    if v >= soglia and (migliore is None or chiave > migliore[0]):
+                        migliore = chiave, x, g
+            if migliore is None:
+                break
+            _, x, g = migliore
+            liberi.remove(x)
+            liberi.append(club.taglia(s, g))
+            via.add(g.id)
+            prendi(s, x)
+            cambi += 1
+    return liberi, cambi
+
+
 def obiettivo_rosa(s):
     """LEG003, LEG026: il computer completa la rosa fino a 14; per l'utente solo l'obbligatorio, fino a 12."""
     return c.ROSA_MINIMA if s.utente else c.ROSA_COMPUTER
@@ -569,8 +635,9 @@ def obiettivo_rosa(s):
 
 def completa_rose(ordine, liberi, riserva, rnd):
     """LEG026: nell'ordine del draft, prima chi è sotto un minimo di ruolo (obbligatorio), poi il computer fino a 14
-    (l'utente fino a 12), con il punteggio del draft. Se mancano svincolati del ruolo, un'integrazione dalla riserva
-    con il profilo più basso. Restituisce (svincolati rimasti, conteggi)."""
+    (l'utente fino a 12), con il punteggio del draft; il computer guarda il valore di oggi, senza la crescita che verrà
+    (LEG233). Se mancano svincolati del ruolo, un'integrazione dalla riserva con il profilo più basso. Restituisce
+    (svincolati rimasti, conteggi)."""
     mercato = Candidati(liberi)
     conte = {"firme": 0, "integrazioni": 0, "carenze": 0}
 
@@ -587,7 +654,8 @@ def completa_rose(ordine, liberi, riserva, rnd):
             disponibili = [g for r in ammessi for g in mercato.migliori(r)]
             if disponibili:
                 copertura = s.copertura()
-                g = max(disponibili, key=lambda g: (club.punteggio(s, g, rnd, copertura), g.id))
+                quanto = club.stima if s.utente else club.stima_attuale
+                g = max(disponibili, key=lambda g: (club.punteggio(s, g, rnd, copertura, quanto), g.id))
                 mercato.presi.add(g.id)
                 conte["firme"] += 1
             else:

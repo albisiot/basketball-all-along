@@ -241,8 +241,9 @@ def mancanza_ruolo(s, ruolo):
     return max(0, obiettivo - s.conta(ruolo)) / obiettivo
 
 
-def punteggio(s, g, rnd, copertura):
-    """LEG023: stima + peso·(6·mancanza del ruolo + 5·bisogno della posizione), peso = 0,5 + 0,5·competenza/100."""
+def punteggio(s, g, rnd, copertura, quanto=stima):
+    """LEG023: stima + peso·(6·mancanza del ruolo + 5·bisogno della posizione), peso = 0,5 + 0,5·competenza/100. Con
+    «quanto» stima_attuale conta il valore di oggi (LEG233)."""
     peso = s.direttore.peso_bisogni() if s.direttore is not None else 1.0
-    return stima(s, g, rnd) + peso * (BONUS_RUOLO * mancanza_ruolo(s, g.ruolo)
+    return quanto(s, g, rnd) + peso * (BONUS_RUOLO * mancanza_ruolo(s, g.ruolo)
                                       + BONUS_POSIZIONE * bisogno_posizione(g, copertura))

@@ -2853,16 +2853,16 @@ def svincolati(lega):
 
 
 def completamento(lega):
-    """22. Tagli sopra i 15 e completamento delle rose (LEG025-LEG026), piani che non valgono più tolti (LEG076),
-    riassunto, poi la stagione dopo."""
+    """22. Tagli sopra i 15, riserve del computer cambiate con svincolati più forti (LEG233) e completamento delle rose
+    (LEG025-LEG026), piani che non valgono più tolti (LEG076), riassunto, poi la stagione dopo."""
     st = lega.stagione
     ordine = [lega.per_numero[k] for k in st.ordine_draft]
-    tagliati = []
-    for s in ordine:
-        tagliati += draft.taglia_esuberi(s, lega.rnd, lega.liberi)
+    tagliati = {s.numero: {g.id for g in draft.taglia_esuberi(s, lega.rnd, lega.liberi)} for s in ordine}
+    prime = {gid for giro, _, _, gid in st.scelte if giro == 1}
+    lega.liberi, cambi = draft.rinnova_panchine(ordine, lega.liberi, lega.rnd, tagliati, prime)
     lega.liberi, conte = draft.completa_rose(ordine, lega.liberi, lega.riserva, lega.rnd)
     mc.completa_contratti(lega.squadre)
-    st.conteggi.update({"tagli": len(tagliati), **conte})
+    st.conteggi.update({"tagli": sum(map(len, tagliati.values())), "cambi_panchina": cambi, **conte})
     for s in lega.squadre:
         al.pulisci(s, lega.giocatori, lega.contesto.medie_tre)
     allinea_intesa(lega, estate=True)

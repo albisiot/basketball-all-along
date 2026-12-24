@@ -77,6 +77,7 @@ FASI = {
 }
 FASI_STAGIONE = ("prestagione", "stagione", "final_eight", "meta", "playoff")
 FASI_TAGLI = ("rinnovi", "lotteria", "draft", "scambi", "svincolati", "completamento")
+FASI_FIRME = ("svincolati", "completamento")   # senza scambi: chi cambia club è stato tagliato e poi firmato
 FASI_ANTICIPATO = FASI_STAGIONE + ("lotteria", "draft", "scambi", "svincolati", "completamento")   # LEG205
 FASI_SCAMBI = ("prestagione", "stagione", "final_eight", "meta", "scambi")   # DEC54: in stagione fino a metà
 FASI_DISCORSO = ("prestagione", "stagione", "meta", "playoff")
@@ -1832,6 +1833,10 @@ class Carriera:
                 if da is None and not g.stagioni_in_rosa:
                     continue
                 tipo, x = "ritiro", k
+            elif da is not None and a is not None and da != a and k is not None and nuovo is not k \
+                    and fase in FASI_FIRME:   # tagliato da un club e firmato da un altro nella stessa azione
+                nuovi.append((stagione, fase, "taglio", gid, da, None, round(stipendio, 2), k.anni))
+                da, tipo, x = None, "firma", nuovo
             elif da is not None and a is not None and da != a:
                 tipo, x = "espansione" if fase == "espansione" else "scambio", nuovo
             elif da is None and a is not None:
