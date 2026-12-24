@@ -327,6 +327,16 @@ def nel_draft(car, g):
     return car.fase in FASI_INIZIALI and any(x.id == g.id for x in L.inizio.get("bacino", ()))
 
 
+def senza_club(car, g):
+    """Perché un giocatore non ha un club: «svincolato» (il solo che si può firmare), «draft» (la prossima classe o i
+    candidati del draft in corso), «riserva» (non ancora nella lega); None se è in un club o si è ritirato."""
+    if g.squadra is not None or g.ritirato:
+        return None
+    if g in car.lega.liberi:   # prima del draft: chi non è stato scelto resta nella classe, ma ora è svincolato
+        return "svincolato"
+    return "draft" if nel_draft(car, g) else "riserva"
+
+
 def richiesta(car, g, valore, rif=None, tetto=None):
     """LEG097: lo stipendio che lo svincolato chiede, come lo stima il club dell'utente: lo stipendio di mercato
     (LEG083) con la sua stima al posto del valore vero, mai sopra il massimo per la sua età (LEG180); rif e tetto None
@@ -1170,6 +1180,7 @@ def scheda(car, id):
               "deviazione": round(dev, 1), "ritirato": g.ritirato, "stagioni_in_rosa": g.stagioni_in_rosa,
               "stagioni_titolare": g.stagioni_titolare, "apprese": list(g.apprese),
               "tre_allenato": round(sum(g.allenate.values()), 1), "aree": aree(g, errore),
+              "senza_club": senza_club(car, g),
               "contratto": contratto_giocatore(car, g) if g.contratto is not None else None,
               "intesa": intesa(car, g), "statistiche": statistiche_giocatore(car, g),
               "stagione_statistiche": L.stagione.numero if L.stagione is not None else None,   # DEC66
@@ -1197,7 +1208,7 @@ def scheda(car, id):
                                 for k, v in g.capacita_attuali(L.dati.formule).items()), key=lambda x: (-x[1], x[0]))
     if cn.vede_tendenze(con, g, mio):
         d["tendenze"] = {k: round(v) for k, v in g.tendenze_attuali().items()}
-    if g.squadra is None and not g.ritirato and mercato_aperto(car):
+    if d["senza_club"] == "svincolato" and mercato_aperto(car):
         d["svincolato"] = svincolato(car, g, valore)
         if car.fase == "svincolati":   # DEC68: d'estate, le offerte che avrebbe oggi
             d["offerte_oggi"] = offerte_oggi(car, g)
@@ -1524,7 +1535,8 @@ def confronto(car, a, b):
         n = max(1, t["partite"])
         info = L.dati.info.get(g.id, {})
         d = breve(car, g, stat, s)
-        d.update({"ritirato": g.ritirato, "altezza": info.get("altezza"), "mano": info.get("mano"),
+        d.update({"ritirato": g.ritirato, "senza_club": senza_club(car, g),
+                  "altezza": info.get("altezza"), "mano": info.get("mano"),
                   "aree": aree(g, errore), "andamento": andamento_giocatore(car, g),
                   "carriera": carriera_giocatore(car, g), "palmares": palmares.get(g.id, {}),
                   "lega": {"stagioni": t["stagioni"], "partite": t["partite"],

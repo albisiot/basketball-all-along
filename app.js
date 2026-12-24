@@ -2002,6 +2002,10 @@ function campoPosizione(pos, sec) {
 }
 
 // ------------------------------------------------------------ fogli di dettaglio
+// Dove gioca, o perché non ha un club: solo lo svincolato si può firmare
+const SENZA_CLUB = { draft: "candidato al draft", riserva: "non ancora nella lega" };
+const clubGiocatore = (g) => (g.nome_club ? esc(g.nome_club) : g.ritirato ? "ritirato" : SENZA_CLUB[g.senza_club] || "svincolato");
+
 function barraValore(nome, v) {
   return `<div class="area"><span>${esc(nome)}</span><div class="barra-area"><div style="width:${Math.max(0, Math.min(100, v))}%"></div></div><b>${v}</b></div>`;
 }
@@ -2397,7 +2401,6 @@ function htmlGiocatore(g) {
   const fisico = [info.altezza && `${info.altezza} cm`, info.peso && `${info.peso} kg`, info.mano && `mano ${info.mano}`].filter(Boolean).join(" · ");
   const origine = [info.nazione, info.anno && `nato nel ${info.anno}`, info.circuito].filter(Boolean).join(" · ");
   const squadre = (info.squadre || []).map(([n, da, a]) => `${esc(n)}${da ? ` (${da}${a && a !== da ? `–${a}` : ""})` : ""}`).join(", ");
-  const club = g.nome_club ? esc(g.nome_club) : g.ritirato ? "ritirato" : "svincolato";
   const f = g.futuro;
   const p = g.potenziale;
   const salute = [g.infortunio && `<p class="t-rossa piccolo">${esc(g.infortunio.descrizione)}: fuori da ${g.infortunio.stima[0]} a ${g.infortunio.stima[1]} partite secondo il medico.</p>`,
@@ -2409,7 +2412,7 @@ function htmlGiocatore(g) {
   const infortuni = (g.infortuni || []).slice().reverse().map((x) => `<div class="piccolo">S${x.stagione}: ${esc(x.descrizione)}${x.gravita ? ` (${esc(x.gravita)})` : ""}${x.partite ? `, ${x.partite} partite` : ""}</div>`).join("");
   return `<div class="testa-giocatore">${campoPosizione(g.pos, g.sec || [])}
       <div class="scheda-testa">${posB(g.pos)}<h2>${esc(g.nome)} ${fasciaB(g.fascia)}</h2></div>
-      <p class="tenue piccolo">${g.eta} anni · ${esc(g.ruolo)}${g.sec.length ? `, anche ${g.sec.join(", ")}` : ""} · ${club}</p>
+      <p class="tenue piccolo">${g.eta} anni · ${esc(g.ruolo)}${g.sec.length ? `, anche ${g.sec.join(", ")}` : ""} · ${clubGiocatore(g)}</p>
       ${fisico ? `<p class="piccolo">${esc(fisico)}</p>` : ""}${origine ? `<p class="tenue piccolo">${esc(origine)}</p>` : ""}
       ${g.simile ? `<p class="piccolo">SIMILE A: <b>${esc(g.simile.nome)}</b></p>` : ""}
       ${g.hall ? `<p class="piccolo"><b>Hall of Fame</b> dalla stagione ${g.hall}</p>` : ""}
@@ -2495,7 +2498,7 @@ async function cercaConfronto(testo) {
     const r = await chiama("cerca_giocatori", { testo });
     if ($("#cerca-confronto") && $("#cerca-confronto").value.trim() !== testo) return;   // risposta superata
     el.innerHTML = r.giocatori.filter((g) => g.id !== confrontoDa.id).map((g) => `<button class="voce" data-azione="confronta-con" data-id="${esc(g.id)}">${posB(g.pos)}
-      <div class="corpo"><div class="nome">${esc(g.nome)}</div><div class="dett">${g.eta} anni · ${g.nome_club ? esc(g.nome_club) : g.ritirato ? "ritirato" : "svincolato"}</div></div>
+      <div class="corpo"><div class="nome">${esc(g.nome)}</div><div class="dett">${g.eta} anni · ${clubGiocatore(g)}</div></div>
       <div class="valore">${g.min}–${g.max}<small>stima</small></div></button>`).join("") || (testo.length >= 2 ? '<p class="tenue piccolo">Nessuno con questo nome.</p>' : "");
   } catch (e) { avviso(e.message); }
 }
@@ -2508,7 +2511,6 @@ function htmlConfronto(c) {
     return `<tr><td class="${ma ? "meglio" : ""}">${va ?? "–"}</td><th>${esc(nome)}</th><td class="${mb ? "meglio" : ""}">${vb ?? "–"}</td></tr>`;
   };
   const piu = (f) => (x, y) => { const p = f(x), q = f(y); return p == null || q == null || p === q ? [false, false] : [p > q, q > p]; };
-  const club = (g) => (g.nome_club ? esc(g.nome_club) : g.ritirato ? "ritirato" : "svincolato");
   const pal = (g) => Object.entries(g.palmares || {}).filter(([, n]) => n).map(([k, n]) => `${k === "titoli" ? "Titoli" : k === "coppe" ? "Coppe" : nomePremio(k)}${n > 1 ? ` ×${n}` : ""}`).join(", ") || "–";
   const stag = (k) => (g) => (g.partite ? num(g[k]) : null);
   const lega = (k) => (g) => (g.lega.partite ? num(g.lega[k]) : null);
@@ -2516,7 +2518,7 @@ function htmlConfronto(c) {
   return `<h2>Confronto</h2>
     <table class="tabella confronto"><thead><tr><th class="c-a"><button class="link" data-giocatore="${esc(a.id)}">${esc(a.nome)}</button></th><th></th>
       <th class="c-b"><button class="link" data-giocatore="${esc(b.id)}">${esc(b.nome)}</button></th></tr></thead><tbody>
-      ${riga("Club", club)}${riga("Età", (g) => g.eta)}${riga("Posizione", (g) => `${g.pos}${g.sec.length ? ` (${g.sec.join(", ")})` : ""}`)}
+      ${riga("Club", clubGiocatore)}${riga("Età", (g) => g.eta)}${riga("Posizione", (g) => `${g.pos}${g.sec.length ? ` (${g.sec.join(", ")})` : ""}`)}
       ${riga("Altezza", (g) => (g.altezza ? `${g.altezza} cm` : null))}${riga("Fascia", (g) => g.fascia)}
       ${riga("Stima", (g) => `${g.min}–${g.max}`, undefined, piu((g) => g.stima))}${riga("Conoscenza", (g) => g.conoscenza)}
       ${riga("Potenziale", (g) => (g.potenziale ? `${g.potenziale.minimo}–${g.potenziale.massimo}` : null))}

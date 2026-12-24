@@ -1469,6 +1469,8 @@ def firma_minimo(lega, s, gid):
     """LEG089: l'utente firma uno svincolato per una stagione al minimo; non chi è troppo scontento del club che ha
     lasciato (LEG153)."""
     g = lega.giocatori[gid]
+    if g not in lega.liberi:
+        raise ValueError(f"{g.nome} non è svincolato")
     if g.ex_squadra == s.numero and um.rifiuta(g.umore):
         raise ValueError("È troppo scontento per tornare da voi")
     mc.firma_minimo(g, s, lega.regole.tetto, lega.contesto.tetto)

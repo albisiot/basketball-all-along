@@ -1715,11 +1715,9 @@ class Carriera:
             azioni.append("scegli")
         if self.puo_osservare(g):
             azioni.append("osserva")
-        if g.squadra is None and not g.ritirato and (self.fase == "svincolati" or (
-                self.fase in FASI_STAGIONE and sg.svincolati_aperti(self.lega))):
-            azioni.append("offri")
-        if g.squadra is None and not g.ritirato and self.fase == "completamento":
-            azioni.append("firma_minimo")
+        # solo gli svincolati: un giovane del prossimo draft non ha un club, ma non si può firmare
+        if vs.mercato_aperto(self) and vs.senza_club(self, g) == "svincolato":
+            azioni.append("firma_minimo" if self.fase == "completamento" else "offri")
         return azioni
 
     def azioni_tecnico(self, t):
