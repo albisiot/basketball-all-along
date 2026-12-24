@@ -524,6 +524,15 @@ tr[data-rosa], tr[data-giocatore], tr.toccabile { cursor: pointer; }
 .esito-proposta summary { padding: 10px 0; color: var(--tenue); font-size: 13px; font-weight: 700; cursor: pointer; }
 .club-voti { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-bottom: 8px; font-size: 13px; }
 
+/* DEC98: la proposta tua e i colloqui con gli altri club */
+.promessa-voto { margin: 10px 0 0; padding: 10px 12px; border-radius: 10px; background: var(--carta2); }
+.opzione-lega, .riga-colloquio { padding: 10px 0; border-bottom: 1px solid var(--bordo); }
+.opzione-lega:last-child, .riga-colloquio:last-child { border-bottom: 0; }
+.opzione-lega p, .riga-colloquio p { margin: 0 0 4px; }
+.testa-colloquio { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+.testa-colloquio > b { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.testa-colloquio > .etichetta { flex: none; }
+
 /* scambi */
 .voce.scelta { background: var(--accento-tenue); }
 button.voce[disabled] { opacity: 0.5; cursor: default; }

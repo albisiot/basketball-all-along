@@ -2711,17 +2711,63 @@ def apri_riunione(lega):
     return st.riunione
 
 
+def riunione_aperta(lega):
+    r = apri_riunione(lega)
+    if r.votata:
+        raise ValueError("La lega ha già votato")
+    return r
+
+
+def presentabili(lega):
+    """LEG230: tema → i valori che l'utente può proporre quest'estate; nessuno se ha già presentato la sua."""
+    r = apri_riunione(lega)
+    if any(p.utente for p in r.proposte):
+        return {}
+    return ru.presentabili(lega.regole, r.squadre, r.stagione, lega.riunioni, r)
+
+
+def presenta_proposta(lega, tema, opzione):
+    """LEG230: la proposta dell'utente (opzione: il posto del valore tra quelli possibili per il tema). Il caso viene dal
+    seme, dal tema e dal valore: riprovare non cambia i voti."""
+    r = riunione_aperta(lega)
+    if any(p.utente for p in r.proposte):
+        raise ValueError("Hai già presentato la tua proposta")
+    valori = presentabili(lega).get(tema, [])
+    if isinstance(opzione, bool) or not isinstance(opzione, int) or not 0 <= opzione < len(valori):
+        raise ValueError("Questa proposta non si può presentare")
+    dopo = valori[opzione]
+    prima = ru.di_oggi(lega.regole, r.squadre)[tema]
+    return ru.presenta(r, tema, prima, dopo, votanti(lega), caso_estate(lega, f"riunione|{tema}|{dopo}"),
+                       lega.utente.numero)
+
+
+def convinci_club(lega, tema, numero, verso, voto=False, amici=()):
+    """LEG231: un colloquio dell'utente con un club (amici: quelli con cui ha fatto uno scambio in stagione). Il caso viene
+    dal seme e dal club: riprovare dà la stessa risposta."""
+    r = riunione_aperta(lega)
+    p = r.su(tema)
+    if p is None:
+        raise ValueError("La lega non vota su questo")
+    if not isinstance(verso, bool) or not isinstance(voto, bool):
+        raise ValueError("Voto non valido")
+    if numero == lega.utente.numero or numero not in p.voti:
+        raise ValueError("Club non valido")
+    return ru.convinci(r, p, numero, verso, caso_estate(lega, f"colloquio|{numero}"), numero in amici, voto)
+
+
 def vota_riunione(lega, voti=None):
     """LEG215, LEG216: il voto dell'utente (tema → vero o falso, uno per ogni proposta), poi si contano i voti. Quello
     che passa vale dalla prossima stagione; le squadre nuove entrano la prossima estate."""
     st, cx, u = lega.stagione, lega.contesto, lega.utente
-    r = apri_riunione(lega)
-    if r.votata:
-        raise ValueError("La lega ha già votato")
+    r = riunione_aperta(lega)
     if u is not None:
         voti = voti if isinstance(voti, dict) else {}
         if set(voti) != {p.tema for p in r.proposte} or not all(isinstance(x, bool) for x in voti.values()):
             raise ValueError("Devi votare sì o no a ogni proposta")
+        for tema, voto in r.impegni.items():   # LEG230, LEG231
+            if voti[tema] is not voto:
+                raise ValueError(f"Su «{ru.titolo(r.su(tema))}» devi votare {'sì' if voto else 'no'}: "
+                                 + ("è la tua proposta" if r.su(tema).utente else "l'hai promesso"))
         for p in r.proposte:
             p.voti[u.numero] = voti[p.tema]
     for p in r.proposte:

@@ -2888,13 +2888,57 @@ def proposta_riunione(car, r, p):
     conviene, non_conviene = ru.ragioni(p)
     d = {"tema": p.tema, "nome": ru.NOMI[p.tema], "titolo": ru.titolo(p), "quando": ru.quando(p),
          "oggi": ru.testo_valore(p.tema, p.prima, r.squadre), "dopo": ru.testo_valore(p.tema, p.dopo, r.squadre),
-         "conviene": conviene, "non_conviene": non_conviene, "approvata": p.approvata}
+         "conviene": conviene, "non_conviene": non_conviene, "approvata": p.approvata, "tua": p.utente}
     if p.approvata is None:
-        d["orientamento"] = ru.orientamento(p, r.squadre)
+        posizioni = {k: ru.posizione(r, p, k) for k in p.giudizi}
+        d.update(orientamento=ru.orientamento(p, r.squadre), impegno=r.impegni.get(p.tema),
+                 posizioni={x: sum(y == x for y in posizioni.values()) for x in ("si", "incerto", "no")})
         return d
     si, no = ([club(car, k) for k, x in sorted(p.voti.items()) if x is voto] for voto in (True, False))
     d.update(favorevoli=len(si), contrari=len(no), si=si, no=no, tuo=p.voti.get(car.numero))
     return d
+
+
+def da_presentare(car, r):
+    """LEG230: le proposte che l'utente può presentare: per ogni tema la regola di oggi e i valori possibili, ognuno con a
+    chi conviene e a chi no."""
+    esito = []
+    prima = ru.di_oggi(car.lega.regole, r.squadre)
+    for tema, valori in sg.presentabili(car.lega).items():
+        opzioni = []
+        for x in valori:
+            p = ru.Proposta(tema, prima[tema], x)
+            conviene, non_conviene = ru.ragioni(p)
+            opzioni.append({"titolo": ru.titolo(p), "dopo": ru.testo_valore(tema, x, r.squadre), "conviene": conviene,
+                            "non_conviene": non_conviene, "quando": ru.quando(p)})
+        esito.append({"tema": tema, "nome": ru.NOMI[tema], "oggi": ru.testo_valore(tema, prima[tema], r.squadre),
+                      "opzioni": opzioni})
+    return esito
+
+
+def colloqui(car, tema):
+    """LEG231: i club della lega davanti a una proposta, prima del voto: che cosa ne dicono, quanto è facile convincere
+    chi non è d'accordo (con un colloquio o promettendo un voto) e com'è andata con chi l'utente ha già parlato."""
+    r = car.lega.stagione.riunione if car.fase == "riunione" else None
+    p = r.su(tema) if r is not None and not r.votata else None
+    if p is None:
+        raise ValueError("La lega non sta votando su questo")
+    amici, righe = car.amici(), []
+    for k in p.giudizi:
+        fatto, altra, amico = r.colloqui.get(k), ru.in_cambio(r, p, k), k in amici
+        d = {"club": club(car, k), "posizione": ru.posizione(r, p, k), "amico": amico, "colloquio": None,
+             "possibilita": ru.possibilita(ru.probabilita(p, k, amico)), "scambio": None}
+        if fatto is not None:
+            d["colloquio"] = {"esito": fatto.esito, "qui": fatto.tema == tema, "su": ru.titolo(r.su(fatto.tema))}
+        elif altra is not None:
+            d["scambio"] = {"titolo": ru.titolo(altra), "voto": altra.voti[k],
+                            "possibilita": ru.possibilita(ru.probabilita(p, k, amico, True))}
+        righe.append(d)
+    parole = [nome for _, nome in ru.POSSIBILITA]
+    righe.sort(key=lambda d: (("incerto", "no", "si").index(d["posizione"]), parole.index(d["possibilita"]),
+                              d["club"]["nome"]))
+    return {**proposta_riunione(car, r, p), "servono": ru.servono(r.squadre), "squadre": r.squadre, "club": righe,
+            "restano": ru.colloqui_massimi(r.squadre) - r.spesi}
 
 
 def regole_oggi(car):
@@ -2927,6 +2971,10 @@ def riunioni(car):
     return {"aperta": car.fase == "riunione", "regole": regole_oggi(car), "passate": passate,
             "oggi": None if r is None else {"stagione": r.stagione, "squadre": r.squadre,
                                             "servono": ru.servono(r.squadre), "votata": r.votata,
+                                            "da_presentare": [] if r.votata else da_presentare(car, r),
+                                            "presentata": any(p.utente for p in r.proposte),
+                                            "colloqui": {"massimi": ru.colloqui_massimi(r.squadre),
+                                                         "fatti": r.spesi},
                                             "proposte": [proposta_riunione(car, r, p) for p in r.proposte]}}
 
 
@@ -2962,7 +3010,7 @@ def espansione(car):
 
 
 LETTURE = {
-    "riunioni": riunioni, "espansione": espansione,
+    "riunioni": riunioni, "colloqui": colloqui, "espansione": espansione,
     "rosa": rosa, "scheda": scheda, "tecnico": tecnico, "classifica": classifica, "calendario": calendario,
     "final_eight": final_eight, "playoff": playoff, "partita": partita, "serie": serie, "leader": leader,
     "premi": premi, "elenco": elenco, "anteprima_scambio": anteprima_scambio, "storia": storia, "notizie": notizie,

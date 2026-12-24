@@ -1,11 +1,13 @@
-"""Dopo la fase 13: le riunioni di lega (DEC93; LEG214-LEG216). Ogni estate i club votano 2 o 3 proposte per cambiare le
-regole della carriera: lotteria, incontri, playoff, tetto ingaggi, squadre nuove.
+"""Dopo la fase 13: le riunioni di lega (DEC93, DEC98; LEG214-LEG216, LEG230, LEG231). Ogni estate i club votano 2 o 3
+proposte per cambiare le regole della carriera: lotteria, incontri, playoff, tetto ingaggi, squadre nuove.
 
 - Proposte (LEG214): i temi si estraggono, quelli votati da poco più di rado; ognuna sposta una regola di un passo.
 - Voti (LEG215): un voto a club, servono i due terzi. Ogni club del computer guarda il suo interesse (classifica, monte,
   cassa, età, panchina), più quello che si dice della proposta nella lega e un po' di testa sua.
 - Quando valgono (LEG216): dalla stagione che sta per cominciare; il tetto dall'estate dopo, quando si ricalcola; le
   squadre nuove entrano l'estate dopo, con il draft di espansione (espansione.py).
+- L'utente (DEC98) può presentare una proposta sua (LEG230) e parlare con qualche club per fargli cambiare voto, anche
+  promettendo il suo su un'altra proposta (LEG231).
 
 Il modulo lavora su numeri: i dati dei club li raccoglie stagione.py, che applica anche quello che è stato approvato."""
 import math
@@ -48,18 +50,30 @@ VENTO_BASE, VENTO_DEVIAZIONE = -0.3, 0.45
 TESTA_SUA = 0.45                       # deviazione del giudizio di ogni club
 # come si annuncia il voto prima di votare: voti in più o in meno di quelli che servono
 VERSO_SI, VERSO_NO = 2, -4
+# LEG231: convincere un club
+CLUB_A_COLLOQUIO = 6                   # un colloquio ogni 6 club, per eccesso
+INCERTO = 0.25                         # un giudizio più vicino a zero: il club si dice incerto
+P_COLLOQUIO = (0.60, 0.60)             # probabilità: di partenza, e meno per ogni punto di giudizio contrario
+P_SCAMBIO, P_VOTO = 0.15, 0.25         # in più: uno scambio di giocatori in stagione, il voto promesso
+P_LIMITI = (0.05, 0.90)
+A_CUORE = 0.25                         # il giudizio da cui un tema gli sta a cuore, e vale un voto in cambio
+POSSIBILITA = ((0.60, "buone possibilità"), (0.35, "può darsi"), (0.0, "difficile"))
+GIA_CON_TE, CONVINTO, FERMO = "già con te", "convinto", "fermo"
 
 
 @dataclass
 class Proposta:
     """prima e dopo: la regola di oggi e quella proposta (lotteria: il formato; incontri: 2, 3 o 4; playoff: (squadre,
-    play-in); tetto: il margine; espansione: 0 e quante squadre nuove). voti: numero del club → vero o falso."""
+    play-in); tetto: il margine; espansione: 0 e quante squadre nuove). voti: numero del club → vero o falso; giudizi:
+    quanto ne è convinto (sopra zero sì), finché non si vota. utente: l'ha presentata lui (LEG230)."""
     tema: str
     prima: object
     dopo: object
     vento: float = 0.0
     voti: dict = field(default_factory=dict)
     approvata: bool | None = None
+    giudizi: dict = field(default_factory=dict)
+    utente: bool = False
 
     @property
     def favorevoli(self):
@@ -68,14 +82,34 @@ class Proposta:
 
 @dataclass
 class Riunione:
-    """La riunione dell'estate che chiude la stagione."""
+    """La riunione dell'estate che chiude la stagione. colloqui: club → Colloquio dell'utente; impegni: tema → il voto
+    che l'utente deve dare, perché l'ha promesso o perché la proposta è sua (LEG230, LEG231)."""
     stagione: int
     squadre: int                           # club che votano
     proposte: list = field(default_factory=list)
+    colloqui: dict = field(default_factory=dict)
+    impegni: dict = field(default_factory=dict)
 
     @property
     def votata(self):
         return all(p.approvata is not None for p in self.proposte)
+
+    @property
+    def spesi(self):
+        """LEG231: i colloqui che contano: con chi era già d'accordo non se ne consuma uno."""
+        return sum(k.esito != GIA_CON_TE for k in self.colloqui.values())
+
+    def su(self, tema):
+        """La proposta di quest'estate su quel tema, o None."""
+        return next((p for p in self.proposte if p.tema == tema), None)
+
+
+class Colloquio(NamedTuple):
+    """LEG231: con chi l'utente ha parlato, di che cosa e com'è andata."""
+    tema: str
+    verso: bool           # il voto che gli ha chiesto
+    esito: str            # già con te, convinto o fermo
+    in_cambio: str | None = None   # il tema su cui l'utente ha promesso il suo voto
 
 
 class Votante(NamedTuple):
@@ -134,9 +168,7 @@ def peso(tema, stagione, riunioni):
 def proposte(regole, squadre, stagione, riunioni, rnd):
     """LEG214: le proposte di quest'estate, senza i voti."""
     valori = possibili(regole, squadre, stagione, riunioni)
-    prima = {LOTTERIA: regole.lotteria, INCONTRI: regole.gironi, TETTO: regole.margine, ESPANSIONE: 0}
-    f = cal.formato(squadre, regole.playoff, regole.play_in)
-    prima[PLAYOFF] = (f.squadre_playoff, f.con_play_in)
+    prima = di_oggi(regole, squadre)
     esito = []
     for _ in range(min(rnd.choice(QUANTE), len(valori))):
         temi = list(valori)
@@ -187,12 +219,13 @@ def vota(proposte, votanti, squadre, rnd, utente=None):
         for v in votanti:
             giudizio = interesse(p, v, squadre) + p.vento + rnd.gauss(0, TESTA_SUA)
             if v.numero != utente:
-                p.voti[v.numero] = giudizio > 0
+                p.voti[v.numero], p.giudizi[v.numero] = giudizio > 0, giudizio
 
 
 def conta(p, squadre):
     """LEG215: chiude il voto: approvata con i due terzi dei club."""
     p.approvata = p.favorevoli >= servono(squadre)
+    p.giudizi = {}
     return p.approvata
 
 
@@ -200,6 +233,95 @@ def orientamento(p, squadre):
     """Quello che si dice prima del voto dell'utente: «si», «no» o «bilico»."""
     margine = p.favorevoli - servono(squadre)
     return "si" if margine >= VERSO_SI else "no" if margine <= VERSO_NO else "bilico"
+
+
+# ---------------------------------------------------------------- l'utente propone e convince (DEC98)
+
+def presentabili(regole, squadre, stagione, riunioni, oggi):
+    """LEG230: tema → i valori che l'utente può proporre, con i limiti di LEG214: niente su cui la lega vota già, che ha
+    cambiato l'estate prima o che lui ha già proposto l'estate prima."""
+    scorse = [p for r in riunioni if r.stagione == stagione - 1 for p in r.proposte]
+    fermi = {p.tema for p in oggi.proposte} | {p.tema for p in scorse if p.approvata or p.utente}
+    return {k: v for k, v in possibili(regole, squadre, stagione, riunioni).items() if k not in fermi}
+
+
+def di_oggi(regole, squadre):
+    """Tema → la regola di oggi, come «prima» di una proposta."""
+    f = cal.formato(squadre, regole.playoff, regole.play_in)
+    return {LOTTERIA: regole.lotteria, INCONTRI: regole.gironi, PLAYOFF: (f.squadre_playoff, f.con_play_in),
+            TETTO: regole.margine, ESPANSIONE: 0}
+
+
+def presenta(r, tema, prima, dopo, votanti, rnd, utente):
+    """LEG230: la proposta dell'utente, una a estate; gli altri decidono subito, come per le altre (LEG215), e il suo
+    voto è sì."""
+    p = Proposta(tema=tema, prima=prima, dopo=dopo, vento=rnd.gauss(VENTO.get(tema, VENTO_BASE), VENTO_DEVIAZIONE),
+                 utente=True)
+    vota([p], votanti, r.squadre, rnd, utente)
+    r.proposte.append(p)
+    r.impegni[tema] = True
+    return p
+
+
+def colloqui_massimi(squadre):
+    """LEG231: con quanti club l'utente può parlare in un'estate, senza contare chi era già d'accordo."""
+    return math.ceil(squadre / CLUB_A_COLLOQUIO)
+
+
+def posizione(r, p, club):
+    """LEG231: quello che un club dice prima del voto: «si», «no» o «incerto». Chi ha parlato con l'utente di questa
+    proposta è sicuro."""
+    k = r.colloqui.get(club)
+    if abs(p.giudizi[club]) < INCERTO and not (k is not None and k.tema == p.tema):
+        return "incerto"
+    return "si" if p.voti[club] else "no"
+
+
+def in_cambio(r, p, club):
+    """LEG231: la proposta su cui il club vorrebbe il voto dell'utente: quella che gli sta più a cuore tra le altre su cui
+    l'utente non si è già impegnato. None se non ce n'è."""
+    altre = [x for x in r.proposte if x is not p and x.tema not in r.impegni and abs(x.giudizi[club]) >= A_CUORE]
+    return max(altre, key=lambda x: abs(x.giudizi[club]), default=None)
+
+
+def probabilita(p, club, amico=False, voto=False):
+    """LEG231: quanto è probabile che un club contrario cambi idea: meno se è lontano, di più se quest'anno ha fatto uno
+    scambio con l'utente e se in cambio ha il suo voto."""
+    base, distanza = P_COLLOQUIO
+    esito = base - distanza * abs(p.giudizi[club]) + P_SCAMBIO * amico + P_VOTO * voto
+    return max(P_LIMITI[0], min(P_LIMITI[1], esito))
+
+
+def possibilita(x):
+    """La probabilità a parole."""
+    return next(nome for soglia, nome in POSSIBILITA if x >= soglia)
+
+
+def convinci(r, p, club, verso, rnd, amico=False, voto=False):
+    """LEG231: l'utente parla con un club della proposta p e gli chiede di votare «verso»; con voto promette il suo su
+    un'altra (in_cambio), e la promessa vale solo se il club cambia idea."""
+    if r.spesi >= colloqui_massimi(r.squadre):
+        raise ValueError("Non c'è più tempo per altri colloqui")
+    if club in r.colloqui:
+        raise ValueError("Con questo club hai già parlato")
+    if posizione(r, p, club) == ("si" if verso else "no"):
+        raise ValueError("Questo club è già d'accordo con te")
+    if r.impegni.get(p.tema, verso) is not verso:
+        raise ValueError(f"Su questa proposta voti {'sì' if r.impegni[p.tema] else 'no'}: non puoi chiedere il contrario")
+    altra = in_cambio(r, p, club) if voto else None
+    if voto and altra is None:
+        raise ValueError("Non c'è un voto che gli interessi in cambio")
+    riuscito = rnd.random() < probabilita(p, club, amico, voto)
+    if p.voti[club] is verso:
+        esito, altra = GIA_CON_TE, None
+    elif riuscito:
+        esito, p.voti[club] = CONVINTO, verso
+        if altra is not None:
+            r.impegni[altra.tema] = altra.voti[club]
+    else:
+        esito, altra = FERMO, None
+    r.colloqui[club] = Colloquio(p.tema, verso, esito, altra.tema if altra is not None else None)
+    return r.colloqui[club]
 
 
 def riforma(p):

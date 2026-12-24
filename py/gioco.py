@@ -503,13 +503,39 @@ class Carriera:
         sg.apri_riunione(self.lega)
         self.fase = "riunione"
 
+    def presenta(self, tema, opzione):
+        """LEG230: la proposta dell'utente (opzione: il posto tra quelle elencate per il tema)."""
+        self.in_fase("riunione")
+        p = sg.presenta_proposta(self.lega, tema, opzione)
+        self.notizia(f"Riunione di lega: presenti la proposta «{ru.titolo(p)}».", "utente")
+
+    def convinci(self, tema, club, verso, voto=False):
+        """LEG231: un colloquio con un club su una proposta; voto = in cambio gli prometti il tuo su un'altra."""
+        self.in_fase("riunione")
+        k = sg.convinci_club(self.lega, tema, club, verso, voto, self.amici())
+        chi, r = self.nome(club), self.lega.stagione.riunione
+        si = "sì" if verso else "no"
+        testo = {ru.CONVINTO: f"{chi} cambia idea e voterà {si}.", ru.FERMO: f"{chi} resta della sua idea.",
+                 ru.GIA_CON_TE: f"{chi} era già con te: voterà {si}."}[k.esito]
+        if k.in_cambio is not None:
+            testo += f" In cambio voterai {'sì' if r.impegni[k.in_cambio] else 'no'} a «{ru.titolo(r.su(k.in_cambio))}»."
+        elif voto and k.esito != ru.FERMO:
+            testo += " Non ti chiede niente in cambio."
+        return {"colloquio": {"esito": k.esito, "testo": testo}}
+
+    def amici(self):
+        """LEG231: i club con cui l'utente ha fatto uno scambio di giocatori in questa stagione."""
+        return {x for m in self.movimenti if m[0] == self.stagione and m[2] == "scambio" and self.numero in m[4:6]
+                for x in m[4:6]} - {self.numero, None}
+
     def vota(self, voti=None):
         """LEG215: il voto del club su ogni proposta (tema → vero o falso); poi si sa che cosa è passato."""
         self.in_fase("riunione")
         r = sg.vota_riunione(self.lega, voti)
         for p in r.proposte:
-            esito = (f"passa «{ru.titolo(p)}» con {p.favorevoli} sì su {r.squadre}. {ru.quando(p)}" if p.approvata else
-                     f"non passa «{ru.titolo(p)}»: {p.favorevoli} sì, ne servivano {ru.servono(r.squadre)}.")
+            nome = f"{'la tua proposta ' if p.utente else ''}«{ru.titolo(p)}»"
+            esito = (f"passa {nome} con {p.favorevoli} sì su {r.squadre}. {ru.quando(p)}" if p.approvata else
+                     f"non passa {nome}: {p.favorevoli} sì, ne servivano {ru.servono(r.squadre)}.")
             self.notizia(f"Riunione di lega: {esito}", "lega")
 
     def chiudi_riunione(self):
@@ -1897,6 +1923,12 @@ class Carriera:
             cx.con_riunioni, cx.riforme = True, {}
             cx.passo = sg.NOMI_PASSI.index(PASSI_PRIMA[cx.passo])
             self.lega.riunioni = []
+        for r in self.lega.riunioni:   # DEC98: nelle riunioni di prima si sa solo chi vota che cosa
+            for nome in ("colloqui", "impegni"):
+                r.__dict__.setdefault(nome, {})
+            for p in r.proposte:
+                if "giudizi" not in p.__dict__:
+                    p.giudizi = {k: 0.5 if x else -0.5 for k, x in p.voti.items()} if p.approvata is None else {}
         # salvataggi del blocco 1 della fase 10
         for nome, vuoto in (("carriere", {}), ("infortuni", {}), ("movimenti", []), ("albo", {}), ("hall", []),
                             ("valutati", set()), ("maglie", {}), ("valori", {}), ("presentato", None)):
@@ -2050,7 +2082,8 @@ AZIONI = {
     "scegli_tecnico", "rinnova_contratto", "tieni_tecnico", "scegli_staff", "conferma_staff",
     "avvia_draft", "avanza_draft", "scegli_giocatore", "scelta_automatica", "completa_draft", "osserva",
     "proteggi", "chiudi_espansione", "estrai_lotteria", "convoca_summer", "gioca_summer", "chiudi_summer", "vota",
-    "chiudi_riunione", "mandato", "gioca", "gioca_final_eight", "continua_meta", "gioca_playoff", "priorita",
+    "presenta", "convinci", "chiudi_riunione", "mandato", "gioca", "gioca_final_eight", "continua_meta",
+    "gioca_playoff", "priorita",
     "scegli_rotazione", "togli_rotazione", "scegli_schemi", "studia_schema", "scegli_gerarchie", "piano_avversario",
     "scegli_situazioni", "discorso", "prometti", "conferenza", "rispondi", "scegli_intensita", "assegna_piano",
     "togli_piano", "piani_automatici", "continua", "nuovo_club",

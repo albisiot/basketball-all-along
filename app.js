@@ -1771,6 +1771,7 @@ function cartaInvitatiSummer() {
 
 // ---------------- DEC93: riunioni di lega
 // Le proposte dell'estate: un sì o un no a ciascuna, poi si contano i voti. La scelta resta nella pagina finché non voti.
+// DEC98: prima del voto puoi presentare una proposta tua e parlare con qualche club per fargli cambiare idea.
 let sceltaVoti = null;   // {chiave, voti: {tema: vero o falso}}
 const CLIMA = { si: ["verde", "verso il sì"], no: ["rossa", "verso il no"], bilico: ["gialla", "in bilico"] };
 
@@ -1781,21 +1782,28 @@ const bottoneVoto = (tema, voto) => {
 
 const cambioRegola = (p) => `<p class="cambio-regola"><span><small>Oggi</small>${esc(p.oggi)}</span><span class="freccia" aria-hidden="true">→</span><span><small>Proposta</small><b>${esc(p.dopo)}</b></span></p>`;
 
+const siNo = (voto) => (voto ? "sì" : "no");
+const testoPosizioni = (p) => `Gli altri club dicono: <b>${p.posizioni.si}</b> sì, <b>${p.posizioni.incerto}</b> ${p.posizioni.incerto === 1 ? "incerto" : "incerti"}, <b>${p.posizioni.no}</b> no.`;
+const testoColloqui = (restano) => (restano ? `Ti ${restano === 1 ? "resta" : "restano"} <b>${restano}</b> ${restano === 1 ? "colloquio" : "colloqui"} per far cambiare idea agli altri club.` : "Hai finito i colloqui di quest'estate.");
+
 function cartaRiforma(p) {
   const [colore, testo] = CLIMA[p.orientamento];
   return `<div class="carta proposta-lega"><h3>${esc(p.titolo)}</h3>
-    <div class="etichette"><span class="etichetta ${colore}">${testo}</span></div>
+    <div class="etichette"><span class="etichetta ${colore}">${testo}</span>${p.tua ? '<span class="etichetta">la tua proposta</span>' : ""}</div>
     ${cambioRegola(p)}
     <p class="piccolo"><b>Chi ci guadagna:</b> ${esc(p.conviene)}.</p>
     <p class="piccolo"><b>Chi ci perde:</b> ${esc(p.non_conviene)}.</p>
     <p class="tenue piccolo">${esc(p.quando)}</p>
-    <div class="bottoni" data-voti="${esc(p.tema)}">${bottoneVoto(p.tema, true)}${bottoneVoto(p.tema, false)}</div></div>`;
+    <p class="piccolo">${testoPosizioni(p)}</p>
+    ${p.impegno == null ? `<div class="bottoni" data-voti="${esc(p.tema)}">${bottoneVoto(p.tema, true)}${bottoneVoto(p.tema, false)}</div>`
+    : `<p class="promessa-voto">${p.tua ? "Voti <b>sì</b>: è la tua proposta." : `Voti <b>${siNo(p.impegno)}</b>: l'hai promesso.`}</p>`}
+    <div class="bottoni"><button class="bottone secondario" data-azione="riunione-club" data-tema="${esc(p.tema)}">Parla con gli altri club</button></div></div>`;
 }
 
 // Com'è andato il voto: i club si vedono aprendo l'elenco
 function esitoProposta(p, aperta = false) {
   const club = (xs) => (xs.length ? xs.map((c) => `<span class="club-riga">${mini(c)}<span>${esc(c.nome)}</span></span>`).join("") : '<span class="tenue">nessuno</span>');
-  return `<div class="esito-proposta"><p><b>${esc(p.titolo)}</b> <span class="etichetta ${p.approvata ? "verde" : "rossa"}">${p.approvata ? "approvata" : "respinta"}</span></p>
+  return `<div class="esito-proposta"><p><b>${esc(p.titolo)}</b> <span class="etichetta ${p.approvata ? "verde" : "rossa"}">${p.approvata ? "approvata" : "respinta"}</span>${p.tua ? ' <span class="etichetta">la tua proposta</span>' : ""}</p>
     <p class="piccolo">${esc(p.oggi)} → ${esc(p.dopo)}</p>
     <p class="piccolo">${p.favorevoli} sì e ${p.contrari} no${p.tuo == null ? "" : ` · tu hai votato ${p.tuo ? "sì" : "no"}`}.${p.approvata && aperta ? ` ${esc(p.quando)}` : ""}</p>
     <details><summary>Chi ha votato sì e chi no</summary><p class="piccolo"><b>Sì</b></p><div class="club-voti">${club(p.si)}</div>
@@ -1815,10 +1823,15 @@ async function ufficioRiunione() {
   }
   const chiave = `${attiva}|${stato.stagione}`;
   if (!sceltaVoti || sceltaVoti.chiave !== chiave) sceltaVoti = { chiave, voti: {} };
+  for (const p of r.proposte) if (p.impegno != null) sceltaVoti.voti[p.tema] = p.impegno;
   return `<div class="carta in-evidenza"><h2>Riunione di lega</h2>
       <p>I club votano ${r.proposte.length} proposte per cambiare le regole. Ogni club ha un voto: per approvarne una servono ${r.servono} sì su ${r.squadre}.</p>
-      <p class="tenue piccolo">Gli altri hanno già deciso, guardando al loro interesse: l'etichetta dice che aria tira. Quando il voto è in bilico il tuo può bastare.</p></div>
+      <p class="tenue piccolo">Gli altri hanno già deciso, guardando al loro interesse: l'etichetta dice che aria tira. Quando il voto è in bilico il tuo può bastare.</p>
+      <p class="piccolo">${testoColloqui(r.colloqui.massimi - r.colloqui.fatti)}</p></div>
     ${r.proposte.map(cartaRiforma).join("")}
+    ${r.presentata ? "" : `<div class="carta"><h3>La tua proposta</h3>${r.da_presentare.length ? `<p class="piccolo">Puoi presentarne una a estate, su un tema che la lega non sta già votando.</p>
+      <div class="bottoni"><button class="bottone secondario" data-azione="riunione-presenta">Presenta una proposta</button></div>`
+    : '<p class="tenue piccolo">Quest\'estate non c\'è un altro tema da proporre: sono già in discussione o sono stati decisi da poco.</p>'}</div>`}
     <div class="carta"><div class="bottoni"><button class="bottone" data-azione="riunione-vota">Conferma i voti</button></div></div>${cartaRegoleLega(d)}`;
 }
 
@@ -1828,8 +1841,85 @@ function scegliVoto(el) {
   document.querySelector(`[data-voti="${CSS.escape(tema)}"]`).innerHTML = bottoneVoto(tema, true) + bottoneVoto(tema, false);
 }
 
+// La proposta tua: ogni tema con i valori possibili e a chi convengono
+async function apriPresenta() {
+  try {
+    const { oggi: r } = await chiama("riunioni");
+    apriFoglio(`<h2>Presenta una proposta</h2>
+      <p class="tenue piccolo">Una sola a estate, e dopo non si ritira. Gli altri club decidono subito, guardando al loro interesse; il tuo voto è sì.</p>
+      ${r.da_presentare.map((t) => `<div class="carta"><h3>${esc(t.nome)}</h3><p class="tenue piccolo">Oggi: ${esc(t.oggi)}.</p>
+        ${t.opzioni.map((o, i) => `<div class="opzione-lega"><p><b>${esc(maiuscola(o.dopo))}</b></p>
+          <p class="piccolo"><b>Chi ci guadagna:</b> ${esc(o.conviene)}.</p><p class="piccolo"><b>Chi ci perde:</b> ${esc(o.non_conviene)}.</p>
+          <div class="bottoni"><button class="bottone secondario piccolo" data-azione="riunione-proponi" data-tema="${esc(t.tema)}" data-opzione="${i}" data-titolo="${esc(o.titolo)}" data-dopo="${esc(o.dopo)}">Presentala</button></div></div>`).join("")}</div>`).join("")}`);
+  } catch (e) { avviso(e.message); }
+}
+
+async function presentaProposta(el) {
+  const { tema, opzione, titolo, dopo } = el.dataset;
+  if (!(await conferma({ titolo: "Presentare questa proposta?", testo: `${titolo}: ${dopo}. È una sola a estate e non si ritira.`, si: "Presentala" }))) return;
+  if (await azione("presenta", { tema, opzione: Number(opzione) }, "I club la leggono…")) avviso("Proposta presentata: guarda che aria tira", true);
+}
+
+// I club davanti a una proposta: chiedi un sì o un no, parlando o promettendo il tuo voto su un'altra
+let colloquio = null;   // {tema, verso, dati}
+const POSIZIONI = { si: ["verde", "dice sì"], no: ["rossa", "dice no"], incerto: ["gialla", "incerto"] };
+const ESITI_COLLOQUIO = { convinto: "Ha cambiato idea", fermo: "Resta della sua idea", "già con te": "Era già con te" };
+
+async function apriColloqui(tema) {
+  try {
+    const dati = await chiama("colloqui", { tema });
+    colloquio = { tema, dati, verso: dati.impegno ?? (sceltaVoti && sceltaVoti.voti[tema]) ?? true };
+    apriFoglio(`<h2>Parla con gli altri club</h2><div id="colloqui">${htmlColloqui()}</div>`);
+  } catch (e) { avviso(e.message); }
+}
+
+function rigaColloquio(x) {
+  const [colore, testo] = POSIZIONI[x.posizione], k = x.colloquio, d = colloquio.dati;
+  const n = x.club.numero, parla = !k && d.restano > 0;
+  const dett = k ? (k.qui ? ESITI_COLLOQUIO[k.esito] : `Gli hai già parlato di «${esc(k.su)}»`)
+    : `Se gli parli: ${esc(x.possibilita)}${x.amico ? ", avete fatto uno scambio quest'anno" : ""}`;
+  return `<div class="riga-colloquio"><div class="testa-colloquio">${mini(x.club)}<b>${esc(x.club.nome)}</b><span class="etichetta ${colore}">${testo}</span></div>
+    <p class="tenue piccolo">${dett}.</p>
+    ${parla && x.scambio ? `<p class="tenue piccolo">Se prometti ${siNo(x.scambio.voto)} a «${esc(x.scambio.titolo)}»: ${esc(x.scambio.possibilita)}.</p>` : ""}
+    ${parla ? `<div class="bottoni"><button class="bottone secondario piccolo" data-azione="colloquio-parla" data-club="${n}">Parlagli</button>
+      ${x.scambio ? `<button class="bottone secondario piccolo" data-azione="colloquio-parla" data-club="${n}" data-voto="1">Prometti il voto</button>` : ""}</div>` : ""}</div>`;
+}
+
+function htmlColloqui() {
+  const { dati: d, verso } = colloquio, vuole = verso ? "si" : "no";
+  const sentito = (x) => !!(x.colloquio && x.colloquio.qui);   // in cima: si vede subito com'è andata
+  const daSentire = [...d.club.filter(sentito), ...d.club.filter((x) => !sentito(x) && x.posizione !== vuole)];
+  const conTe = d.club.filter((x) => !sentito(x) && x.posizione === vuole);
+  const scelta = (v) => `<button class="bottone voto ${verso === v ? "" : "secondario"}" data-azione="colloquio-verso" data-voto="${siNo(v)}" aria-pressed="${verso === v}">Chiedi un ${siNo(v)}</button>`;
+  return `<div class="carta"><h3>${esc(d.titolo)}</h3><p class="piccolo">${esc(d.oggi)} → <b>${esc(d.dopo)}</b></p>
+      <p class="piccolo">${testoPosizioni(d)} Per approvarla servono ${d.servono} sì su ${d.squadre}, contando il tuo voto.</p>
+      ${d.impegno == null ? `<div class="bottoni">${scelta(true)}${scelta(false)}</div>` : `<p class="piccolo">Chiedi un <b>${siNo(d.impegno)}</b>, come il voto che devi dare.</p>`}</div>
+    <div class="carta"><p class="piccolo">${testoColloqui(d.restano)}</p>
+      <p class="tenue piccolo">Con ogni club parli una volta sola. Se era già con te il colloquio non si consuma. Se prometti un voto e lui accetta, poi devi mantenerlo.</p></div>
+    <div class="carta"><h3>Da convincere</h3>${daSentire.length ? aPezzi(daSentire.map(rigaColloquio), 8) : '<p class="tenue piccolo">Sono tutti d\'accordo con te.</p>'}</div>
+    ${conTe.length ? `<div class="carta"><h3>Già d'accordo con te</h3><div class="club-voti">${conTe.map((x) => `<span class="club-riga">${mini(x.club)}<span>${esc(x.club.nome)}</span></span>`).join("")}</div></div>` : ""}`;
+}
+
+function ridisegnaColloqui() {
+  const box = $("#colloqui");
+  if (!box || !colloquio) return;
+  const tutti = box.querySelector(".altri:not([hidden])");   // «Mostra altri» già aperto: resta aperto
+  box.innerHTML = htmlColloqui();
+  if (tutti) box.querySelectorAll(".mostra-altri").forEach((x) => x.click());
+}
+
+async function parlaClub(el) {
+  try {
+    stato = await chiama("convinci", { tema: colloquio.tema, club: Number(el.dataset.club), verso: colloquio.verso, voto: !!el.dataset.voto });
+    colloquio.dati = await chiama("colloqui", { tema: colloquio.tema });
+    disegna();
+    avviso(stato.colloquio.testo, stato.colloquio.esito !== "fermo");
+  } catch (e) { avviso(e.message); }
+  ridisegnaColloqui();
+}
+
 async function votaRiunione() {
-  const mancano = document.querySelectorAll("[data-voti]").length - Object.keys(sceltaVoti.voti).length;
+  const mancano = [...document.querySelectorAll("[data-voti]")].filter((x) => sceltaVoti.voti[x.dataset.voti] == null).length;
   if (mancano) return avviso(mancano === 1 ? "Manca il voto a una proposta" : `Mancano i voti a ${mancano} proposte`);
   if (await azione("vota", { voti: sceltaVoti.voti }, "La lega conta i voti…")) window.scrollTo(0, 0);
 }
@@ -4801,6 +4891,11 @@ const AZIONI_PAGINA = {
   "summer-chiudi": () => azione("chiudi_summer", {}, "I club si riuniscono…"),
   "riunione-scegli": scegliVoto,
   "riunione-vota": votaRiunione,
+  "riunione-presenta": apriPresenta,
+  "riunione-proponi": presentaProposta,
+  "riunione-club": (el) => apriColloqui(el.dataset.tema),
+  "colloquio-verso": (el) => { colloquio.verso = el.dataset.voto === "sì"; ridisegnaColloqui(); },
+  "colloquio-parla": parlaClub,
   "riunione-chiudi": () => azione("chiudi_riunione", {}, "Si apre il mercato degli scambi…"),
   "espansione-tocca": toccaProtetto,
   "espansione-conferma": confermaProtetti,
