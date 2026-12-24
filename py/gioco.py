@@ -9,7 +9,8 @@ lunghi (giornate, turni della Final Eight, gare dei playoff, scelte del draft) e
 
 Fasi della carriera, in ordine: tecnico_iniziale, staff_iniziale, draft_iniziale; poi a ogni stagione prestagione,
 stagione (girone d'andata), final_eight, meta, stagione (girone di ritorno), playoff, fine_stagione (o esonerato e
-fine_carriera), tecnico, rinnovi, lotteria, draft, scambi, svincolati, completamento.
+fine_carriera), tecnico, rinnovi, espansione (solo quando entrano squadre nuove), lotteria, draft, summer, riunione,
+scambi, svincolati, completamento.
 
 Le letture dell'app stanno in viste.py (fase 10, blocco 2) e non cambiano la carriera (DEC32). La Carriera tiene anche
 quello che il motore non conserva: le statistiche delle stagioni passate di ogni giocatore, i suoi infortuni, i
@@ -38,10 +39,12 @@ import contratti as ct
 import costanti as c
 import direttore as dr
 import draft
+import espansione as es
 import inventati as inv
 import lega as lg
 import mercato as mc
 import presidente as pd
+import riunioni as ru
 import scambi as sc
 import schemi as sk
 import spogliatoio as sp
@@ -68,7 +71,8 @@ FASI = {
     "prestagione": "Pre-stagione", "stagione": "Regular season", "final_eight": "Final Eight",
     "meta": "Metà stagione", "playoff": "Playoff", "fine_stagione": "Fine stagione", "esonerato": "Esonero",
     "fine_carriera": "Fine carriera", "tecnico": "Tecnico e staff", "rinnovi": "Rinnovi", "lotteria": "Lotteria",
-    "draft": "Draft", "summer": "Summer League", "scambi": "Scambi", "svincolati": "Svincolati", "completamento": "Completamento",
+    "espansione": "Draft di espansione", "draft": "Draft", "summer": "Summer League", "riunione": "Riunione di lega",
+    "scambi": "Scambi", "svincolati": "Svincolati", "completamento": "Completamento",
 }
 FASI_STAGIONE = ("prestagione", "stagione", "final_eight", "meta", "playoff")
 FASI_TAGLI = ("rinnovi", "lotteria", "draft", "scambi", "svincolati", "completamento")
@@ -93,6 +97,7 @@ COLORI_CLUB = {
     "Stambecchi": ("#166534", "#fef9c3"), "Tifoni": ("#7e22ce", "#e9d5ff"), "Vichinghi": ("#991b1b", "#fde68a"),
 }
 assert set(COLORI_CLUB) == set(c.NOMI_CLUB)
+COLORI_ALTRI = ("#334155", "#f8fafc")   # di un club con un nome che non è tra i 30
 
 
 class Sessione:
@@ -230,7 +235,7 @@ class Carriera:
         lega = lg.crea(regole, dati, seme, utente=posizione)
         u = lega.utente
         # i colori vanno con il club: quelli del nome estratto, anche se l'utente lo cambia
-        tavolozza = {s.numero: list(COLORI_CLUB.get(s.nome, ("#334155", "#f8fafc"))) for s in lega.squadre}
+        tavolozza = {s.numero: list(COLORI_CLUB.get(s.nome, COLORI_ALTRI)) for s in lega.squadre}
         rinomina(lega, u, nome, nomi)
         if colori is not None:
             tavolozza[u.numero] = list(colori)
@@ -443,8 +448,9 @@ class Carriera:
         if L.regole.motore:
             sg.apri_summer(L)
             self.fase = "summer"
-        else:   # senza partite non c'è niente da scegliere
-            self.apri_scambi()
+        else:   # senza partite non c'è niente da scegliere: si danno solo i premi
+            self.apri_riunione()
+            self.notizie_summer()
 
     # ------------------------------------------------------------ Summer League (DEC86, DEC87)
 
@@ -478,19 +484,70 @@ class Carriera:
             self.notizie_summer()
 
     def chiudi_summer(self):
-        """Finita la Summer League si apre la finestra estiva degli scambi."""
+        """Finita la Summer League i club si trovano per la riunione di lega."""
         self.in_fase("summer")
         if not self.lega.stagione.summer.finita:
             raise ValueError("La Summer League non è finita")
-        self.apri_scambi()
+        self.apri_riunione()
 
     def apri_scambi(self):
-        L = self.lega
-        sg.esegui(L, "scambi")   # senza motore gioca prima la Summer League, che dà solo i premi
-        if not L.regole.motore:
-            self.notizie_summer()
+        sg.esegui(self.lega, "scambi")
         self.notizie_finestra()
         self.fase = "scambi"
+
+    # ------------------------------------------------------------ riunioni di lega ed espansione (DEC93, DEC94)
+
+    def apri_riunione(self):
+        sg.esegui(self.lega, "summer_league")
+        sg.apri_riunione(self.lega)
+        self.fase = "riunione"
+
+    def vota(self, voti=None):
+        """LEG215: il voto del club su ogni proposta (tema → vero o falso); poi si sa che cosa è passato."""
+        self.in_fase("riunione")
+        r = sg.vota_riunione(self.lega, voti)
+        for p in r.proposte:
+            esito = (f"passa «{ru.titolo(p)}» con {p.favorevoli} sì su {r.squadre}. {ru.quando(p)}" if p.approvata else
+                     f"non passa «{ru.titolo(p)}»: {p.favorevoli} sì, ne servivano {ru.servono(r.squadre)}.")
+            self.notizia(f"Riunione di lega: {esito}", "lega")
+
+    def chiudi_riunione(self):
+        """Dopo il voto si apre la finestra estiva degli scambi."""
+        self.in_fase("riunione")
+        if not self.lega.stagione.riunione.votata:
+            raise ValueError("Prima vota le proposte della riunione")
+        self.apri_scambi()
+
+    def proteggi(self, ids=None):
+        """LEG218: i giocatori che l'utente protegge (None = come farebbe il computer), poi le scelte delle squadre
+        nuove, che da qui sono nella lega."""
+        self.in_fase("espansione")
+        if ids is not None and not isinstance(ids, (list, tuple)):
+            raise ValueError("Elenco dei protetti non valido")
+        L, n = self.lega, self.numero
+        e = sg.fai_espansione(L, ids)
+        persi = [f"{L.giocatori[gid].nome} ({self.nome(a)})" for a, gid, da in e.scelte if da == n]
+        self.notizia("Draft di espansione: " + (f"perdi {' e '.join(persi)}" if persi else "non perdi nessuno")
+                     + f". Ricevi {cifra(e.crediti[n])} crediti.", "utente")
+        self.notizia("Entrano nella lega: " + "; ".join(
+            f"{s.nome}, tecnico {s.tecnico.nome if s.tecnico else 'da trovare'}, {len(s.rosa)} giocatori scelti"
+            for s in e.nuove) + ".", "lega")
+
+    def chiudi_espansione(self):
+        self.in_fase("espansione")
+        if not self.lega.stagione.espansione.fatta:
+            raise ValueError("Prima scegli chi proteggere")
+        self.verso_draft()
+
+    def verso_draft(self):
+        """Dopo i contratti e l'eventuale espansione: la lotteria, o subito il draft se non c'è."""
+        L = self.lega
+        sg.esegui(L, "espansione")
+        if L.regole.lotteria != draft.NESSUNA:
+            self.fase = "lotteria"
+        else:
+            sg.apri_draft(L)
+            self.fase = "draft"
 
     def notizie_summer(self):
         """DEC86: campione, MVP, premi rari della lega e, per i convocati dell'utente, premi e infortuni."""
@@ -1201,11 +1258,12 @@ class Carriera:
                 self.notizia(f"{g.nome} è svincolato" + (f" ({come} il nuovo stipendio non entra nelle regole del "
                                                           "tetto)" if g.id in scelte else "")
                              + ": puoi fargli un'offerta sul mercato.", "utente")
-        if L.regole.lotteria != draft.NESSUNA:
-            self.fase = "lotteria"
+        e = sg.apri_espansione(L)
+        if e is not None:
+            self.colori.update({s.numero: list(COLORI_CLUB.get(s.nome, COLORI_ALTRI)) for s in e.nuove})
+            self.fase = "espansione"
         else:
-            sg.apri_draft(L)
-            self.fase = "draft"
+            self.verso_draft()
 
     def estrai_lotteria(self):
         self.in_fase("lotteria")
@@ -1566,6 +1624,8 @@ class Carriera:
         if self.fase in FASI_STAGIONE and st is not None and st.calendario:   # DEC54: svincolati in stagione
             esito["mercato_stagione"] = {"aperto": sg.svincolati_aperti(L),
                                          "fino_giornata": len(st.calendario) - mc.MANCANO_FIRME}
+        if L.contesto.nuove_squadre:   # DEC94: quante ne entrano la prossima estate
+            esito["squadre_in_arrivo"] = L.contesto.nuove_squadre
         if st is not None and st.summer is not None:   # DEC87
             esito["summer"] = vs.summer_breve(self)
         if self.fase == "svincolati":
@@ -1719,7 +1779,7 @@ class Carriera:
                     continue
                 tipo, x = "ritiro", k
             elif da is not None and a is not None and da != a:
-                tipo, x = "scambio", nuovo
+                tipo, x = "espansione" if fase == "espansione" else "scambio", nuovo
             elif da is None and a is not None:
                 tipo, x = ("draft" if fase in vs.FASI_DRAFT else "firma"), nuovo
             elif da is not None and a is None:
@@ -1803,7 +1863,11 @@ class Carriera:
         cx = self.lega.contesto
         if "con_summer" not in cx.__dict__:   # DEC86: il passo della Summer League sta prima degli scambi estivi
             cx.con_summer = True
-            cx.passo += cx.passo > sg.NOMI_PASSI.index("summer_league")
+            cx.passo += cx.passo > PASSI_PRIMA.index("summer_league")
+        if "con_riunioni" not in cx.__dict__:   # DEC93, DEC94: due passi in più, si riparte da quello con lo stesso nome
+            cx.con_riunioni, cx.riforme = True, {}
+            cx.passo = sg.NOMI_PASSI.index(PASSI_PRIMA[cx.passo])
+            self.lega.riunioni = []
         # salvataggi del blocco 1 della fase 10
         for nome, vuoto in (("carriere", {}), ("infortuni", {}), ("movimenti", []), ("albo", {}), ("hall", []),
                             ("valutati", set()), ("maglie", {}), ("valori", {}), ("presentato", None)):
@@ -1846,6 +1910,9 @@ class Carriera:
             s.__dict__.setdefault("rotazioni", {})
             s.__dict__.setdefault("rapporto", pd.RAPPORTO_INIZIO)   # DEC85
         migra_scelte(self.lega)
+
+
+PASSI_PRIMA = tuple(x for x in sg.NOMI_PASSI if x not in ("espansione", "riunione"))   # prima di DEC93
 
 
 def migra_scelte(lega):
@@ -1950,7 +2017,8 @@ assert not set(LETTURE) & set(vs.LETTURE)
 AZIONI = {
     "scegli_tecnico", "rinnova_contratto", "tieni_tecnico", "scegli_staff", "conferma_staff",
     "avvia_draft", "avanza_draft", "scegli_giocatore", "scelta_automatica", "completa_draft", "osserva",
-    "estrai_lotteria", "convoca_summer", "gioca_summer", "chiudi_summer", "mandato", "gioca", "gioca_final_eight", "continua_meta", "gioca_playoff", "priorita",
+    "proteggi", "chiudi_espansione", "estrai_lotteria", "convoca_summer", "gioca_summer", "chiudi_summer", "vota",
+    "chiudi_riunione", "mandato", "gioca", "gioca_final_eight", "continua_meta", "gioca_playoff", "priorita",
     "scegli_rotazione", "togli_rotazione", "scegli_schemi", "studia_schema", "scegli_gerarchie", "discorso", "prometti", "conferenza", "rispondi", "scegli_intensita", "assegna_piano", "togli_piano",
     "piani_automatici", "continua", "nuovo_club",
     "rinnova", "conferma_rinnovi", "taglia", "rinnova_anticipato", "proponi_scambio", "cerca_offerte",

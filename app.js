@@ -947,7 +947,8 @@ const VISTE_UFFICIO = {
   prestagione: ufficioStagione, stagione: ufficioStagione, final_eight: ufficioFinalEight, meta: ufficioMeta,
   playoff: ufficioPlayoff, fine_stagione: ufficioFineStagione, esonerato: ufficioEsonerato, fine_carriera: ufficioFineCarriera,
   tecnico: ufficioTecnico, rinnovi: ufficioRinnovi, lotteria: ufficioLotteria, scambi: ufficioScambi,
-  svincolati: ufficioSvincolati, completamento: ufficioCompletamento, summer: ufficioSummer,
+  svincolati: ufficioSvincolati, completamento: ufficioCompletamento, summer: ufficioSummer, riunione: ufficioRiunione,
+  espansione: ufficioEspansione,
 };
 
 async function vistaUfficio(v, mio) {
@@ -1605,7 +1606,10 @@ async function ufficioRinnovi() {
   const nomi = (xs) => xs.map((g) => esc(g.nome)).join(", ");
   const esito = s.in_scadenza.length ? `<p class="piccolo">Quando confermi: ${restano.length ? `restano <b>${nomi(restano)}</b>` : "non resta nessuno di loro"}${
     vanno.length ? `; diventano svincolati <b>${nomi(vanno)}</b>` : ""}.</p>` : "";
-  return `<div class="carta in-evidenza"><h2>Rinnovi</h2>
+  const nuove = s.squadre_in_arrivo;
+  return `${nuove ? `<div class="carta in-evidenza"><h3>${nuove === 1 ? "Arriva una squadra nuova" : `Arrivano ${nuove} squadre nuove`}</h3>
+      <p class="piccolo">Dopo i rinnovi c'è il draft di espansione: tra chi ha un contratto proteggi 8 giocatori, e ${nuove === 1 ? "la squadra nuova può prenderti" : "ogni squadra nuova può prenderti"} uno degli altri.</p></div>` : ""}
+    <div class="carta in-evidenza"><h2>Rinnovi</h2>
       <p class="tenue piccolo">I giocatori che hanno finito il contratto. Prima che il mercato apra puoi trattare solo tu: chi è contento, gioca titolare e
         crede nella squadra resta al prezzo di mercato, gli altri chiedono di più o vogliono provare il mercato. Gli esordienti si tengono anche con l'opzione o la prelazione.</p>
       <div class="cifre">${cifra("già firmati", cr(firmati))}${cifra("tetto", tettoT(p.tetto))}${cifra("spazio", p.tetto == null ? "–" : cr(Math.max(0, p.tetto - firmati)))}</div>
@@ -1734,8 +1738,8 @@ async function ufficioSummer() {
   const ultimo = d.turni[d.turni.length - 1];
   if (d.finita) {
     return `<div class="carta in-evidenza"><h2>Summer League finita</h2>${esitoSummer(d)}
-        <p class="tenue piccolo">Sugli svincolati che hai invitato hai la prelazione: li trovi in cima al mercato, dopo gli scambi.</p>
-        <div class="bottoni"><button class="bottone" data-azione="summer-chiudi">Vai agli scambi</button></div></div>
+        <p class="tenue piccolo">Sugli svincolati che hai invitato hai la prelazione: li trovi in cima al mercato, dopo la riunione di lega e gli scambi.</p>
+        <div class="bottoni"><button class="bottone" data-azione="summer-chiudi">Vai alla riunione di lega</button></div></div>
       ${cartaSquadraSummer(d)}${cartaTurnoSummer(ultimo)}${cartaMiglioriSummer(d)}${cartaClassificaSummer(d)}`;
   }
   const p = d.prossimo, persi = d.persi.map((x) => `${esc(x.nome)} (${esc(x.club)})`).join(", ");
@@ -1764,8 +1768,128 @@ function cartaInvitatiSummer() {
   }).join("")}</div></div>`;
 }
 
+// ---------------- DEC93: riunioni di lega
+// Le proposte dell'estate: un sì o un no a ciascuna, poi si contano i voti. La scelta resta nella pagina finché non voti.
+let sceltaVoti = null;   // {chiave, voti: {tema: vero o falso}}
+const CLIMA = { si: ["verde", "verso il sì"], no: ["rossa", "verso il no"], bilico: ["gialla", "in bilico"] };
+
+const bottoneVoto = (tema, voto) => {
+  const scelto = sceltaVoti.voti[tema] === voto;
+  return `<button class="bottone voto ${scelto ? "" : "secondario"}" data-azione="riunione-scegli" data-tema="${esc(tema)}" data-voto="${voto ? "si" : "no"}" aria-pressed="${scelto}">${voto ? "Sì" : "No"}</button>`;
+};
+
+const cambioRegola = (p) => `<p class="cambio-regola"><span><small>Oggi</small>${esc(p.oggi)}</span><span class="freccia" aria-hidden="true">→</span><span><small>Proposta</small><b>${esc(p.dopo)}</b></span></p>`;
+
+function cartaRiforma(p) {
+  const [colore, testo] = CLIMA[p.orientamento];
+  return `<div class="carta proposta-lega"><h3>${esc(p.titolo)}</h3>
+    <div class="etichette"><span class="etichetta ${colore}">${testo}</span></div>
+    ${cambioRegola(p)}
+    <p class="piccolo"><b>Chi ci guadagna:</b> ${esc(p.conviene)}.</p>
+    <p class="piccolo"><b>Chi ci perde:</b> ${esc(p.non_conviene)}.</p>
+    <p class="tenue piccolo">${esc(p.quando)}</p>
+    <div class="bottoni" data-voti="${esc(p.tema)}">${bottoneVoto(p.tema, true)}${bottoneVoto(p.tema, false)}</div></div>`;
+}
+
+// Com'è andato il voto: i club si vedono aprendo l'elenco
+function esitoProposta(p, aperta = false) {
+  const club = (xs) => (xs.length ? xs.map((c) => `<span class="club-riga">${mini(c)}<span>${esc(c.nome)}</span></span>`).join("") : '<span class="tenue">nessuno</span>');
+  return `<div class="esito-proposta"><p><b>${esc(p.titolo)}</b> <span class="etichetta ${p.approvata ? "verde" : "rossa"}">${p.approvata ? "approvata" : "respinta"}</span></p>
+    <p class="piccolo">${esc(p.oggi)} → ${esc(p.dopo)}</p>
+    <p class="piccolo">${p.favorevoli} sì e ${p.contrari} no${p.tuo == null ? "" : ` · tu hai votato ${p.tuo ? "sì" : "no"}`}.${p.approvata && aperta ? ` ${esc(p.quando)}` : ""}</p>
+    <details><summary>Chi ha votato sì e chi no</summary><p class="piccolo"><b>Sì</b></p><div class="club-voti">${club(p.si)}</div>
+      <p class="piccolo"><b>No</b></p><div class="club-voti">${club(p.no)}</div></details></div>`;
+}
+
+const cartaRegoleLega = (d) => `<div class="carta"><h3>Le regole di oggi</h3>
+  <p class="tenue piccolo">Quelle che la lega può cambiare con un voto, d'estate.</p>
+  <div class="lista">${d.regole.map((r) => `<div class="voce"><div class="corpo"><div class="dett">${esc(r.nome)}</div><div class="nome">${esc(r.oggi)}</div>${r.dopo ? `<div class="dett">poi: <b>${esc(r.dopo)}</b></div>` : ""}</div></div>`).join("")}</div></div>`;
+
+async function ufficioRiunione() {
+  const d = await chiama("riunioni"), r = d.oggi;
+  if (r.votata) {
+    return `<div class="carta in-evidenza"><h2>La lega ha votato</h2>
+        ${r.proposte.map((p) => esitoProposta(p, true)).join("")}
+        <div class="bottoni"><button class="bottone" data-azione="riunione-chiudi">Vai agli scambi</button></div></div>${cartaRegoleLega(d)}`;
+  }
+  const chiave = `${attiva}|${stato.stagione}`;
+  if (!sceltaVoti || sceltaVoti.chiave !== chiave) sceltaVoti = { chiave, voti: {} };
+  return `<div class="carta in-evidenza"><h2>Riunione di lega</h2>
+      <p>I club votano ${r.proposte.length} proposte per cambiare le regole. Ogni club ha un voto: per approvarne una servono ${r.servono} sì su ${r.squadre}.</p>
+      <p class="tenue piccolo">Gli altri hanno già deciso, guardando al loro interesse: l'etichetta dice che aria tira. Quando il voto è in bilico il tuo può bastare.</p></div>
+    ${r.proposte.map(cartaRiforma).join("")}
+    <div class="carta"><div class="bottoni"><button class="bottone" data-azione="riunione-vota">Conferma i voti</button></div></div>${cartaRegoleLega(d)}`;
+}
+
+function scegliVoto(el) {
+  const { tema, voto } = el.dataset;
+  sceltaVoti.voti[tema] = voto === "si";
+  document.querySelector(`[data-voti="${CSS.escape(tema)}"]`).innerHTML = bottoneVoto(tema, true) + bottoneVoto(tema, false);
+}
+
+async function votaRiunione() {
+  const mancano = document.querySelectorAll("[data-voti]").length - Object.keys(sceltaVoti.voti).length;
+  if (mancano) return avviso(mancano === 1 ? "Manca il voto a una proposta" : `Mancano i voti a ${mancano} proposte`);
+  if (await azione("vota", { voti: sceltaVoti.voti }, "La lega conta i voti…")) window.scrollTo(0, 0);
+}
+
+// ---------------- DEC94: draft di espansione
+// Prima si sceglie chi proteggere (con la proposta già segnata), poi si vede chi hanno preso le squadre nuove.
+let sceltaProtetti = null;   // {chiave, ids: [id], quanti}
+const quantiGiocatori = (n) => (n === 1 ? "un giocatore" : `${n} giocatori`);
+const notaContratto = (g) => (g.contratto ? ` · ${cr(g.contratto.stipendio)} per ${stagioni(g.contratto.anni)}` : "");
+const elencoNuove = (xs) => xs.map((c) => `<div class="voce">${stemma(c.colori, c.sigla)}<div class="corpo"><div class="nome">${esc(c.nome)}</div><div class="dett">${c.tecnico ? `tecnico ${esc(c.tecnico)}` : "senza tecnico"}</div></div></div>`).join("");
+
+const bottoneProtetto = (id, nome) => {
+  const dentro = sceltaProtetti.ids.includes(id);
+  return `<button class="tocca-convocato ${dentro ? "dentro" : ""}" data-azione="espansione-tocca" data-id="${esc(id)}" data-nome="${esc(nome)}" aria-pressed="${dentro}" aria-label="Proteggi ${esc(nome)}">${dentro ? "✓" : "+"}</button>`;
+};
+const cifreProtetti = (d) => `<div class="cifre tre">${cifra("protetti", `${sceltaProtetti.ids.length} su ${d.quanti}`)}${cifra("scoperti", d.totale - sceltaProtetti.ids.length)}${cifra("ne perdi al massimo", Math.min(d.nuove, d.totale - sceltaProtetti.ids.length))}</div>`;
+
+async function ufficioEspansione() {
+  const d = await chiama("espansione"), n = d.nuove.length;
+  if (d.fatta) {
+    return `<div class="carta in-evidenza"><h2>${n === 1 ? `Benvenuta, ${esc(d.nuove[0].nome)}` : "Benvenute nella lega"}</h2>
+        <p>${d.persi.length ? `Perdi ${quantiGiocatori(d.persi.length)} e ricevi` : "Non perdi nessuno e ricevi"} <b>${cr(d.crediti)}</b> crediti.</p>
+        ${d.persi.length ? `<div class="lista">${d.persi.map((g) => voceGiocatore({ ...g, nome_club: "" }, null, ` · va a ${esc(g.a.nome)}`)).join("")}</div>` : ""}
+        <div class="bottoni"><button class="bottone" data-azione="espansione-chiudi">Vai al draft</button></div></div>${carteEspansione(d)}`;
+  }
+  const chiave = `${attiva}|${stato.stagione}`;
+  if (!sceltaProtetti || sceltaProtetti.chiave !== chiave) {
+    sceltaProtetti = { chiave, ids: d.giocatori.filter((g) => g.proposto).map((g) => g.id) };
+  }
+  Object.assign(sceltaProtetti, { quanti: d.quanti, totale: d.giocatori.length, nuove: n });
+  return `<div class="carta in-evidenza"><h2>Draft di espansione</h2>
+      <p>${n === 1 ? "Entra una squadra nuova" : `Entrano ${n} squadre nuove`}. Proteggi ${quantiGiocatori(d.quanti)}: gli altri sono scoperti${n === 1 ? " e ne puoi perdere uno" : `, e ogni squadra nuova può prendertene uno`}.</p>
+      <p class="tenue piccolo">Ricevi ${cr(d.quota)} crediti, più ${cr(d.compenso)} per ogni giocatore che perdi. Chi parte porta con sé il suo contratto. Le squadre nuove scelgono al massimo ${d.scelte_massime} giocatori a testa, dentro il tetto.</p>
+      <div class="lista">${elencoNuove(d.nuove)}</div>
+      <div id="scelta-protetti">${cifreProtetti(sceltaProtetti)}</div>
+      <div class="bottoni"><button class="bottone" data-azione="espansione-conferma">Conferma i protetti</button></div></div>
+    <div class="carta"><h3>La tua rosa</h3><p class="tenue piccolo">Tocca ✓ per scoprire un giocatore, + per proteggerlo. Sono già segnati quelli che proteggerebbe il tuo staff, contando anche il contratto.</p>
+      <div class="lista">${d.giocatori.map((g) => `<div class="riga-convocato">${voceGiocatore(g, null, notaContratto(g))}${bottoneProtetto(g.id, g.nome)}</div>`).join("")}</div></div>`;
+}
+
+const carteEspansione = (d) => d.scelte.map((x) => `<div class="carta"><h3>${esc(x.club.nome)}: ${quantiGiocatori(x.giocatori.length)}</h3>
+  <div class="lista">${x.giocatori.map((g) => voceGiocatore({ ...g, nome_club: "" }, null, ` · da ${esc(g.da.nome)}${notaContratto(g)}`)).join("")}</div></div>`).join("");
+
+function toccaProtetto(el) {
+  const { id, nome } = el.dataset, x = sceltaProtetti;
+  if (x.ids.includes(id)) x.ids = x.ids.filter((k) => k !== id);
+  else if (x.ids.length >= x.quanti) return avviso(`Ne puoi proteggere ${x.quanti}: prima togline uno`);
+  else x.ids.push(id);
+  $("#scelta-protetti").innerHTML = cifreProtetti(x);
+  el.outerHTML = bottoneProtetto(id, nome);
+}
+
+async function confermaProtetti() {
+  const x = sceltaProtetti, mancano = x.quanti - x.ids.length;
+  if (mancano) return avviso(`Puoi proteggerne ${mancano === 1 ? "ancora uno" : `ancora ${mancano}`}`);
+  if (!(await conferma({ titolo: "Confermare i protetti?", testo: "Le squadre nuove scelgono subito: dopo non si cambia più.", si: "Conferma" }))) return;
+  if (await azione("proteggi", { ids: x.ids }, "Le squadre nuove scelgono…")) window.scrollTo(0, 0);
+}
+
 function ufficioScambi() {
-  return `<div class="carta in-evidenza"><h2>Scambi d'estate</h2><p>Dopo il draft${stato.summer ? " e la Summer League" : ""} si apre la finestra degli scambi.</p>
+  return `<div class="carta in-evidenza"><h2>Scambi d'estate</h2><p>Dopo la riunione di lega si apre la finestra degli scambi.</p>
       <div class="bottoni"><button class="bottone" data-azione="chiudi-scambi">Chiudi gli scambi</button></div></div>${cartaFinestra()}${cartaAnticipati()}${cartaNotizie()}${cartaCassa()}`;
 }
 
@@ -3743,7 +3867,7 @@ function modificaOfferta(el) {
 
 // ------------------------------------------------------------ Lega
 const SEZIONI_LEGA = [["classifica", "Classifica"], ["risultati", "Risultati"], ["final_eight", "Final Eight"], ["all_star", "All-Star"],
-  ["playoff", "Playoff"], ["leader", "Leader"], ["squadre", "Squadre"], ["calendario", "Calendario"], ["draft", "Draft"], ["premi", "Premi"], ["club", "Club"], ["albo", "Albo"]];
+  ["playoff", "Playoff"], ["leader", "Leader"], ["squadre", "Squadre"], ["calendario", "Calendario"], ["draft", "Draft"], ["premi", "Premi"], ["club", "Club"], ["riunioni", "Riunioni"], ["albo", "Albo"]];
 const NOMI_LEADER = { punti: "Punti", rimbalzi: "Rimbalzi", assist: "Assist", recuperi: "Recuperi", stoppate: "Stoppate", valutazione: "Valutazione",
   triple: "Triple", tiri_pct: "% tiro", "3p": "% da tre", tl: "% liberi", ts: "TS%", doppie_doppie: "Doppie doppie", triple_doppie: "Triple doppie" };
 // DEC81: le statistiche di squadra: [voce, sigla, nome, meglio se bassa]
@@ -4116,6 +4240,13 @@ const SEZIONI_LEGA_F = {
     const a = await chiama("albo");
     return chipsSezioni(SEZIONI_ALBO, sezioneAlbo, "sezione-albo") + PARTI_ALBO[sezioneAlbo](a);
   },
+  // DEC93, DEC94: le regole che si votano, le riunioni passate e l'ultimo draft di espansione
+  async riunioni() {
+    const [d, e] = await Promise.all([chiama("riunioni"), chiama("espansione")]);
+    const storia = d.passate.map((r) => `<div class="carta"><h3>Estate della stagione ${r.stagione}</h3>${r.proposte.map((p) => esitoProposta(p)).join("")}</div>`).join("");
+    return `${d.aperta && !d.oggi.votata ? '<div class="carta in-evidenza"><p>La lega è in riunione: si vota dall\'Ufficio.</p></div>' : ""}${cartaRegoleLega(d)}
+      ${e.attiva && e.fatta ? carteEspansione(e) : ""}${storia || '<div class="carta"><p class="tenue piccolo">La prima riunione di lega è alla fine di questa stagione, dopo la Summer League. Ogni club ha un voto e servono i due terzi per cambiare una regola.</p></div>'}`;
+  },
   async club() {
     const cl = await chiama("classifica");
     const riga = Object.fromEntries(cl.righe.map((r) => [r.club.numero, r]));
@@ -4211,7 +4342,7 @@ const PARTI_ALBO = {
 // ------------------------------------------------------------ Mercato
 const SEZIONI_MERCATO = [["cerca", "Cerca"], ["trattative", "Le mie trattative"], ["contratti", "Contratti"], ["stipendi", "Stipendi"],
   ["movimenti", "Movimenti della lega"]];
-const NOMI_MOVIMENTI = { draft: "Draft", firma: "Firma", rinnovo: "Rinnovo", scambio: "Scambio", taglio: "Taglio", scadenza: "Scadenza", ritiro: "Ritiro" };
+const NOMI_MOVIMENTI = { draft: "Draft", firma: "Firma", rinnovo: "Rinnovo", scambio: "Scambio", espansione: "Espansione", taglio: "Taglio", scadenza: "Scadenza", ritiro: "Ritiro" };
 let sezioneMercato = "cerca";
 let filtroMercato = { ruolo: "", pos: "", eta_max: "", stima_min: "", club: "", prezzo_max: "", testo: "", ordine: "stima" };
 let filtroMovimenti = { club: "", stagione: "", tipo: "" };
@@ -4355,6 +4486,7 @@ async function mercatoStipendi() {
 function testoMovimento(x) {
   const k = x.stipendio != null && x.anni ? ` · ${cr(x.stipendio)} × ${x.anni}` : "";
   const testi = { draft: `scelto da ${x.a}`, firma: `firma con ${x.a}`, rinnovo: `rinnova con ${x.a}`, scambio: `da ${x.da} a ${x.a}`,
+    espansione: `scelto da ${x.a}, lascia ${x.da}`,
     taglio: `tagliato da ${x.da}`, scadenza: `lascia ${x.da} a contratto scaduto`, ritiro: `si ritira${x.da ? ` (${x.da})` : ""}` };
   return esc(testi[x.tipo] || "") + k;
 }
@@ -4541,7 +4673,13 @@ const AZIONI_PAGINA = {
   "summer-tocca": toccaConvocato,
   "summer-conferma": confermaConvocati,
   "summer-gioca": (el) => azione("gioca_summer", { fino: el.dataset.fino }, "Si gioca la Summer League…"),
-  "summer-chiudi": () => azione("chiudi_summer", {}, "Si apre il mercato degli scambi…"),
+  "summer-chiudi": () => azione("chiudi_summer", {}, "I club si riuniscono…"),
+  "riunione-scegli": scegliVoto,
+  "riunione-vota": votaRiunione,
+  "riunione-chiudi": () => azione("chiudi_riunione", {}, "Si apre il mercato degli scambi…"),
+  "espansione-tocca": toccaProtetto,
+  "espansione-conferma": confermaProtetti,
+  "espansione-chiudi": () => azione("chiudi_espansione", {}, "Si prepara il draft…"),
   "chiudi-scambi": () => azione("chiudi_scambi"),
   offri: (el) => offriSvincolato(el.dataset.id, $("#offerta").value.trim(), Number($("#offerta-anni").value)),
   "ritira-offerta": (el) => fatto("ritira_offerta", { id: el.dataset.id }, "Offerta ritirata"),

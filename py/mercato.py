@@ -119,9 +119,9 @@ def contratti_iniziali(squadre, modo, rif, rnd):
     return calcola_tetto(squadre, modo)
 
 
-def calcola_tetto(squadre, modo):
-    """LEG085: margine del modo × media dei monti ingaggi."""
-    return ct.tetto(modo, statistics.fmean(s.monte() for s in squadre))
+def calcola_tetto(squadre, modo, margine=1.0):
+    """LEG085: margine del modo × media dei monti ingaggi, per quello deciso nelle riunioni di lega (LEG216)."""
+    return margine * ct.tetto(modo, statistics.fmean(s.monte() for s in squadre))
 
 
 def inizio_estate(squadre, liberi):

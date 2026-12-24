@@ -33,6 +33,7 @@ import contratti as ct
 import costanti as c
 import direttore as dr
 import draft
+import espansione as es
 import formazione as fm
 import giocatori as gm
 import intesa as it
@@ -41,6 +42,7 @@ import mercato as mc
 import nomi
 import partita as pt
 import presidente as pd
+import riunioni as ru
 import salute as sl
 import scambi as sc
 import schemi as sk
@@ -69,11 +71,17 @@ def numeri(lega):
     return [s.numero for s in lega.squadre]
 
 
+def quante_squadre(lega):
+    """Le squadre che giocano la stagione in corso: quelle entrate d'estate (LEG217) contano dalla prossima."""
+    st = lega.stagione
+    return len(st.record) if st is not None and st.record else len(lega.squadre)
+
+
 def formato(lega):
     """Coppa di metà stagione secondo il numero di squadre (LEG007, DEC35), playoff e play-in come scelti a inizio
-    carriera (LEG008, DEC51)."""
+    carriera (LEG008, DEC51) o votati dalla lega (LEG216)."""
     r = lega.regole
-    return cal.formato(len(lega.squadre), r.playoff, r.play_in)
+    return cal.formato(quante_squadre(lega), r.playoff, r.play_in)
 
 
 def tagli(lega):
@@ -132,7 +140,7 @@ def meta(lega):
 def giocate(lega, k):
     """Gare di regular season già giocate dal club k: con un numero dispari di squadre ogni giornata uno riposa."""
     st = lega.stagione
-    if len(lega.squadre) % 2 == 0:
+    if quante_squadre(lega) % 2 == 0:
         return st.giornata
     return sum(1 for g in st.calendario[:st.giornata] for coppia in g if k in coppia)
 
@@ -1081,7 +1089,7 @@ def quadro_lettura(lega):
     if st is None or not st.calendario or draft.prossimo_draft(lega.squadre) > st.numero:
         return quadro_scelte(lega)
     if st.classifica:
-        return quadro_scelte(lega, [lega.per_numero[k] for k in st.classifica], 0.0)
+        return quadro_scelte(lega, [lega.per_numero[k] for k in st.classifica] + nuove_in_lega(lega), 0.0)
     gare = len(st.calendario)
     ordine = (st.classifica_meta or (sorted(st.provvisoria, key=lambda k: (st.provvisoria[k], k))
                                      if st.giornata >= GIORNATE_CLASSIFICA else None))
@@ -1244,7 +1252,7 @@ def momento_mercato(lega):
     prossimo = NOMI_PASSI[lega.contesto.passo]
     if prossimo == "ritorno":
         return "meta"
-    if prossimo in ("draft", "summer_league", "scambi", "svincolati", "completamento"):
+    if prossimo in ("espansione", "draft", "summer_league", "riunione", "scambi", "svincolati", "completamento"):
         return "estate"
     return None
 
@@ -1355,8 +1363,8 @@ def trattative_rinnovi(lega, s):
     """LEG206: per ogni giocatore del club s in scadenza, che cosa chiede per restare prima che il mercato apra, con il
     tetto e il riferimento che il passo dei contratti sta per calcolare. Solo una lettura."""
     modo = lega.regole.tetto
-    return mc.prospetto_scadenze(s, clima_rinnovi(lega, {s.numero}), modo, mc.calcola_tetto(lega.squadre, modo),
-                                 mc.riferimento(lega.squadre))
+    return mc.prospetto_scadenze(s, clima_rinnovi(lega, {s.numero}), modo,
+                                 mc.calcola_tetto(lega.squadre, modo, lega.regole.margine), mc.riferimento(lega.squadre))
 
 
 def scegli_rinnovi(lega, s, ids):
@@ -1377,7 +1385,7 @@ def controlla_massimo(lega, g, stipendio):
 
 
 def offri(lega, s, gid, stipendio, anni=None):
-    """LEG088, DEC41: offerta dell'utente a uno svincolato per la sessione del mercato (passo 19), per anni stagioni:
+    """LEG088, DEC41: offerta dell'utente a uno svincolato per la sessione del mercato (passo 21), per anni stagioni:
     da 1 al massimo per la sua età (None = la durata di mercato)."""
     g = lega.giocatori.get(gid)
     if g is None or g.squadra is not None or g not in lega.liberi:
@@ -1996,10 +2004,13 @@ def completa_utente(lega, s):
 # ---------------------------------------------------------------- passi
 
 def inizio(lega):
-    """1. Pagamenti della cassa (stipendi di tecnico e staff) e tassa di lusso (LEG086, LEG090), pausa estiva
-    (LEG059), classe del prossimo draft, rotazioni, obiettivi della proprietà, calendario, piani di allenamento
-    (LEG076, LEG078), intesa, morale e mandati. Le matricole sono le scelte del draft annuale della stagione appena
-    finita."""
+    """1. Le regole votate d'estate (LEG216), pagamenti della cassa (stipendi di tecnico e staff) e tassa di lusso
+    (LEG086, LEG090), pausa estiva (LEG059), classe del prossimo draft, rotazioni, obiettivi della proprietà,
+    calendario, piani di allenamento (LEG076, LEG078), intesa, morale e mandati. Le matricole sono le scelte del draft
+    annuale della stagione appena finita."""
+    if lega.contesto.riforme:
+        lega.regole = dataclasses.replace(lega.regole, **lega.contesto.riforme)
+        lega.contesto.riforme = {}
     matricole = {x[3] for x in lega.stagione.scelte} if lega.stagione is not None else set()
     prima = sts.valutazioni(lega.stagione.statistiche.get(REGULAR)) if lega.stagione is not None else {}
     if lega.stagione is not None:
@@ -2338,7 +2349,7 @@ def contratti(lega):
     rinnovi anticipati del computer (LEG087).
     Ogni passo estivo che sposta giocatori riallinea l'intesa alle rose (LEG062)."""
     st, cx, modo = lega.stagione, lega.contesto, lega.regole.tetto
-    cx.tetto = mc.calcola_tetto(lega.squadre, modo)
+    cx.tetto = mc.calcola_tetto(lega.squadre, modo, lega.regole.margine)
     cx.riferimento = mc.riferimento(lega.squadre)
     st.conteggi["monte_finito"] = statistics.fmean(s.monte() for s in lega.squadre)
     q = clima_rinnovi(lega)
@@ -2352,8 +2363,72 @@ def contratti(lega):
     allinea_intesa(lega, estate=True)
 
 
+def caso_estate(lega, nome):
+    """DEC93, DEC94: il caso di riunione ed espansione viene dal seme della carriera e dalla stagione."""
+    return random.Random(f"{lega.seme}|{nome}|{lega.stagione.numero}")
+
+
+def apri_espansione(lega):
+    """LEG217: le squadre nuove votate l'estate prima, una volta sola: nome, direttore, tecnico, staff e la cassa di chi
+    comincia. Nella lega entrano quando hanno scelto i giocatori. None se quest'estate non ne entrano."""
+    st, cx, par = lega.stagione, lega.contesto, lega.regole.cassa
+    if st.espansione is None and cx.nuove_squadre:
+        rnd = caso_estate(lega, "espansione")
+        nomi_club = es.nomi_liberi(lega.squadre)
+        rnd.shuffle(nomi_club)
+        primo = max(s.numero for s in lega.squadre) + 1
+        nuove = [club.Squadra(numero=primo + i, nome=nomi_club[i], direttore=dr.nuovo(rnd, lega.regole.livello))
+                 for i in range(cx.nuove_squadre)]
+        cs.inizia(nuove, par)
+        tc.assumi(nuove, lega.tecnici, rnd, par, cx.media_tecnici)
+        sf.iniziali(nuove, lega.staff, par)
+        st.espansione = es.Espansione(nuove)
+        cx.nuove_squadre = 0
+    return st.espansione
+
+
+def fai_espansione(lega, protetti=None):
+    """LEG217-LEG220: i club proteggono 8 giocatori (protetti: gli id dell'utente, None = come il computer), le squadre
+    nuove scelgono ed entrano nella lega con le loro scelte dei prossimi draft; gli altri ricevono i crediti."""
+    st, cx, r = lega.stagione, lega.contesto, lega.regole
+    e = apri_espansione(lega)
+    if e is None or e.fatta:
+        raise ValueError("Quest'estate non c'è un draft di espansione da fare")
+    if protetti is not None:
+        protetti = es.controlla_protetti(lega.utente, protetti)
+    rnd = caso_estate(lega, "scelte di espansione")
+    for s in lega.squadre:
+        e.protetti[s.numero] = (protetti if s.utente and protetti is not None
+                                else es.protetti(s, rnd, cx.riferimento, cx.tetto))
+    es.scegli(e, lega.squadre, rnd, r.tetto, cx.tetto, cx.riferimento)
+    es.paga(e, lega.squadre, r.cassa)
+    prossimo = draft.prossimo_draft(lega.squadre)
+    draft.nuove_scelte(e.nuove, r.giri_annuali, prossimo)
+    for s in e.nuove:
+        lega.squadre.append(s)
+        lega.per_numero[s.numero] = s
+    lega.regole = dataclasses.replace(r, squadre=len(lega.squadre))
+    e.fatta = True
+    st.conteggi.update({"nuove_squadre": len(e.nuove), "scelte_espansione": len(e.scelte)})
+    allinea_intesa(lega, estate=True)
+    return e
+
+
+def espansione(lega):
+    """16. Le squadre nuove e il draft di espansione, se la lega le ha votate l'estate prima (LEG217-LEG220)."""
+    e = apri_espansione(lega)
+    if e is not None and not e.fatta:
+        fai_espansione(lega)
+
+
+def nuove_in_lega(lega):
+    """Le squadre entrate quest'estate: non sono nella classifica della stagione appena finita."""
+    dentro = set(lega.stagione.classifica)
+    return [s for s in lega.squadre if s.numero not in dentro]
+
+
 def apri_draft(lega):
-    """Lotteria e ordine del draft annuale (LEG022), una volta sola."""
+    """Lotteria e ordine del draft annuale (LEG022), una volta sola; le squadre nuove per quinte (LEG220)."""
     st = lega.stagione
     if st.draft is None:
         ai_playoff = {s.alta for s in st.playoff[0]} | {s.bassa for s in st.playoff[0]}
@@ -2363,9 +2438,10 @@ def apri_draft(lega):
         precedenti = [r["ordine_draft"] for r in reversed(lega.storico[-2:])]
         o = draft.ordine_annuale(classifica, ai_playoff, lega.regole.lotteria, lega.rnd, formato(lega), perdente,
                                  precedenti)
-        giri = [o.primo, o.secondo][:lega.regole.giri_annuali]
-        st.ordine_draft = [s.numero for s in o.primo]
-        st.ordine_base = [s.numero for s in o.base]
+        primo, secondo, base = (es.in_ordine(x, nuove_in_lega(lega)) for x in (o.primo, o.secondo, o.base))
+        giri = [primo, secondo][:lega.regole.giri_annuali]
+        st.ordine_draft = [s.numero for s in primo]
+        st.ordine_base = [s.numero for s in base]
         st.estratte = [s.numero for s in o.estratte]
         st.anno_draft = draft.prossimo_draft(lega.squadre)
         possessori, st.esiti_scelte = draft.risolvi_scelte(lega.squadre, st.anno_draft, *giri)
@@ -2383,7 +2459,7 @@ def scelta_draft(lega, gid=None):
 
 
 def draft_annuale(lega):
-    """16. Lotteria e draft annuale (LEG021-LEG024), una scelta alla volta; contratti da esordiente (LEG084)."""
+    """17. Lotteria e draft annuale (LEG021-LEG024), una scelta alla volta; contratti da esordiente (LEG084)."""
     st = lega.stagione
     d = apri_draft(lega)
     while not d.finito:
@@ -2409,7 +2485,7 @@ def caso_summer(lega):
 
 
 def apri_summer(lega):
-    """17. Summer League (LEG198), una volta sola: chi manda ogni club tra i suoi, come sceglie il computer, e le
+    """18. Summer League (LEG198), una volta sola: chi manda ogni club tra i suoi, come sceglie il computer, e le
     giornate. Gli inviti si fanno dopo (convoca_summer), così l'utente può cambiare i suoi (LEG203)."""
     st = lega.stagione
     if st.summer is None:
@@ -2510,7 +2586,7 @@ def chiudi_summer(lega):
 
 
 def summer_league(lega):
-    """17. La Summer League per intero (DEC86), o quello che ne resta."""
+    """18. La Summer League per intero (DEC86), o quello che ne resta."""
     t = apri_summer(lega)
     if not t.confermata:
         convoca_summer(lega)
@@ -2519,8 +2595,70 @@ def summer_league(lega):
     chiudi_summer(lega)
 
 
+def votanti(lega):
+    """LEG215: quello che ogni club guarda per votare."""
+    ordine = list(lega.stagione.classifica) + [s.numero for s in nuove_in_lega(lega)]
+    posto = {k: i / max(1, len(ordine) - 1) for i, k in enumerate(ordine)}
+    con_rosa = [s for s in lega.squadre if s.rosa]
+
+    def scarto(misura):
+        """La misura di ogni club rispetto alla media della lega."""
+        valori = {s.numero: misura(s) for s in con_rosa}
+        media = statistics.fmean(valori.values())
+        return lambda s: valori.get(s.numero, media) - media
+    media_monte = statistics.fmean(s.monte() for s in lega.squadre) or 1.0
+    monte = scarto(lambda s: s.monte() / media_monte)
+    cassa_ = scarto(lambda s: s.cassa / lega.regole.cassa.massimo)
+    eta = scarto(lambda s: statistics.fmean(g.eta for g in s.rosa))
+    panchina = scarto(lambda s: max(0, len(s.rosa) - es.PROTETTI))
+    return [ru.Votante(s.numero, posto[s.numero], monte(s), cassa_(s), eta(s), panchina(s)) for s in lega.squadre]
+
+
+def apri_riunione(lega):
+    """LEG214, LEG215: le proposte dell'estate, una volta sola, con i voti dei club del computer: li hanno già decisi, e
+    chiedere di nuovo non li cambia."""
+    st = lega.stagione
+    if st.riunione is None:
+        rnd = caso_estate(lega, "riunione")
+        n = len(lega.squadre)
+        st.riunione = ru.Riunione(st.numero, n, ru.proposte(lega.regole, n, st.numero, lega.riunioni, rnd))
+        ru.vota(st.riunione.proposte, votanti(lega), n, rnd, lega.utente.numero if lega.utente is not None else None)
+        lega.riunioni.append(st.riunione)
+    return st.riunione
+
+
+def vota_riunione(lega, voti=None):
+    """LEG215, LEG216: il voto dell'utente (tema → vero o falso, uno per ogni proposta), poi si contano i voti. Quello
+    che passa vale dalla prossima stagione; le squadre nuove entrano la prossima estate."""
+    st, cx, u = lega.stagione, lega.contesto, lega.utente
+    r = apri_riunione(lega)
+    if r.votata:
+        raise ValueError("La lega ha già votato")
+    if u is not None:
+        voti = voti if isinstance(voti, dict) else {}
+        if set(voti) != {p.tema for p in r.proposte} or not all(isinstance(x, bool) for x in voti.values()):
+            raise ValueError("Devi votare sì o no a ogni proposta")
+        for p in r.proposte:
+            p.voti[u.numero] = voti[p.tema]
+    for p in r.proposte:
+        if ru.conta(p, r.squadre):
+            cx.riforme.update(ru.riforma(p))
+            if p.tema == ru.ESPANSIONE:
+                cx.nuove_squadre = p.dopo
+    st.conteggi.update({"proposte": len(r.proposte), "approvate": sum(p.approvata for p in r.proposte)})
+    return r
+
+
+def riunione(lega):
+    """19. La riunione di lega (LEG214-LEG216). Se l'utente non ha votato, i suoi voti sono tutti no: le regole restano
+    quelle che ha scelto."""
+    r = apri_riunione(lega)
+    if not r.votata:
+        vota_riunione(lega, {p.tema: False for p in r.proposte})
+
+
 def scambi(lega):
-    """18. Finestra estiva di scambi (LEG092-LEG095), che si chiude con il mercato degli svincolati."""
+    """20. Finestra estiva di scambi (LEG092-LEG095), che si chiude con il mercato degli svincolati."""
     apri_finestra(lega, meta=False)
 
 
@@ -2575,7 +2713,7 @@ def risposte_mercato(lega, m):
 
 
 def svincolati(lega):
-    """19. Le giornate del mercato degli svincolati che restano (LEG207), poi la prelazione della Summer League
+    """21. Le giornate del mercato degli svincolati che restano (LEG207), poi la prelazione della Summer League
     finisce."""
     while not mercato(lega).finito:
         giornata_mercato(lega)
@@ -2585,7 +2723,7 @@ def svincolati(lega):
 
 
 def completamento(lega):
-    """20. Tagli sopra i 15 e completamento delle rose (LEG025-LEG026), piani che non valgono più tolti (LEG076),
+    """22. Tagli sopra i 15 e completamento delle rose (LEG025-LEG026), piani che non valgono più tolti (LEG076),
     riassunto, poi la stagione dopo."""
     st = lega.stagione
     ordine = [lega.per_numero[k] for k in st.ordine_draft]
@@ -2619,8 +2757,10 @@ PASSI = (
     ("tecnici", tecnici),
     ("staff", staff),
     ("contratti", contratti),
+    ("espansione", espansione),
     ("draft", draft_annuale),
     ("summer_league", summer_league),
+    ("riunione", riunione),
     ("scambi", scambi),
     ("svincolati", svincolati),
     ("completamento", completamento),

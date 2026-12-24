@@ -512,6 +512,18 @@ tr[data-rosa], tr[data-giocatore], tr.toccabile { cursor: pointer; }
 }
 .tocca-convocato.dentro { background: var(--accento); border-color: var(--accento); color: var(--sul-accento); font-size: 15px; }
 
+/* DEC93: riunioni di lega, la regola di oggi e quella proposta, i voti */
+.cambio-regola { display: flex; align-items: center; gap: 10px; margin: 10px 0; padding: 10px 12px; border-radius: 10px; background: var(--carta2); }
+.cambio-regola > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.cambio-regola > .freccia { flex: none; color: var(--tenue); font-weight: 800; }
+.cambio-regola small { display: block; color: var(--tenue); font-size: 12px; font-weight: 600; }
+.bottone.voto { flex: 1; min-width: 0; }
+.esito-proposta { padding: 10px 0; border-bottom: 1px solid var(--bordo); }
+.esito-proposta:last-of-type { border-bottom: 0; }
+.esito-proposta p { margin: 0 0 4px; }
+.esito-proposta summary { padding: 10px 0; color: var(--tenue); font-size: 13px; font-weight: 700; cursor: pointer; }
+.club-voti { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-bottom: 8px; font-size: 13px; }
+
 /* scambi */
 .voce.scelta { background: var(--accento-tenue); }
 button.voce[disabled] { opacity: 0.5; cursor: default; }

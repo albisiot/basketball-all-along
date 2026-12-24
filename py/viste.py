@@ -13,6 +13,7 @@ svincolati (LEG097) partono da queste stime, non dal valore vero.
 import bisect
 import collections
 import contextlib
+import dataclasses
 import math
 import random
 import unicodedata
@@ -27,6 +28,7 @@ import conoscenza as cn
 import contratti as ct
 import costanti as c
 import draft
+import espansione as es
 import formazione as fm
 import giocatori as gm
 import intesa as it
@@ -34,6 +36,7 @@ import inventati as inv
 import mercato as mc
 import partita as pt
 import presidente as pd
+import riunioni as ru
 import salute as sl
 import scambi as sc
 import schemi as sk
@@ -72,7 +75,7 @@ RAPPORTO_RUOLO = 5            # giocatori per ruolo che servono al confronto
 RAPPORTO_RUMORE = 0.25        # errore della lettura (in percentile) con analisi dei dati zero
 COMPETIZIONI = {"regular": sg.REGULAR, "final_eight": sg.FINAL_EIGHT, "play_in": sg.PLAY_IN, "playoff": sg.PLAYOFF}
 ORDINI = ("stima", "eta", "pubblico", "nome", "stipendio")
-TIPI_MOVIMENTO = ("draft", "firma", "rinnovo", "scambio", "taglio", "scadenza", "ritiro")
+TIPI_MOVIMENTO = ("draft", "firma", "rinnovo", "scambio", "espansione", "taglio", "scadenza", "ritiro")
 FASI_DRAFT = ("draft_iniziale", "draft")
 FASI_INIZIALI = ("tecnico_iniziale", "staff_iniziale", "draft_iniziale")   # prima del draft iniziale: il bacino
 FASI_MERCATO = ("svincolati", "completamento")
@@ -533,7 +536,7 @@ def rinnovi(car):
     dei contratti sta per calcolare (LEG083, LEG085: solo letture) e gli stipendi già firmati di chi resta."""
     L, u = car.lega, car.u
     rif = mc.riferimento(L.squadre)
-    tetto = mc.calcola_tetto(L.squadre, L.regole.tetto)
+    tetto = mc.calcola_tetto(L.squadre, L.regole.tetto, L.regole.margine)
     firmati = sum(g.contratto.stipendio for g in u.rosa if g.contratto is not None and g.contratto.anni > 1)
     accordi = sg.trattative_rinnovi(L, u)
     righe = [{**breve(car, g), **scadenza(car, g, rif, tetto, accordi[g.id])} for g in car.in_scadenza()]
@@ -2480,7 +2483,7 @@ def effetti_scambio(car, s, cede_u, cede_s, q=None, impegni=None):
 
 
 def movimenti(car, club=None, stagione=None, tipo=None):
-    """I movimenti della lega, dal più recente: draft, firme, rinnovi, scambi, tagli, scadenze e ritiri."""
+    """I movimenti della lega, dal più recente: draft, firme, rinnovi, scambi, espansioni, tagli, scadenze e ritiri."""
     club = numero(club, "Club") if club not in (None, "") else None
     stagione = numero(stagione, "Stagione") if stagione not in (None, "") else None
     if tipo not in (None, "") and tipo not in TIPI_MOVIMENTO:
@@ -2738,10 +2741,93 @@ def lotteria(car):
             "partecipanti": [partecipante(i, k, w) for i, (k, w) in enumerate(zip(partecipanti, pesi))],
             "estratte": [club(car, k) for k in st.estratte],
             "ordine": [club(car, k) for k in st.ordine_draft],
-            "rivelazione": rivelazione(car, len(partecipanti)) if fatta else []}
+            # le squadre nuove scelgono per quinte (LEG220): le ultime della lotteria slittano di tanti posti
+            "rivelazione": rivelazione(car, len(partecipanti) + len(sg.nuove_in_lega(L))) if fatta else []}
+
+
+# ---------------------------------------------------------------- riunioni di lega ed espansione (DEC93, DEC94)
+
+def proposta_riunione(car, r, p):
+    """Una proposta: che cosa cambia, da quando, a chi conviene; prima del voto l'aria che tira, dopo chi ha votato sì e
+    chi no."""
+    conviene, non_conviene = ru.ragioni(p)
+    d = {"tema": p.tema, "nome": ru.NOMI[p.tema], "titolo": ru.titolo(p), "quando": ru.quando(p),
+         "oggi": ru.testo_valore(p.tema, p.prima, r.squadre), "dopo": ru.testo_valore(p.tema, p.dopo, r.squadre),
+         "conviene": conviene, "non_conviene": non_conviene, "approvata": p.approvata}
+    if p.approvata is None:
+        d["orientamento"] = ru.orientamento(p, r.squadre)
+        return d
+    si, no = ([club(car, k) for k, x in sorted(p.voti.items()) if x is voto] for voto in (True, False))
+    d.update(favorevoli=len(si), contrari=len(no), si=si, no=no, tuo=p.voti.get(car.numero))
+    return d
+
+
+def regole_oggi(car):
+    """Le regole che la lega può votare, come sono oggi e, se cambiano, come saranno."""
+    L = car.lega
+    r, cx, n = L.regole, L.contesto, len(L.squadre)
+    dopo = dataclasses.replace(r, **cx.riforme) if cx.riforme else r
+
+    def valori(x):
+        f = cal.formato(n, x.playoff, x.play_in)
+        tetto_ = (x.tetto if x.margine == 1 else f"{x.tetto}, {ru.testo_valore(ru.TETTO, x.margine, n)}")
+        return {ru.LOTTERIA: ru.testo_valore(ru.LOTTERIA, x.lotteria, n),
+                ru.INCONTRI: ru.testo_valore(ru.INCONTRI, x.gironi, n),
+                ru.PLAYOFF: ru.testo_valore(ru.PLAYOFF, (f.squadre_playoff, f.con_play_in), n), ru.TETTO: tetto_}
+    oggi, poi = valori(r), valori(dopo)
+    righe = [{"tema": k, "nome": ru.NOMI[k], "oggi": oggi[k], "dopo": poi[k] if poi[k] != oggi[k] else None}
+             for k in oggi]
+    return righe + [{"tema": ru.ESPANSIONE, "nome": "Squadre", "oggi": f"{n} squadre",
+                     "dopo": f"{n + cx.nuove_squadre} squadre" if cx.nuove_squadre else None}]
+
+
+def riunioni(car):
+    """DEC93: la riunione di quest'estate (se c'è), le regole di oggi e i voti delle estati passate, dal più recente."""
+    L = car.lega
+    r = L.stagione.riunione if L.stagione is not None else None
+    if r is not None and car.fase != "riunione" and not r.votata:
+        r = None
+    passate = [{"stagione": x.stagione, "proposte": [proposta_riunione(car, x, p) for p in x.proposte]}
+               for x in reversed(L.riunioni) if x.votata]
+    return {"aperta": car.fase == "riunione", "regole": regole_oggi(car), "passate": passate,
+            "oggi": None if r is None else {"stagione": r.stagione, "squadre": r.squadre,
+                                            "servono": ru.servono(r.squadre), "votata": r.votata,
+                                            "proposte": [proposta_riunione(car, r, p) for p in r.proposte]}}
+
+
+def espansione(car):
+    """DEC94: il draft di espansione dell'estate. Prima: le squadre nuove e i giocatori da proteggere (con quelli
+    proposti); dopo: chi hai perso, i crediti e le scelte di ogni squadra nuova."""
+    L, u = car.lega, car.u
+    e = L.stagione.espansione if L.stagione is not None else None
+    if e is None:
+        return {"attiva": False}
+    cx, volte = L.contesto, L.regole.cassa.entrata / cs.ENTRATA
+    nuove = [{**car.club(s), "tecnico": s.tecnico.nome if s.tecnico is not None else None} for s in e.nuove]
+    esito = {"attiva": True, "fatta": e.fatta, "nuove": nuove}
+    if not e.fatta:
+        orizzonte = u.direttore.orizzonte
+
+        def peso(g):   # come es.protetti, con le stime dell'utente e senza toccare il caso (DEC32)
+            return (g.proiezione(orizzonte) + u.conoscenza.vista(g) + cb.potenziale_atteso(u, g)
+                    + es.affare(g, cx.riferimento, cx.tetto))
+        ordine = sorted(u.rosa, key=lambda g: (-peso(g), g.id))
+        quanti = es.quanti_protetti(u)
+        return {**esito, "quanti": quanti, "scelte_massime": es.SCELTE_MASSIME,
+                "quota": round(volte * es.QUOTA * len(e.nuove), 2), "compenso": round(volte * es.COMPENSO, 2),
+                "giocatori": [{**breve(car, g), "contratto": contratto(g), "proposto": i < quanti}
+                              for i, g in enumerate(ordine)]}
+    per_club = {s.numero: [] for s in e.nuove}
+    for numero, (a, gid, da) in enumerate(e.scelte, start=1):
+        g = L.giocatori[gid]
+        per_club[a].append({**breve(car, g), "contratto": contratto(g), "da": club(car, da), "scelta": numero})
+    persi = [{**x, "a": club(car, a)} for a, righe in per_club.items() for x in righe if x["da"]["numero"] == u.numero]
+    return {**esito, "persi": persi, "crediti": e.crediti.get(u.numero, 0.0),
+            "scelte": [{"club": x, "giocatori": per_club[x["numero"]]} for x in nuove]}
 
 
 LETTURE = {
+    "riunioni": riunioni, "espansione": espansione,
     "rosa": rosa, "scheda": scheda, "tecnico": tecnico, "classifica": classifica, "calendario": calendario,
     "final_eight": final_eight, "playoff": playoff, "partita": partita, "serie": serie, "leader": leader,
     "premi": premi, "elenco": elenco, "anteprima_scambio": anteprima_scambio, "storia": storia, "notizie": notizie,

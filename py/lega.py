@@ -28,7 +28,8 @@ import tecnici as tc
 
 @dataclass(frozen=True)
 class Regole:
-    """Impostazioni della carriera, scelte all'inizio e mai cambiate."""
+    """Impostazioni della carriera, scelte all'inizio. Lotteria, incontri, playoff, margine del tetto e numero di
+    squadre possono cambiare con un voto della lega (DEC93, DEC94): allora la carriera prende un oggetto nuovo."""
     squadre: int = c.SQUADRE_BASE
     lotteria: str = draft.MODERNA  # formato della lotteria (LEG022, DEC56, DEC61); vero/falso valgono moderna/nessuna
     giri_annuali: int = 2
@@ -41,6 +42,7 @@ class Regole:
     play_in: bool = True         # gli ultimi due posti dei playoff si giocano nel play-in (LEG008, DEC51)
     gironi: int = 2              # incontri tra due club in regular season: 2, 3 (il terzo in campo neutro) o 4 (DEC60)
     oggi: bool = False           # giocatori veri della stagione 2026-27, giovani del draft inventati (LEG166, DEC62)
+    margine: float = 1.0         # moltiplica il tetto: lo spostano solo le riunioni di lega (LEG216)
 
     def __post_init__(self):
         object.__setattr__(self, "lotteria", draft.modo_lotteria(self.lotteria))
@@ -68,6 +70,9 @@ class Contesto:
     stagione: int = 1
     passo: int = 0                       # indice del prossimo passo della stagione
     con_summer: bool = True              # i salvataggi di prima della Summer League hanno un passo in meno (DEC86)
+    con_riunioni: bool = True            # quelli di prima delle riunioni di lega due in meno (DEC93)
+    riforme: dict = field(default_factory=dict)   # campi di Regole approvati, dalla prossima stagione (LEG216)
+    nuove_squadre: int = 0               # quante ne entrano la prossima estate (LEG217)
     soglie_tecnici: tuple = (0.0, 0.0, 0.0)
     medie_filosofia: dict = field(default_factory=dict)
     medie_tendenze: dict = field(default_factory=dict)   # posizione → {TNDnnn: media del catalogo} (LEG067)
@@ -190,6 +195,8 @@ class Stagione:
     draft: object = None                              # draft.Draft annuale in corso o finito (DEC31)
     summer: object = None                             # DEC86: summer.SummerLeague dell'estate
     mercato: object = None                            # DEC90: mercato.Mercato, le giornate degli svincolati
+    riunione: object = None                           # DEC93: riunioni.Riunione dell'estate
+    espansione: object = None                         # DEC94: espansione.Espansione dell'estate, se entrano squadre nuove
     esonero_utente: int | None = None                 # club che l'utente ha lasciato perché esonerato (LEG042)
     giorno: int = 0                                   # giornate giocate in tutte le competizioni (DEC32)
     dettagli: dict = field(default_factory=dict)      # chiave della gara → dettaglio, solo con l'utente (DEC32)
@@ -221,6 +228,7 @@ class Lega:
     storico: list = field(default_factory=list)
     inizio: dict = field(default_factory=dict)   # creazione: ordine del draft iniziale, tappa, turni; poi le scelte
     inventati: dict | None = None   # catalogo inventato della carriera (inventati.genera), None con quello vero
+    riunioni: list = field(default_factory=list)   # tutte le riunioni di lega, dalla più vecchia (DEC93)
 
     @property
     def utente(self):
