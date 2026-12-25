@@ -64,7 +64,7 @@ SOGLIA_CESSIONE = 0.0      # LEG184: gli basta non perderci se dà via chi ha ch
 PESO_PANCHINA = 0.1
 PANCHINA = 4               # i migliori fuori dalla rotazione che contano
 RIMPIAZZO = 10.0           # una riserva vale per quanto supera RIF meno questi punti
-PESO_SPAZIO = 0.03         # punti per credito liberato nel tetto
+PESO_SPAZIO = 0.03         # punti per credito liberato nel tetto, al livello degli stipendi dell'inizio (LEG235)
 INSERIMENTO = 0.06         # punti per giocatore nuovo della rotazione, per punto di affiatamento sopra il riferimento
 AFFIATAMENTO_RIF = 55.0
 # LEG094: valore della scelta numero k: giocatore atteso a − b·ln k con crescita che manca d (misurati sui draft
@@ -577,7 +577,7 @@ def guadagno(rosa, cede, riceve):
     u0, p0, r0 = rosa.base
     u1, p1, r1 = rosa.bilancio(cede, riceve)
     ceduti, ricevuti = stipendi(cede), stipendi(riceve)
-    spazio = (ceduti - ricevuti) * (PESO_SPAZIO if math.isfinite(q.tetto) else 0.0)
+    spazio = (ceduti - ricevuti) * (PESO_SPAZIO / ct.livello(q.tetto) if math.isfinite(q.tetto) else 0.0)
     monte = s.monte()
     tassa = ct.tassa(q.modo, q.tetto, monte - ceduti + ricevuti) - ct.tassa(q.modo, q.tetto, monte)
     vc = cs.valore_credito(s, q.par)
@@ -704,7 +704,7 @@ def problemi_somma(q, s, cede, riceve, nome):
         return []
     if ct.ammesso_senza_somma([g.contratto.stipendio for g in via if g not in soli],
                               [g.contratto.stipendio for g in soli],
-                              [g.contratto.stipendio for g in giocatori(riceve)]):
+                              [g.contratto.stipendio for g in giocatori(riceve)], ct.livello(q.tetto)):
         return []
     if len(soli) == 1:
         return [f"{nome(s)} non può sommare lo stipendio di {soli[0].nome} a quello degli altri: è arrivato da poco con "

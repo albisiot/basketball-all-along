@@ -1401,17 +1401,18 @@ def clima_rinnovi(lega, quali=None):
     return mc.clima(lega.squadre, f"{lega.seme}|rinnovi|{lega.contesto.stagione}", quali)
 
 
-def rinnovo_anticipato(lega, s, gid, conferma=True, anni=None, q=None):
+def rinnovo_anticipato(lega, s, gid, conferma=True, anni=None, q=None, variazione=0.0):
     """LEG087, LEG205: rinnovo anticipato dell'utente, per anni stagioni (DEC41; None = la durata proposta): in estate
     dopo le scadenze o a metà stagione con tutti, nel resto della stagione solo con chi è in scadenza. Con
-    conferma=False restituisce solo le condizioni. q: il clima, se è già calcolato. Solleva ValueError se non si può."""
+    conferma=False restituisce solo le condizioni. variazione: di quanto lo stipendio cambia ogni stagione (LEG236). q: il
+    clima, se è già calcolato. Solleva ValueError se non si può."""
     prossimo = NOMI_PASSI[lega.contesto.passo]
     in_stagione = prossimo in PASSI_STAGIONE and lega.stagione is not None and bool(lega.stagione.calendario)
     if not in_stagione and momento_mercato(lega) != "estate":
         raise ValueError("I rinnovi anticipati si fanno durante la stagione o in estate, dopo le scadenze")
     g = lega.giocatori[gid]
     nuovo, motivo = mc.anticipato(g, s, in_stagione, lega.contesto.stagione, lega.regole.tetto, lega.contesto.tetto,
-                                  lega.contesto.riferimento, anni, q or clima_rinnovi(lega, {s.numero}))
+                                  lega.contesto.riferimento, anni, q or clima_rinnovi(lega, {s.numero}), variazione)
     if nuovo is None:
         raise ValueError(motivo)
     if in_stagione and g.contratto.anni > 1 and momento_mercato(lega) != "meta":
@@ -1424,9 +1425,13 @@ def rinnovo_anticipato(lega, s, gid, conferma=True, anni=None, q=None):
 def trattative_rinnovi(lega, s):
     """LEG206: per ogni giocatore del club s in scadenza, che cosa chiede per restare prima che il mercato apra, con il
     tetto e il riferimento che il passo dei contratti sta per calcolare. Solo una lettura."""
-    modo = lega.regole.tetto
-    return mc.prospetto_scadenze(s, clima_rinnovi(lega, {s.numero}), modo,
-                                 mc.calcola_tetto(lega.squadre, modo, lega.regole.margine), mc.riferimento(lega.squadre))
+    return mc.prospetto_scadenze(s, clima_rinnovi(lega, {s.numero}), lega.regole.tetto, prossimo_tetto(lega),
+                                 mc.riferimento(lega.squadre))
+
+
+def prossimo_tetto(lega):
+    """LEG235: il tetto dell'estate che comincia, con l'aumento in più che la lega ha votato (LEG216)."""
+    return mc.prossimo_tetto(lega.squadre, lega.regole.tetto, lega.contesto.tetto, lega.contesto.aumento)
 
 
 def scegli_rinnovi(lega, s, ids):
@@ -1446,14 +1451,21 @@ def controlla_massimo(lega, g, stipendio):
         raise ValueError(f"alla sua età lo stipendio massimo è {cifra(massimo)}")
 
 
-def offri(lega, s, gid, stipendio, anni=None):
+def controlla_minimo(lega, stipendio):
+    """LEG235: l'offerta dell'utente non sta sotto lo stipendio minimo di quest'anno."""
+    minimo = ct.minimo(lega.contesto.tetto)
+    if stipendio < minimo - 1e-9:
+        raise ValueError(f"lo stipendio minimo di quest'anno è {cifra(minimo)}")
+
+
+def offri(lega, s, gid, stipendio, anni=None, variazione=0.0):
     """LEG088, DEC41: offerta dell'utente a uno svincolato per la sessione del mercato (passo 21), per anni stagioni:
-    da 1 al massimo per la sua età (None = la durata di mercato)."""
+    da 1 al massimo per la sua età (None = la durata di mercato). stipendio: quello della prima stagione, che poi cambia
+    ogni anno di «variazione» (LEG236)."""
     g = lega.giocatori.get(gid)
     if g is None or g.squadra is not None or g not in lega.liberi:
         raise ValueError(f"non è svincolato: {gid}")
-    if stipendio < ct.MINIMO - 1e-9:
-        raise ValueError(f"lo stipendio minimo è {ct.MINIMO:g}".replace(".", ","))
+    controlla_minimo(lega, stipendio)
     if g.ex_squadra == s.numero and um.rifiuta(g.umore):   # DEC45, LEG153
         raise ValueError("è troppo scontento per tornare da voi")
     controlla_massimo(lega, g, stipendio)
@@ -1461,8 +1473,10 @@ def offri(lega, s, gid, stipendio, anni=None):
     anni = ct.durata(g.eta_effettiva) if anni is None else int(anni)
     if not 1 <= anni <= massimo:
         raise ValueError(f"alla sua età il contratto dura da 1 a {massimo} stagioni")
+    variazione = mc.controlla_variazione(g, s, stipendio, anni, variazione, lega.contesto.tetto)
     s.offerte[gid] = round(stipendio, 2)
     s.durate[gid] = anni
+    s.forme[gid] = variazione
 
 
 def firma_minimo(lega, s, gid):
@@ -1502,16 +1516,16 @@ def taglia_in_stagione(lega, s, gid):
     dopo_scambi(lega, estate=False)
 
 
-def firma_in_stagione(lega, s, gid, stipendio, anni=None):
+def firma_in_stagione(lega, s, gid, stipendio, anni=None, variazione=0.0):
     """DEC54, LEG160: l'offerta dell'utente a uno svincolato in stagione, finché mancano almeno 10 giornate: firma
-    subito se lo stipendio arriva alla richiesta (5% in più per ogni offerta che ha già rifiutato in questa stagione)
+    subito se lo stipendio medio (LEG236) arriva alla richiesta (5% in più per ogni offerta che ha già rifiutato in questa
+    stagione)
     e rispetta le regole del tetto; non torna chi ha lasciato il club troppo scontento (LEG153). Restituisce vero se
     firma."""
     g = lega.giocatori.get(gid)
     if g is None or g.squadra is not None or g not in lega.liberi:
         raise ValueError(f"non è svincolato: {gid}")
-    if stipendio < ct.MINIMO - 1e-9:
-        raise ValueError(f"lo stipendio minimo è {ct.MINIMO:g}".replace(".", ","))
+    controlla_minimo(lega, stipendio)
     if g.ex_squadra == s.numero and um.rifiuta(g.umore):
         raise ValueError("è troppo scontento per tornare da voi")
     controlla_massimo(lega, g, stipendio)
@@ -1520,8 +1534,10 @@ def firma_in_stagione(lega, s, gid, stipendio, anni=None):
     if not 1 <= anni <= massimo:
         raise ValueError(f"alla sua età il contratto dura da 1 a {massimo} stagioni")
     st, cx = lega.stagione, lega.contesto
+    variazione = mc.controlla_variazione(g, s, stipendio, anni, variazione, cx.tetto)
     rifiuti = st.rifiuti_svincolati.get(gid, 0)
-    if not mc.firma_in_stagione(g, s, stipendio, anni, lega.regole.tetto, cx.tetto, cx.riferimento, rifiuti):
+    if not mc.firma_in_stagione(g, s, stipendio, anni, lega.regole.tetto, cx.tetto, cx.riferimento, rifiuti,
+                                variazione):
         st.rifiuti_svincolati[gid] = rifiuti + 1
         return False
     lega.liberi.remove(g)
@@ -2036,6 +2052,7 @@ def lascia_utente(s):
     s.rinnovi.clear()
     s.offerte.clear()
     s.durate.clear()
+    s.forme.clear()
     s.incarichi = []
     s.priorita = tt.NORMALE
     s.rotazioni = {}
@@ -2064,7 +2081,7 @@ def completa_utente(lega, s):
     del draft, e chi arriva firma una stagione al minimo. Restituisce chi è arrivato."""
     prima = set(g.id for g in s.rosa)
     lega.liberi, _ = draft.completa_rose([s], lega.liberi, lega.riserva, lega.rnd)
-    mc.completa_contratti([s])
+    mc.completa_contratti([s], lega.contesto.tetto)
     return [g for g in s.rosa if g.id not in prima]
 
 
@@ -2430,16 +2447,16 @@ def staff(lega):
 
 
 def contratti(lega):
-    """15. Tetto della stagione dalla media dei monti della stagione finita (LEG085), riferimento degli stipendi
-    (LEG083), contratti con una stagione in meno, scadenze (LEG084) con la trattativa prima del mercato (LEG206) e
+    """15. Il tetto sale (LEG235), riferimento degli stipendi (LEG083), contratti con una stagione in meno e lo stipendio
+    di quella nuova (LEG236), scadenze (LEG084) con la trattativa prima del mercato (LEG206) e
     rinnovi anticipati del computer (LEG087).
     Ogni passo estivo che sposta giocatori riallinea l'intesa alle rose (LEG062)."""
     st, cx, modo = lega.stagione, lega.contesto, lega.regole.tetto
-    cx.tetto = mc.calcola_tetto(lega.squadre, modo, lega.regole.margine)
+    cx.tetto, cx.aumento = prossimo_tetto(lega), 0.0
     cx.riferimento = mc.riferimento(lega.squadre)
     st.conteggi["monte_finito"] = statistics.fmean(s.monte() for s in lega.squadre)
     q = clima_rinnovi(lega)
-    mc.inizio_estate(lega.squadre, lega.liberi)
+    mc.inizio_estate(lega.squadre, lega.liberi, cx.tetto)
     accordi = [] if lega.utente is None else [gid for gid, x in lega.utente.rinnovi.items() if x is not True]
     mc.scadenze(lega.squadre, lega.liberi, modo, cx.tetto, cx.riferimento, st.conteggi, lega.rnd, q)
     for gid in accordi:   # LEG206: un accordo vale come il rinnovo di questa stagione (LEG087)
@@ -2548,7 +2565,8 @@ def scelte_da_firmare(lega):
     """LEG234: i giovani che l'utente ha preso nel draft appena finito, prima che firmino: (giro, numero della scelta,
     giocatore, contratto da esordiente)."""
     fatte = [(numero, x) for numero, x in enumerate(lega.stagione.draft.fatte, start=1) if x[3] is not None]
-    return [(giro, numero, lega.giocatori[gid], ct.esordiente(posto, len(fatte)))
+    livello = ct.livello(lega.contesto.tetto)
+    return [(giro, numero, lega.giocatori[gid], ct.esordiente(posto, len(fatte), livello))
             for posto, (numero, (giro, _, chi, gid)) in enumerate(fatte, start=1) if chi == lega.utente.numero]
 
 
@@ -2582,7 +2600,8 @@ def draft_annuale(lega):
     non_scelti = d.candidati.rimasti()
     for numero, (_, _, chi, gid) in enumerate(st.scelte, start=1):
         if gid not in st.rinunce:
-            mc.contratto_esordiente(lega.giocatori[gid], lega.per_numero[chi], numero, len(st.scelte))
+            mc.contratto_esordiente(lega.giocatori[gid], lega.per_numero[chi], numero, len(st.scelte),
+                                    lega.contesto.tetto)
     if st.scelte:
         st.conteggi["deviazione_scelte"] = statistics.fmean(
             lega.per_numero[chi].conoscenza.deviazione(lega.giocatori[gid]) for _, _, chi, gid in st.scelte)
@@ -2788,7 +2807,7 @@ def convinci_club(lega, tema, numero, verso, voto=False, amici=()):
 
 def vota_riunione(lega, voti=None):
     """LEG215, LEG216: il voto dell'utente (tema → vero o falso, uno per ogni proposta), poi si contano i voti. Quello
-    che passa vale dalla prossima stagione; le squadre nuove entrano la prossima estate."""
+    che passa vale dalla prossima stagione; squadre nuove e aumento del tetto dalla prossima estate."""
     st, cx, u = lega.stagione, lega.contesto, lega.utente
     r = riunione_aperta(lega)
     if u is not None:
@@ -2804,6 +2823,7 @@ def vota_riunione(lega, voti=None):
     for p in r.proposte:
         if ru.conta(p, r.squadre):
             cx.riforme.update(ru.riforma(p))
+            cx.aumento = max(cx.aumento, ru.aumento(p), key=abs)
             if p.tema == ru.ESPANSIONE:
                 cx.nuove_squadre = p.dopo
     st.conteggi.update({"proposte": len(r.proposte), "approvate": sum(p.approvata for p in r.proposte)})
@@ -2865,7 +2885,7 @@ def risposte_mercato(lega, m):
         soglia = mc.soglia_firma(m, m.giorno + 1, mc.caso_giocatore(m, g, lega.squadre)[0])
         chiede = mc.per_firmare(m, g, u, lega.squadre, offerte, modo, cx.tetto, cx.riferimento, lega.rnd, quadro)
         ostacolo = mc.ostacolo_offerta(g, u, u.offerte[gid], modo, cx.tetto)
-        basta = ostacolo is None and chiede is not None and chiede <= u.offerte[gid] + 1e-9
+        basta = ostacolo is None and chiede is not None and chiede <= mc.media_offerta(u, g) + 1e-9
         vicino = altre[0]["squadra"].numero if altre and altre[0]["utilita"] >= soglia and not basta else None
         risposte[gid] = {"giorno": m.giorno, "vicino": vicino, "chiede": chiede,
                          "ostacolo": ostacolo, "basta": basta, "troppo": chiede is not None
@@ -2892,7 +2912,7 @@ def completamento(lega):
     tagliati = {s.numero: {g.id for g in draft.taglia_esuberi(s, lega.rnd, lega.liberi, prime)} for s in ordine}
     lega.liberi, cambi = draft.rinnova_panchine(ordine, lega.liberi, lega.rnd, tagliati, prime)
     lega.liberi, conte = draft.completa_rose(ordine, lega.liberi, lega.riserva, lega.rnd)
-    mc.completa_contratti(lega.squadre)
+    mc.completa_contratti(lega.squadre, lega.contesto.tetto)
     st.conteggi.update({"tagli": sum(map(len, tagliati.values())), "cambi_panchina": cambi, **conte})
     for s in lega.squadre:
         al.pulisci(s, lega.giocatori, lega.contesto.medie_tre)
@@ -3030,7 +3050,8 @@ def mercato_stagione(lega):
         "casse_vuote": sum(1 for v in casse if v < 0.5),
         "stipendio_medio": statistics.fmean(stipendi),
         "stipendio_max": max(stipendi),
-        "al_minimo": sum(1 for g in (g for s in lega.squadre for g in s.rosa) if g.contratto.stipendio <= ct.MINIMO),
+        "al_minimo": sum(1 for g in (g for s in lega.squadre for g in s.rosa)
+                        if g.contratto.stipendio <= ct.minimo(cx.tetto) + ct.EPS),
         "esordienti": sum(1 for s in lega.squadre for g in s.rosa if g.contratto.esordiente),
         "stipendio_tecnici": statistics.fmean(s.tecnico.contratto.stipendio for s in lega.squadre
                                               if s.tecnico is not None),

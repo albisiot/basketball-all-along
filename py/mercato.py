@@ -63,6 +63,10 @@ RIALZO_SVINCOLATO = 0.05    # ogni offerta rifiutata alza del 5% la richiesta di
 FUORI_LUNGO = 15            # il computer cerca un sostituto per chi della rotazione è fuori almeno 15 partite
 CONSIDERATI_STAGIONE = 40   # gli svincolati migliori per stima pubblica che il computer esamina in stagione
 TURNI_TETTO = 50            # LEG180: ricalcoli del tetto iniziale (ne bastano pochi)
+# LEG236 (DEC103): che contratto fa il computer, secondo l'età effettiva
+ETA_SALE = 26               # fino a qui lo stipendio sale ogni stagione
+ETA_SCENDE = 30             # da qui scende; in mezzo sale solo se il club resta con poco spazio
+SPAZIO_STRETTO = 0.05       # «poco»: meno di questa quota del tetto
 EPS = 1e-9
 
 
@@ -73,7 +77,63 @@ def valore_atteso(g):
 
 def richiesta(g, rif, valore_tetto):
     """LEG083, LEG180: stipendio di mercato del giocatore, mai sopra il massimo per la sua età."""
-    return min(ct.stipendio_mercato(valore_atteso(g), rif), ct.massimo(g.eta, valore_tetto))
+    return min(ct.stipendio_mercato(valore_atteso(g), rif, ct.livello(valore_tetto)), ct.massimo(g.eta, valore_tetto))
+
+
+def suo(g, s):
+    """LEG236: il giocatore è del club, o lo era fino a quest'estate."""
+    return s.numero in (g.squadra, g.ex_squadra)
+
+
+def variazione_massima(g, s):
+    """LEG236: di quanto può cambiare ogni stagione il suo stipendio in un contratto con il club s: 8% se è già suo, 5%
+    se arriva da fuori."""
+    return ct.VARIAZIONE_SUOI if suo(g, s) else ct.VARIAZIONE_ALTRI
+
+
+def controlla_variazione(g, s, primo, anni, variazione, valore_tetto):
+    """LEG236: la variazione che l'utente può dare a un contratto; solleva ValueError se non si può. Con una stagione sola
+    non conta."""
+    if variazione not in ct.VARIAZIONI:
+        raise ValueError("Lo stipendio può restare uguale, salire o scendere del 5% o dell'8% a stagione")
+    if anni < 2 or not variazione:
+        return 0.0
+    if abs(variazione) > variazione_massima(g, s) + EPS:
+        raise ValueError("L'8% a stagione vale solo con i tuoi giocatori: con chi arriva da fuori al massimo il 5%")
+    basso = ct.minimo(valore_tetto)
+    if primo <= basso + EPS:
+        raise ValueError("Al minimo lo stipendio non può cambiare da una stagione all'altra")
+    if primo * (1 + variazione * (anni - 1)) < basso - EPS:
+        raise ValueError(f"Scendendo così finirebbe sotto lo stipendio minimo ({cifra(basso)})")
+    return variazione
+
+
+def cifra(x):
+    return f"{round(x, 2):g}".replace(".", ",")
+
+
+def forma(g, s, medio, anni, modo, valore_tetto, monte, ecc=None):
+    """LEG236: come un club del computer divide lo stipendio medio tra le stagioni: sale per chi ha fino a 26 anni
+    effettivi, scende da 30 in su, e in mezzo sale se dopo la firma il club avrebbe poco spazio; dell'8% con i suoi, del 5%
+    con gli altri. monte: gli stipendi del club senza di lui. Resta uguale un contratto che salendo comincerebbe dal
+    minimo, e uno che scende se la prima stagione, che costa di più, non entra nelle regole. Restituisce il contratto."""
+    eta, basso, v = g.eta_effettiva, ct.minimo(valore_tetto), 0.0
+    if anni > 1 and medio > basso + EPS:
+        if eta <= ETA_SALE:
+            v = 1
+        elif eta >= ETA_SCENDE:
+            v = -1
+        elif valore_tetto - monte - medio < SPAZIO_STRETTO * valore_tetto and math.isfinite(valore_tetto):
+            v = 1
+        v *= variazione_massima(g, s)
+    primo = max(basso, ct.prima_stagione(medio, anni, v))
+    if (v > 0 and primo <= basso + EPS
+            or v < 0 and (primo > ct.massimo(g.eta, valore_tetto) + EPS or primo * (1 + v * (anni - 1)) < basso - EPS
+                          or not ct.firma_ammessa(modo, valore_tetto, monte, primo, ecc)
+                          or not regge_tassa(s, modo, valore_tetto, monte, monte + primo))):
+        primo, v = medio, 0.0
+    return ct.nuovo(primo, anni, v, bird=ecc == ct.BIRD and monte + primo > valore_tetto + EPS,
+                    minimo=primo <= basso + EPS)
 
 
 def riferimento(squadre):
@@ -101,7 +161,8 @@ def firma(g, s, contratto):
 
 def contratti_iniziali(squadre, modo, rif, rnd):
     """LEG083: dopo il draft iniziale stipendio di mercato e durata casuale da 1 a 4 stagioni (al minimo fino a 2,
-    LEG181). Restituisce il tetto: dipende dagli stipendi e il massimo (LEG180) dipende dal tetto, quindi si
+    LEG181). Metà dei contratti lunghi sale o scende ogni stagione, secondo l'età (LEG236): la prima è comunque al
+    prezzo di mercato. Restituisce il tetto: dipende dagli stipendi e il massimo (LEG180) dipende dal tetto, quindi si
     ricalcolano a turno finché il tetto non si muove più."""
     valore_tetto = math.inf
     for _ in range(TURNI_TETTO):
@@ -115,25 +176,42 @@ def contratti_iniziali(squadre, modo, rif, rnd):
         for g in s.rosa:
             stipendio = richiesta(g, rif, valore_tetto)
             anni = ct.durata_firmata(rnd.randint(*ct.DURATA_INIZIALE), stipendio, stipendio)
-            g.contratto = ct.Contratto(stipendio=stipendio, durata=anni, anni=anni)
+            g.contratto = ct.nuovo(stipendio, anni, variazione_iniziale(g, stipendio, anni))
     return calcola_tetto(squadre, modo)
 
 
-def calcola_tetto(squadre, modo, margine=1.0):
-    """LEG085: margine del modo × media dei monti ingaggi, per quello deciso nelle riunioni di lega (LEG216)."""
-    return margine * ct.tetto(modo, statistics.fmean(s.monte() for s in squadre))
+def variazione_iniziale(g, stipendio, anni):
+    """LEG236: nel draft iniziale un contratto lungo su due cambia ogni stagione, dell'8 o del 5%: sale fino a 28 anni
+    effettivi, poi scende. Il caso è del giocatore, non della lega."""
+    caso = random.Random(f"{g.id}|{stipendio}|{anni}")
+    if anni < 2 or stipendio <= ct.MINIMO + EPS or caso.random() < 0.5:
+        return 0.0
+    v = caso.choice((ct.VARIAZIONE_ALTRI, ct.VARIAZIONE_SUOI)) * (1 if g.eta_effettiva <= 28 else -1)
+    return v if stipendio * (1 + v * (anni - 1)) >= ct.MINIMO else 0.0
 
 
-def inizio_estate(squadre, liberi):
-    """Passo 15, prima del tetto: i tagli della stagione finita non pesano più, i contratti hanno una stagione in
-    meno; chi è svincolato da una stagione intera non ha più un club di prima. Chi è arrivato con uno scambio nella
-    stagione finita si somma di nuovo (LEG170)."""
+def calcola_tetto(squadre, modo):
+    """LEG085: il tetto della prima stagione: margine del modo × media dei monti ingaggi."""
+    return ct.Tetto(ct.tetto(modo, statistics.fmean(s.monte() for s in squadre)))
+
+
+def prossimo_tetto(squadre, modo, valore_tetto, in_piu=0.0):
+    """LEG235: il tetto dell'estate dopo una stagione con i monti di adesso; in_piu: quello votato dalla lega (LEG216)."""
+    return ct.prossimo_tetto(modo, valore_tetto, statistics.fmean(s.monte() for s in squadre), in_piu)
+
+
+def inizio_estate(squadre, liberi, valore_tetto=None):
+    """Passo 15: i tagli della stagione finita non pesano più, i contratti hanno una stagione in meno e lo stipendio di
+    quella nuova (LEG236), mai sotto il minimo di quest'anno (LEG235); chi è svincolato da una stagione intera non ha più
+    un club di prima. Chi è arrivato con uno scambio nella stagione finita si somma di nuovo (LEG170)."""
     for s in squadre:
         s.morto = 0.0
         for g in s.rosa:
             g.somma_dal = None
             if g.contratto is not None:
                 g.contratto.passa_stagione()
+                if not g.contratto.scaduto:
+                    g.contratto.stipendio = max(g.contratto.stipendio, ct.minimo(valore_tetto))
     for g in liberi:
         libera(g)
 
@@ -211,21 +289,27 @@ def chiede_rinnovo(g, s, q, rif, valore_tetto, minimo=0.0):
     return max(round(min(vuole, massimo), 2), minimo), volte, motivi
 
 
-def trattativa(g, s, q, modo, valore_tetto, rif, monte):
+def trattativa(g, s, q, modo, valore_tetto, rif, monte, scelta=None):
     """LEG206: il contratto nuovo che il giocatore appena scaduto accetta dal suo club prima che il mercato apra.
-    monte: gli stipendi del club senza di lui. Restituisce {stipendio, anni, minimo, massimo, volte, motivi, bird,
-    perche}: perche è None se si può fare, «rifiuta» se è troppo scontento, «mercato» se vuole provare il mercato,
-    «tetto» se lo stipendio non entra nelle regole del tetto."""
+    monte: gli stipendi del club senza di lui; scelta: (stagioni, variazione) se l'utente ha già deciso (LEG236).
+    Restituisce {stipendio, primo, anni, minimo, massimo, volte, motivi, bird, perche}: stipendio è la media delle
+    stagioni, primo quello della prima; perche è None se si può fare (senza una scelta, in almeno un modo), «rifiuta» se è
+    troppo scontento, «mercato» se vuole provare il mercato, «tetto» se lo stipendio non entra nelle regole del tetto."""
     if um.rifiuta(g.umore):
         return {"perche": "rifiuta", "motivi": []}
     stipendio, volte, motivi = chiede_rinnovo(g, s, q, rif, valore_tetto)
     if stipendio is None:
         return {"perche": "mercato", "motivi": motivi}
-    massimo = ct.durata_firmata(ct.durata_massima(g.eta_effettiva), stipendio, stipendio)
-    return {"stipendio": stipendio, "anni": ct.durata_firmata(ct.durata(g.eta_effettiva), stipendio, stipendio),
+    basso = ct.minimo(valore_tetto)
+    massimo = ct.durata_firmata(ct.durata_massima(g.eta_effettiva), stipendio, stipendio, basso)
+    anni, v = scelta if scelta is not None else (massimo, ct.VARIAZIONE_SUOI if stipendio > basso + EPS else 0.0)
+    primo = min(max(basso, ct.prima_stagione(stipendio, max(1, min(massimo, anni)), v)),
+                max(stipendio, ct.massimo(g.eta, valore_tetto)))
+    return {"stipendio": stipendio, "primo": primo if scelta is not None else stipendio,
+            "anni": ct.durata_firmata(ct.durata(g.eta_effettiva), stipendio, stipendio, basso),
             "minimo": 1, "massimo": massimo, "volte": volte, "motivi": motivi,
-            "bird": monte + stipendio > valore_tetto + EPS,
-            "perche": None if ct.firma_ammessa(modo, valore_tetto, monte, stipendio, eccezione(g, s)) else "tetto"}
+            "bird": monte + primo > valore_tetto + EPS,
+            "perche": None if ct.firma_ammessa(modo, valore_tetto, monte, primo, eccezione(g, s)) else "tetto"}
 
 
 def in_ordine(scadono):
@@ -261,10 +345,10 @@ def scadenze(squadre, liberi, modo, valore_tetto, rif, conteggi, rnd=None, q=Non
                 nuovo = richiesta(g, rif, valore_tetto)
                 if (ct.firma_ammessa(modo, valore_tetto, monte, nuovo, eccezione(g, s))
                         and (s.utente or regge_tassa(s, modo, valore_tetto, monte + k.stipendio, monte + nuovo))):
-                    anni = ct.durata_firmata(ct.durata(g.eta_effettiva), nuovo, nuovo)
-                    g.contratto = ct.Contratto(stipendio=nuovo, durata=anni, anni=anni,
-                                               bird=monte + nuovo > valore_tetto + EPS)
-                    monte += nuovo
+                    anni = ct.durata_firmata(ct.durata(g.eta_effettiva), nuovo, nuovo, ct.minimo(valore_tetto))
+                    g.contratto = (ct.nuovo(nuovo, anni, bird=monte + nuovo > valore_tetto + EPS) if s.utente
+                                   else forma(g, s, nuovo, anni, modo, valore_tetto, monte, eccezione(g, s)))
+                    monte += g.contratto.stipendio
                     conteggi["prelazioni"] = conteggi.get("prelazioni", 0) + 1
                     continue
             da_trattare.append(g)
@@ -272,10 +356,8 @@ def scadenze(squadre, liberi, modo, valore_tetto, rif, conteggi, rnd=None, q=Non
         for g in da_trattare:
             accordo = _tratta(g, s, q, modo, valore_tetto, rif, monte, rnd) if q is not None else None
             if accordo is not None:
-                stipendio, anni, bird_ = accordo
-                g.contratto = ct.Contratto(stipendio=stipendio, durata=anni, anni=anni, bird=bird_,
-                                           minimo=stipendio <= ct.MINIMO + EPS)
-                monte += stipendio
+                g.contratto = accordo
+                monte += accordo.stipendio
                 conteggi["trattative"] = conteggi.get("trattative", 0) + 1
                 continue
             s.rosa.remove(g)
@@ -284,6 +366,7 @@ def scadenze(squadre, liberi, modo, valore_tetto, rif, conteggi, rnd=None, q=Non
             liberi.append(g)
             conteggi["scaduti"] = conteggi.get("scaduti", 0) + 1
         s.rinnovi.clear()
+        s.forme.clear()
 
 
 def prospetto_scadenze(s, q, modo, valore_tetto, rif):
@@ -291,7 +374,8 @@ def prospetto_scadenze(s, q, modo, valore_tetto, rif):
     solo una lettura, nello stesso ordine e con gli stessi conti di scadenze, prima che i contratti perdano una
     stagione."""
     scadono = in_ordine(g for g in s.rosa if g.contratto is not None and g.contratto.anni <= 1)
-    monte = sum(g.contratto.stipendio for g in s.rosa if g.contratto is not None and g.contratto.anni > 1)
+    monte = sum(max(g.contratto.fra(1), ct.minimo(valore_tetto)) for g in s.rosa
+                if g.contratto is not None and g.contratto.anni > 1)
     altri = []
     for g in scadono:
         k = g.contratto
@@ -307,10 +391,11 @@ def prospetto_scadenze(s, q, modo, valore_tetto, rif):
             altri.append(g)
     esito = {}
     for g in altri:
-        x = esito[g.id] = trattativa(g, s, q, modo, valore_tetto, rif, monte)
         scelta = s.rinnovi.get(g.id)   # attenzione: 1 stagione è uguale a True, si guarda l'identità
-        if scelta is not None and scelta is not True and x["perche"] is None:
-            monte += x["stipendio"]
+        scelta = (scelta, s.forme.get(g.id, 0.0)) if scelta is not None and scelta is not True else None
+        x = esito[g.id] = trattativa(g, s, q, modo, valore_tetto, rif, monte, scelta)
+        if scelta is not None and x["perche"] is None:
+            monte += x["primo"]
     for g in scadono:   # chi resta con l'opzione o la prelazione potrebbe comunque preferire la trattativa
         if g.id not in esito:
             esito[g.id] = trattativa(g, s, q, modo, valore_tetto, rif, monte)
@@ -318,22 +403,28 @@ def prospetto_scadenze(s, q, modo, valore_tetto, rif):
 
 
 def _tratta(g, s, q, modo, valore_tetto, rif, monte, rnd):
-    """LEG206: l'accordo prima del mercato, (stipendio, stagioni, con i diritti Bird) o None. L'utente offre le stagioni
+    """LEG206: il contratto dell'accordo prima del mercato, o None. L'utente offre le stagioni e la variazione (LEG236)
     che ha scelto a quello che il giocatore chiede; il computer tratta con i suoi titolari, se non
     chiedono più del 15% sopra il mercato e se poi regge la tassa, e chiude con probabilità 0,5·competenza/100."""
-    x = trattativa(g, s, q, modo, valore_tetto, rif, monte)
-    if x["perche"] is not None:
-        return None
+    basso = ct.minimo(valore_tetto)
     if s.utente:
         scelta = s.rinnovi.get(g.id)
         if scelta is None or scelta is True:
             return None
-        return x["stipendio"], max(x["minimo"], min(x["massimo"], scelta)), x["bird"]
+        v = s.forme.get(g.id, 0.0)
+        x = trattativa(g, s, q, modo, valore_tetto, rif, monte, (scelta, v))
+        if x["perche"] is not None:
+            return None
+        return ct.nuovo(x["primo"], max(x["minimo"], min(x["massimo"], scelta)), v, bird=x["bird"],
+                        minimo=x["primo"] <= basso + EPS)
+    x = trattativa(g, s, q, modo, valore_tetto, rif, monte, (1, 0.0))
+    if x["perche"] is not None:
+        return None
     if (g.id not in q.club[s.numero][0] or x["volte"] > RINCARO_COMPUTER
             or not regge_tassa(s, modo, valore_tetto, monte, monte + x["stipendio"])
             or rnd.random() >= QUOTA_TRATTATIVE * s.direttore.competenza / 100):
         return None
-    return x["stipendio"], x["anni"], x["bird"]
+    return forma(g, s, x["stipendio"], x["anni"], modo, valore_tetto, monte, eccezione(g, s))
 
 
 def stime(s, rnd):
@@ -380,7 +471,7 @@ def rinnovi_anticipati(squadre, modo, valore_tetto, rif, rnd, conteggi, q=None):
             if nuovo is None or (volte > RINCARO_COMPUTER and nuovo > k.stipendio + EPS):
                 conteggi["rinnovi_mancati"] = conteggi.get("rinnovi_mancati", 0) + 1
                 continue
-            anni = ct.durata_firmata(ct.durata(g.eta_effettiva), nuovo, nuovo)
+            anni = ct.durata_firmata(ct.durata(g.eta_effettiva), nuovo, nuovo, ct.minimo(valore_tetto))
             monte = s.monte() - k.stipendio
             if anni < 2 or not regge_tassa(s, modo, valore_tetto, monte + k.stipendio, monte + nuovo):
                 continue
@@ -388,18 +479,20 @@ def rinnovi_anticipati(squadre, modo, valore_tetto, rif, rnd, conteggi, q=None):
                 continue
             if rnd.random() >= p:
                 continue
-            g.contratto = ct.Contratto(stipendio=nuovo, durata=anni, anni=anni, bird=monte + nuovo > valore_tetto + EPS)
+            g.contratto = forma(g, s, nuovo, anni, modo, valore_tetto, monte, eccezione(g, s))
             conteggi["anticipati"] = conteggi.get("anticipati", 0) + 1
 
 
-def anticipato(g, s, in_stagione, stagione, modo, valore_tetto, rif, anni=None, q=None):
+def anticipato(g, s, in_stagione, stagione, modo, valore_tetto, rif, anni=None, q=None, variazione=0.0):
     """LEG087: il rinnovo anticipato che l'utente può fare, durante la stagione o in estate dopo le scadenze, una volta
     a stagione per giocatore, se il contratto in corso era di almeno 2 stagioni e il nuovo è più lungo. L'utente
     sceglie la durata (DEC41): da una stagione più di quelle che restano al massimo per l'età; in stagione chi è in
     scadenza può sempre aggiungerne almeno una (LEG205). anni None = la durata di mercato, se sta lì in mezzo. Con il
     clima q il giocatore risponde (LEG205): accetta, chiede di più o vuole provare il mercato; senza, conta solo
     l'umore (LEG153).
-    Restituisce ({stipendio, anni, minimo, massimo, bird, volte, motivi}, None) oppure (None, motivo)."""
+    variazione: di quanto lo stipendio cambia ogni stagione (LEG236).
+    Restituisce ({stipendio, primo, variazione, anni, minimo, massimo, bird, volte, motivi}, None), con in stipendio la
+    media delle stagioni e in primo quello della prima, oppure (None, motivo)."""
     k = g.contratto
     if g.squadra != s.numero or k is None:
         return None, "Non è nella tua rosa"
@@ -418,31 +511,38 @@ def anticipato(g, s, in_stagione, stagione, modo, valore_tetto, rif, anni=None, 
             return None, "Vuole provare il mercato" + perche_no(motivi)
     minimo = k.anni + 1
     per_eta = max(ct.durata_massima(g.eta_effettiva), minimo if in_stagione and k.anni == 1 else 0)
-    massimo = ct.durata_firmata(per_eta, nuovo, nuovo)
+    basso = ct.minimo(valore_tetto)
+    massimo = ct.durata_firmata(per_eta, nuovo, nuovo, basso)
     if massimo < minimo:
-        if nuovo <= ct.MINIMO + EPS and per_eta >= minimo:
+        if nuovo <= basso + EPS and per_eta >= minimo:
             return None, f"Un contratto al minimo dura al massimo {ct.DURATA_MINIMO} stagioni"
         return None, "Alla sua età il nuovo contratto non sarebbe più lungo di quello in corso"
     anni = max(minimo, min(massimo, ct.durata(g.eta_effettiva))) if anni is None else int(anni)
     if not minimo <= anni <= massimo:
         return None, f"Il nuovo contratto dura da {minimo} a {massimo} stagioni"
+    primo = max(basso, ct.prima_stagione(nuovo, anni, variazione))
+    try:
+        variazione = controlla_variazione(g, s, primo, anni, variazione, valore_tetto)
+    except ValueError as e:
+        return None, str(e)
     monte = s.monte() - k.stipendio
-    if nuovo > k.stipendio + EPS and not ct.firma_ammessa(modo, valore_tetto, monte, nuovo, eccezione(g, s)):
+    if primo > k.stipendio + EPS and not ct.firma_ammessa(modo, valore_tetto, monte, primo, eccezione(g, s)):
         return None, "Il nuovo stipendio non entra nel tetto ingaggi"
-    return {"stipendio": nuovo, "anni": anni, "minimo": minimo, "massimo": massimo,
-            "bird": monte + nuovo > valore_tetto + EPS, "volte": volte, "motivi": motivi}, None
+    if variazione and primo > max(ct.massimo(g.eta, valore_tetto), k.stipendio) + EPS:
+        return None, f"Alla sua età lo stipendio massimo è {cifra(ct.massimo(g.eta, valore_tetto))}"
+    return {"stipendio": nuovo, "primo": primo, "variazione": variazione, "anni": anni, "minimo": minimo,
+            "massimo": massimo, "bird": monte + primo > valore_tetto + EPS, "volte": volte, "motivi": motivi}, None
 
 
 def rinnova_anticipato(g, nuovo, stagione):
     """LEG087: il nuovo contratto sostituisce il vecchio da subito; l'esordiente perde opzione e prelazione."""
-    g.contratto = ct.Contratto(stipendio=nuovo["stipendio"], durata=nuovo["anni"], anni=nuovo["anni"],
-                               bird=nuovo["bird"])
+    g.contratto = ct.nuovo(nuovo["primo"], nuovo["anni"], nuovo["variazione"], bird=nuovo["bird"])
     g.rinnovo_stagione = stagione
 
 
-def contratto_esordiente(g, s, numero, totale):
+def contratto_esordiente(g, s, numero, totale, valore_tetto=None):
     """LEG084: la scelta numero «numero» del draft annuale firma da esordiente."""
-    firma(g, s, ct.esordiente(numero, totale))
+    firma(g, s, ct.esordiente(numero, totale, ct.livello(valore_tetto)))
 
 
 class _Club:
@@ -497,11 +597,11 @@ def ruolo_promesso(stato, g, v):
     return minuti > 0, minuti >= MINUTI_TITOLARE, margine
 
 
-def offerta_con_spazio(rich, spazio, massimo=math.inf):
+def offerta_con_spazio(rich, spazio, massimo=math.inf, minimo=ct.MINIMO):
     """LEG088: con spazio nel tetto il club offre la richiesta·(1 + min(0,3; 0,3·(spazio/richiesta − 1)/2)), al
     massimo lo spazio e lo stipendio massimo del giocatore (LEG180) e mai meno del minimo."""
     premio = min(PREMIO_MASSIMO, PREMIO_MASSIMO * (spazio / rich - 1) / 2)
-    return max(ct.MINIMO, round(min(spazio, massimo, rich * (1 + premio)), 2))
+    return max(minimo, round(min(spazio, massimo, rich * (1 + premio)), 2))
 
 
 def preferenza(offerta, rich, titolare, margine, fedele, forza_relativa, rumore, senza_tetto=False):
@@ -541,7 +641,7 @@ def offerta_computer(stato, g, rich, modo, valore_tetto, tagli):
     basta, con NBA leggero offre la richiesta con i diritti Bird, altrimenti lo spazio che ha o almeno il minimo; con i
     tetti rigidi taglia una riserva o offre lo spazio che ha (LEG181)."""
     s = stato.s
-    massimo = ct.massimo(g.eta, valore_tetto)
+    massimo, basso = ct.massimo(g.eta, valore_tetto), ct.minimo(valore_tetto)
     if s.conta(g.ruolo) >= c.MASSIMI[g.ruolo]:
         return None
     v = club.stima_attuale(s, g, stato.rnd)
@@ -559,25 +659,25 @@ def offerta_computer(stato, g, rich, modo, valore_tetto, tagli):
         monte -= taglio.contratto.stipendio / 2
     spazio, ecc = valore_tetto - monte, None
     if rich <= spazio + EPS:
-        offerta = offerta_con_spazio(rich, spazio, massimo)
+        offerta = offerta_con_spazio(rich, spazio, massimo, basso)
     elif modo == ct.NBA:
         if bird(g, s):
             ecc, offerta = ct.BIRD, rich
-        elif spazio > ct.MINIMO + EPS:
+        elif spazio > basso + EPS:
             offerta = offerta_parziale(spazio)
         else:
-            ecc, offerta = ct.AL_MINIMO, ct.MINIMO
+            ecc, offerta = ct.AL_MINIMO, basso
     else:
         libera_spazio = da_tagliare(stato, g, v, monte, valore_tetto - rich, tagli) if entra and taglio is None else None
         if libera_spazio is not None:
             taglio = libera_spazio
             monte -= taglio.contratto.stipendio / 2
-            offerta = offerta_con_spazio(rich, valore_tetto - monte, massimo)
-        elif spazio >= ct.MINIMO - EPS:
+            offerta = offerta_con_spazio(rich, valore_tetto - monte, massimo, basso)
+        elif spazio >= basso - EPS:
             offerta = offerta_parziale(spazio)
         else:
             return None
-    offerta = max(ct.MINIMO, round(offerta, 2))
+    offerta = max(basso, round(offerta, 2))
     if not regge_tassa(s, modo, valore_tetto, monte, monte + offerta):
         return None
     return offerta, titolare, margine, taglio, ecc
@@ -591,8 +691,16 @@ def ostacolo_offerta(g, s, offerta, modo, valore_tetto):
     return None if ct.firma_ammessa(modo, valore_tetto, s.monte(), offerta, eccezione(g, s)) else "tetto"
 
 
+def media_offerta(s, g):
+    """LEG236: lo stipendio medio dell'offerta dell'utente, con le stagioni e la variazione che ha scelto; None senza."""
+    if g.id not in s.offerte:
+        return None
+    return ct.media(s.offerte[g.id], s.durate.get(g.id, ct.durata(g.eta_effettiva)), s.forme.get(g.id, 0.0))
+
+
 def offerta_utente(stato, g, modo, valore_tetto):
-    """LEG088: l'offerta che l'utente ha fatto al giocatore (Squadra.offerte), se è ancora possibile."""
+    """LEG088: l'offerta che l'utente ha fatto al giocatore (Squadra.offerte), se è ancora possibile: nel tetto conta la
+    prima stagione, per il giocatore la media (LEG236)."""
     s = stato.s
     offerta = s.offerte.get(g.id)
     if offerta is None or ostacolo_offerta(g, s, offerta, modo, valore_tetto) is not None:
@@ -600,7 +708,8 @@ def offerta_utente(stato, g, modo, valore_tetto):
     offerta, ecc = min(offerta, ct.massimo(g.eta, valore_tetto)), eccezione(g, s)
     _, titolare, margine = ruolo_promesso(stato, g, club.stima_attuale(s, g, stato.rnd))
     sopra = s.monte() + offerta > valore_tetto + EPS
-    return offerta, titolare, margine, None, (ecc or ct.AL_MINIMO) if sopra else None
+    medio = ct.media(offerta, s.durate.get(g.id, ct.durata(g.eta_effettiva)), s.forme.get(g.id, 0.0))
+    return medio, titolare, margine, None, (ecc or ct.AL_MINIMO) if sopra else None
 
 
 @dataclass
@@ -624,7 +733,7 @@ class Mercato:
 
 
 class Offerta(NamedTuple):
-    """L'offerta di un club a uno svincolato, con quanto gli piace (LEG088)."""
+    """L'offerta di un club a uno svincolato, con quanto gli piace (LEG088). stipendio: la media delle stagioni."""
     utilita: float
     numero: int
     squadra: object
@@ -750,16 +859,25 @@ def giornata_mercato(m, squadre, liberi, modo, valore_tetto, rif, rnd, conteggi)
                              ("firme_minimo", scelta.eccezione == ct.AL_MINIMO),
                              ("firme_brevi", offerta < ct.QUOTA_RICHIESTA * rich - EPS)):
             conteggi[chiave] = conteggi.get(chiave, 0) + vero
-        # DEC41: l'utente sceglie la durata delle sue offerte; LEG181: sotto la richiesta si firma per una stagione
-        anni = ct.durata_firmata(s.durate.get(g.id, ct.durata(g.eta_effettiva)), offerta, rich)
-        firma(g, s, ct.Contratto(stipendio=offerta, durata=anni, anni=anni, bird=scelta.eccezione == ct.BIRD,
-                                 minimo=offerta <= ct.MINIMO + EPS))
-        m.firme.append((giorno, g.id, s.numero, offerta, anni))
+        # DEC41, LEG236: l'utente sceglie durata e variazione delle sue offerte; LEG181: sotto la richiesta si firma per
+        # una stagione
+        basso = ct.minimo(valore_tetto)
+        anni = ct.durata_firmata(s.durate.get(g.id, ct.durata(g.eta_effettiva)), offerta, rich, basso)
+        if s.utente:
+            primo = min(s.offerte[g.id], ct.massimo(g.eta, valore_tetto))
+            k = ct.nuovo(primo, anni, s.forme.get(g.id, 0.0), bird=scelta.eccezione == ct.BIRD,
+                         minimo=primo <= basso + EPS)
+        else:
+            k = forma(g, s, offerta, anni, modo, valore_tetto, s.monte(), scelta.eccezione)
+            k.bird = scelta.eccezione == ct.BIRD
+        firma(g, s, k)
+        m.firme.append((giorno, g.id, s.numero, k.stipendio, anni))
         m.interesse.pop(g.id, None)
         m.risposte.pop(g.id, None)
         for x in squadre:   # le offerte dell'utente a chi ha firmato non servono più
             x.offerte.pop(g.id, None)
             x.durate.pop(g.id, None)
+            x.forme.pop(g.id, None)
         firmati.add(g.id)
         stati[s.numero].aggiorna()
     m.giorno = giorno
@@ -768,6 +886,7 @@ def giornata_mercato(m, squadre, liberi, modo, valore_tetto, rif, rnd, conteggi)
         for s in squadre:
             s.offerte.clear()
             s.durate.clear()
+            s.forme.clear()
     else:
         sondaggio(m, squadre, liberi, modo, valore_tetto, rif, rnd)
     return liberi
@@ -845,7 +964,8 @@ def offerte_di_oggi(squadre, g, modo, valore_tetto, rif, rnd, m=None, quadro=Non
         s = x.squadra
         entra = ruolo_promesso(stati[s.numero], g, club.stima_attuale(s, g, rnd))[0]
         anni = s.durate.get(g.id, ct.durata(g.eta_effettiva)) if s.utente else ct.durata(g.eta_effettiva)
-        esito.append({"squadra": s, "stipendio": x.stipendio, "anni": ct.durata_firmata(anni, x.stipendio, rich),
+        esito.append({"squadra": s, "stipendio": x.stipendio,
+                      "anni": ct.durata_firmata(anni, x.stipendio, rich, ct.minimo(valore_tetto)),
                       "ruolo": "titolare" if x.titolare else "rotazione" if entra else "riserva",
                       "taglio": x.taglio, "ecc": x.eccezione, "ex": g.ex_squadra == s.numero, "prelazione": x is pari,
                       "utilita": x.utilita})
@@ -855,7 +975,7 @@ def offerte_di_oggi(squadre, g, modo, valore_tetto, rif, rnd, m=None, quadro=Non
 def per_firmare(m, g, s, squadre, offerte, modo, valore_tetto, rif, rnd, quadro):
     """LEG208: che cosa chiede lo svincolato al club s per firmare nella prossima giornata: lo stipendio con cui la sua
     offerta arriverebbe alla soglia di quel giorno e supererebbe quelle degli altri club di oggi. Restituisce
-    (stipendio o None se i soldi non bastano, perché ne vuole più del massimo). offerte: quelle di offerte_di_oggi."""
+    (stipendio medio, o None se i soldi non bastano, perché ne vuole più del massimo). offerte: quelle di offerte_di_oggi."""
     stati, media = quadro
     rich, massimo = richiesta(g, rif, valore_tetto), ct.massimo(g.eta, valore_tetto)
     ambizione, gusti = caso_giocatore(m, g, squadre)
@@ -867,12 +987,12 @@ def per_firmare(m, g, s, squadre, offerte, modo, valore_tetto, rif, rnd, quadro)
     serve = max([soglia_firma(m, m.giorno + 1, ambizione)]
                 + [x["utilita"] + SUPERA for x in offerte if x["squadra"] is not s])
     if serve == -math.inf:
-        return ct.MINIMO
+        return ct.minimo(valore_tetto)
     chiede = rich * math.exp((serve - resto) / PESO_SOLDI)
     limite = min(massimo, rich * (1 + PREMIO_MASSIMO)) if math.isinf(valore_tetto) else massimo
     if chiede > limite + EPS:
         return None
-    return max(ct.MINIMO, math.ceil(chiede * 100 - EPS) / 100)
+    return max(ct.minimo(valore_tetto), math.ceil(chiede * 100 - EPS) / 100)
 
 
 def richiesta_stagione(g, rif, rifiuti, valore_tetto):
@@ -882,9 +1002,10 @@ def richiesta_stagione(g, rif, rifiuti, valore_tetto):
     return min(chiede, ct.massimo(g.eta, valore_tetto))
 
 
-def firma_in_stagione(g, s, stipendio, anni, modo, valore_tetto, rif, rifiuti):
+def firma_in_stagione(g, s, stipendio, anni, modo, valore_tetto, rif, rifiuti, variazione=0.0):
     """DEC54, LEG160: l'offerta dell'utente a uno svincolato in stagione: se lo stipendio arriva alla richiesta e
     rispetta le regole del tetto (con i diritti Bird se li ha, sopra il tetto con NBA leggero il minimo) firma subito.
+    stipendio è quello della prima stagione: per il giocatore conta la media (LEG236).
     Solleva ValueError se l'offerta non si può fare; restituisce vero se firma, falso se rifiuta."""
     if len(s.rosa) >= c.ROSA_MASSIMA:
         raise ValueError(f"La rosa è già di {c.ROSA_MASSIMA} giocatori: taglia qualcuno per fargli posto")
@@ -892,13 +1013,14 @@ def firma_in_stagione(g, s, stipendio, anni, modo, valore_tetto, rif, rifiuti):
     if not ct.firma_ammessa(modo, valore_tetto, s.monte(), stipendio, ecc):
         raise ValueError("Lo stipendio non entra nelle regole del tetto ingaggi" +
                          (": sopra il tetto puoi offrire solo il minimo" if modo == ct.NBA and ecc is None else ""))
-    chiede = richiesta_stagione(g, rif, rifiuti, valore_tetto)
-    if stipendio < chiede - EPS:
+    chiede, basso = richiesta_stagione(g, rif, rifiuti, valore_tetto), ct.minimo(valore_tetto)
+    medio = ct.media(stipendio, anni, variazione)
+    if medio < chiede - EPS:
         return False
-    anni = ct.durata_firmata(anni, stipendio, chiede)   # LEG181: al minimo al massimo 2 stagioni
+    anni = ct.durata_firmata(anni, medio, chiede, basso)   # LEG181: al minimo al massimo 2 stagioni
     sopra = s.monte() + stipendio > valore_tetto + EPS
-    firma(g, s, ct.Contratto(stipendio=round(stipendio, 2), durata=anni, anni=anni, bird=sopra and ecc == ct.BIRD,
-                             minimo=stipendio <= ct.MINIMO + EPS))
+    firma(g, s, ct.nuovo(round(stipendio, 2), anni, variazione, bird=sopra and ecc == ct.BIRD,
+                         minimo=stipendio <= basso + EPS))
     return True
 
 
@@ -927,12 +1049,11 @@ def firma_per_infortunio(s, assenti, liberi, modo, valore_tetto, rif, rnd):
     _, g, (offerta, _, _, taglio, ecc) = migliore
     if taglio is not None:
         club.taglia(s, taglio)
-    firma(g, s, ct.Contratto(stipendio=offerta, durata=1, anni=1, bird=ecc == ct.BIRD,
-                             minimo=offerta <= ct.MINIMO + EPS))
+    firma(g, s, ct.nuovo(offerta, 1, bird=ecc == ct.BIRD, minimo=offerta <= ct.minimo(valore_tetto) + EPS))
     return g, offerta, taglio
 
 
-def completa_contratti(squadre):
+def completa_contratti(squadre, valore_tetto=None):
     """LEG089: chi è entrato in rosa per i minimi o per arrivare a 14 firma una stagione al minimo, anche oltre il
     tetto."""
     for s in squadre:
@@ -940,7 +1061,7 @@ def completa_contratti(squadre):
             if g.contratto is None:
                 if g.ex_squadra != s.numero:
                     g.stagioni_club = 0
-                g.contratto = ct.Contratto(stipendio=ct.MINIMO, durata=1, anni=1, minimo=True)
+                g.contratto = ct.nuovo(ct.minimo(valore_tetto), 1, minimo=True)
                 g.ex_squadra = None
 
 
@@ -953,6 +1074,7 @@ def firma_minimo(g, s, modo, valore_tetto):
         raise ValueError("La rosa è già di 15 giocatori")
     serve = s.conta(g.ruolo) < c.MINIMI[g.ruolo] or len(s.rosa) < c.ROSA_MINIMA
     eccezione_ = ct.COMPLETAMENTO if serve else None
-    if not ct.firma_ammessa(modo, valore_tetto, s.monte(), ct.MINIMO, eccezione_):
+    basso = ct.minimo(valore_tetto)
+    if not ct.firma_ammessa(modo, valore_tetto, s.monte(), basso, eccezione_):
         raise ValueError("Il minimo non entra nel tetto ingaggi")
-    firma(g, s, ct.Contratto(stipendio=ct.MINIMO, durata=1, anni=1, minimo=True))
+    firma(g, s, ct.nuovo(basso, 1, minimo=True))

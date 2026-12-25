@@ -34,8 +34,8 @@ STAGIONI_LEVA = 10
 
 @dataclass(frozen=True)
 class Regole:
-    """Impostazioni della carriera, scelte all'inizio. Lotteria, incontri, playoff, margine del tetto e numero di
-    squadre possono cambiare con un voto della lega (DEC93, DEC94): allora la carriera prende un oggetto nuovo."""
+    """Impostazioni della carriera, scelte all'inizio. Lotteria, incontri, playoff e numero di squadre possono cambiare
+    con un voto della lega (DEC93, DEC94): allora la carriera prende un oggetto nuovo."""
     squadre: int = c.SQUADRE_BASE
     lotteria: str = draft.MODERNA  # formato della lotteria (LEG022, DEC56, DEC61); vero/falso valgono moderna/nessuna
     giri_annuali: int = 2
@@ -48,14 +48,13 @@ class Regole:
     play_in: bool = True         # gli ultimi due posti dei playoff si giocano nel play-in (LEG008, DEC51)
     gironi: int = 2              # incontri tra due club in regular season: 2, 3 (il terzo in campo neutro) o 4 (DEC60)
     oggi: bool = False           # giocatori veri della stagione 2026-27, giovani del draft inventati (LEG166, DEC62)
-    margine: float = 1.0         # moltiplica il tetto: lo spostano solo le riunioni di lega (LEG216)
 
     def __post_init__(self):
         object.__setattr__(self, "lotteria", draft.modo_lotteria(self.lotteria))
         if self.oggi and self.inventati:
             raise ValueError("giocatori: veri di tutte le epoche, inventati o della stagione 2026-27, uno solo")
-        if not c.SQUADRE_MINIME <= self.squadre <= c.SQUADRE_MASSIME:
-            raise ValueError(f"squadre: da {c.SQUADRE_MINIME} a {c.SQUADRE_MASSIME}")
+        if not c.SQUADRE_MINIME <= self.squadre <= c.SQUADRE_ESPANSIONE:   # oltre 30 solo con le espansioni (DEC101)
+            raise ValueError(f"squadre: da {c.SQUADRE_MINIME} a {c.SQUADRE_ESPANSIONE}")
         if self.livello not in dr.LIVELLI:
             raise ValueError(f"livello sconosciuto: {self.livello}")
         if self.tetto not in ct.TETTI:
@@ -79,12 +78,13 @@ class Contesto:
     con_riunioni: bool = True            # quelli di prima delle riunioni di lega due in meno (DEC93)
     riforme: dict = field(default_factory=dict)   # campi di Regole approvati, dalla prossima stagione (LEG216)
     nuove_squadre: int = 0               # quante ne entrano la prossima estate (LEG217)
+    aumento: float = 0.0                 # quanto il tetto sale in più la prossima estate, per un voto (LEG216)
     soglie_tecnici: tuple = (0.0, 0.0, 0.0)
     medie_filosofia: dict = field(default_factory=dict)
     medie_tendenze: dict = field(default_factory=dict)   # posizione → {TNDnnn: media del catalogo} (LEG067)
     medie_tre: dict = field(default_factory=dict)        # posizione → media di TR3 del catalogo (LEG076)
     riferimento: float = 70.0            # RIF: forza media delle rotazioni, aggiornata ogni estate (LEG083)
-    tetto: float = math.inf              # tetto ingaggi della stagione (LEG085)
+    tetto: float = math.inf              # tetto ingaggi della stagione (LEG085), con il livello degli stipendi (LEG235)
     media_tecnici: float = 70.0          # indice medio dei tecnici del catalogo, per i loro stipendi (LEG091)
 
 
@@ -269,8 +269,9 @@ def crea(regole, dati, seme, utente=None):
     giocatori = {i: gm.crea(i, dati.giocatori[i], rnd, dati.pesi_aree, profili, copia=inventati is None) for i in ids}
     for i in ids:
         giocatori[i].z_pubblico = rnd.gauss(0, 1)
-    nomi = list(c.NOMI_CLUB)
+    nomi = list(c.NOMI_CLUB[:c.SQUADRE_MASSIME])
     rnd.shuffle(nomi)
+    nomi += c.NOMI_CLUB[c.SQUADRE_MASSIME:]
     squadre = [club.Squadra(numero=k, nome=nomi[k - 1], direttore=dr.nuovo(rnd, regole.livello))
                for k in range(1, regole.squadre + 1)]
     if regole.oggi:

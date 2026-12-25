@@ -33,9 +33,20 @@ ESORDIENTE_MASSIMO = 1.5      # la prima scelta; l'ultima prende il minimo
 OPZIONE = 2                   # stagioni in più a scelta del club...
 AUMENTO_OPZIONE = 2.0         # ...a stipendio doppio
 ETA_PRELAZIONE = 24
-# LEG085: modi del tetto (DEC04): margine sulla media dei monti ingaggi
+# LEG085: modi del tetto (DEC04): il tetto della prima stagione, in quota della media dei monti ingaggi. Con NBA leggero
+# i club spendono presto più del tetto (diritti Bird): si parte un po' più in alto
 NBA, STRETTO, NORMALE, LARGO, NESSUNO = "NBA leggero", "Stretto", "Normale", "Largo", "Nessuno"
-TETTI = {NBA: 1.00, STRETTO: 1.00, NORMALE: 1.03, LARGO: 1.15, NESSUNO: math.inf}
+TETTI = {NBA: 1.08, STRETTO: 1.00, NORMALE: 1.03, LARGO: 1.15, NESSUNO: math.inf}
+# LEG235 (DEC102): ogni estate gli stipendi (minimo, esordienti, richieste) salgono del 3% e il tetto del 3%, un po' di
+# più se i club hanno speso sopra il tetto e un po' di meno se hanno speso sotto; la lega può votare un aumento in più
+AUMENTO = 0.03
+LIMITI_AUMENTO = (0.02, 0.05)
+PESO_SPESA = 0.5              # punti di aumento del tetto per ogni punto di spesa media sopra quella normale
+SPESA_NORMALE = {NBA: 1.0, STRETTO: 0.95, NORMALE: 0.95, LARGO: 0.9, NESSUNO: 1.0}   # monte medio, in quota del tetto
+# LEG236 (DEC103): contratti che cambiano ogni stagione, in quota dello stipendio della prima
+VARIAZIONE_SUOI = 0.08        # con chi è (o era fino a quest'estate) nel club
+VARIAZIONE_ALTRI = 0.05       # con chi arriva da fuori
+VARIAZIONI = (0.0, VARIAZIONE_ALTRI, VARIAZIONE_SUOI, -VARIAZIONE_ALTRI, -VARIAZIONE_SUOI)
 BIRD_STAGIONI = 2             # diritti Bird: in rosa da almeno 2 stagioni di fila (passano con lo scambio)
 SCAMBIO_QUOTA = 1.25          # NBA leggero, sopra il tetto dopo uno scambio: si riceve al massimo il 125%...
 SCAMBIO_AGGIUNTA = 0.5        # ...degli stipendi ceduti + 0,5
@@ -48,9 +59,32 @@ MALUS_TASSA = 2.0             # punti di fiducia della proprietà per ogni credi
 EPS = 1e-9
 
 
+class Tetto(float):
+    """Il tetto ingaggi di una stagione con il livello degli stipendi (LEG235): 1 all'inizio della carriera, poi sale
+    ogni estate. Dove basta il numero vale come un numero."""
+
+    def __new__(cls, valore, livello=1.0):
+        x = super().__new__(cls, valore)
+        x.livello = livello
+        return x
+
+    def __reduce__(self):
+        return Tetto, (float(self), self.livello)
+
+
+def livello(valore_tetto):
+    """LEG235: quante volte gli stipendi di oggi valgono quelli della prima stagione."""
+    return getattr(valore_tetto, "livello", 1.0)
+
+
+def minimo(valore_tetto):
+    """LEG235: lo stipendio minimo di quest'anno."""
+    return round(MINIMO * livello(valore_tetto), 2)
+
+
 @dataclass
 class Contratto:
-    stipendio: float
+    stipendio: float     # della stagione in corso, o in arrivo d'estate
     durata: int          # stagioni firmate
     anni: int            # stagioni rimaste, compresa quella in corso o in arrivo
     esordiente: bool = False   # contratto da esordiente del draft annuale (LEG084)
@@ -58,23 +92,50 @@ class Contratto:
     prelazione: bool = False   # alla scadenza il club può tenerlo, se ha ancora l'età (LEG084)
     bird: bool = False         # firmato sopra il tetto con i diritti Bird (LEG085)
     minimo: bool = False       # contratto al minimo
+    variazione: float = 0.0    # LEG236: quanto cambia ogni stagione, in quota dello stipendio della prima
+    primo: float = 0.0         # stipendio della prima stagione, se cambia
 
     @property
     def scaduto(self):
         return self.anni <= 0
 
+    def fra(self, stagioni):
+        """LEG236: lo stipendio tra tante stagioni (0: quella di adesso)."""
+        if not self.variazione or not stagioni:
+            return self.stipendio
+        return round(self.primo * (1 + self.variazione * (self.durata - self.anni + stagioni)), 2)
+
     def passa_stagione(self):
+        if self.anni > 1:
+            self.stipendio = self.fra(1)
         self.anni -= 1
+
+
+def nuovo(stipendio, anni, variazione=0.0, **altro):
+    """LEG236: un contratto che parte adesso; di una stagione sola non cambia mai."""
+    variazione = variazione if anni > 1 else 0.0
+    return Contratto(stipendio=stipendio, durata=anni, anni=anni, variazione=variazione,
+                     primo=stipendio if variazione else 0.0, **altro)
+
+
+def media(primo, anni, variazione=0.0):
+    """LEG236: lo stipendio medio di un contratto: è quello che il giocatore guarda."""
+    return round(primo * (1 + variazione * (anni - 1) / 2), 2) if variazione else primo
+
+
+def prima_stagione(medio, anni, variazione=0.0):
+    """LEG236: lo stipendio della prima stagione per arrivare a quella media (per eccesso, al centesimo)."""
+    return math.ceil(medio / (1 + variazione * (anni - 1) / 2) * 100 - 1e-6) / 100 if variazione else medio
 
 
 def firma_tecnico(stipendio, durata):
     return Contratto(stipendio=stipendio, durata=durata, anni=durata)
 
 
-def stipendio_mercato(atteso, riferimento):
+def stipendio_mercato(atteso, riferimento, livello_=1.0):
     """LEG083: stipendio che il mercato chiede per un valore atteso, rispetto al riferimento RIF (la forza media delle
-    rotazioni): raddoppia ogni 6 punti, mai sotto il minimo."""
-    return round(max(MINIMO, 2 ** ((atteso - riferimento) / RADDOPPIO)), 2)
+    rotazioni): raddoppia ogni 6 punti, mai sotto il minimo; sale con il livello degli stipendi (LEG235)."""
+    return round(livello_ * max(MINIMO, 2 ** ((atteso - riferimento) / RADDOPPIO)), 2)
 
 
 def massimo(eta, valore_tetto):
@@ -83,15 +144,16 @@ def massimo(eta, valore_tetto):
     if math.isinf(valore_tetto):
         return math.inf
     quota = next((q for limite, q in QUOTE_MASSIMO if eta <= limite), QUOTA_MASSIMO)
-    return max(MINIMO, round(quota * valore_tetto, 2))
+    return max(minimo(valore_tetto), round(quota * valore_tetto, 2))
 
 
-def durata_firmata(anni, stipendio, richiesta):
+def durata_firmata(anni, stipendio, richiesta, minimo_=MINIMO):
     """LEG181: le stagioni che il giocatore firma davvero, se gliene offrono «anni»: una sola se lo stipendio è sotto
-    l'85% della sua richiesta (l'estate dopo torna sul mercato), al massimo 2 al minimo."""
+    l'85% della sua richiesta (l'estate dopo torna sul mercato), al massimo 2 al minimo. stipendio: la media delle
+    stagioni (LEG236); minimo_: quello di quest'anno."""
     if stipendio < QUOTA_RICHIESTA * richiesta - EPS:
         return 1
-    return min(anni, DURATA_MINIMO) if stipendio <= MINIMO + EPS else anni
+    return min(anni, DURATA_MINIMO) if stipendio <= minimo_ + EPS else anni
 
 
 def durata(eta_effettiva):
@@ -112,11 +174,11 @@ def _per_eta(scala, eta_effettiva):
     return 1
 
 
-def esordiente(numero, totale):
+def esordiente(numero, totale, livello_=1.0):
     """LEG084: contratto della scelta numero «numero» su «totale»: 3 stagioni, da 1,5 (la prima) al minimo
-    (l'ultima), con opzione del club e prelazione."""
+    (l'ultima), al livello degli stipendi di quest'anno (LEG235), con opzione del club e prelazione."""
     quota = (numero - 1) / max(1, totale - 1)
-    stipendio = round(ESORDIENTE_MASSIMO - quota * (ESORDIENTE_MASSIMO - MINIMO), 2)
+    stipendio = round(livello_ * (ESORDIENTE_MASSIMO - quota * (ESORDIENTE_MASSIMO - MINIMO)), 2)
     return Contratto(stipendio=stipendio, durata=DURATA_ESORDIENTE, anni=DURATA_ESORDIENTE, esordiente=True,
                      opzione=True, prelazione=True)
 
@@ -128,9 +190,23 @@ def opzione(k):
 
 
 def tetto(modo, monte_medio):
-    """LEG085: margine del modo × media dei monti ingaggi; infinito senza tetto."""
+    """LEG085: il tetto della prima stagione: margine del modo × media dei monti ingaggi; infinito senza tetto."""
     margine = TETTI[modo]
     return math.inf if math.isinf(margine) else margine * monte_medio
+
+
+def aumento(modo, valore_tetto, monte_medio):
+    """LEG235: di quanto sale il tetto l'estate dopo una stagione con questi monti: 3%, più mezzo punto per ogni punto
+    speso in media oltre la spesa normale con quel modo, tra il 2 e il 5%."""
+    spesa = monte_medio / (SPESA_NORMALE[modo] * valore_tetto) - 1 if math.isfinite(valore_tetto) else 0.0
+    return max(LIMITI_AUMENTO[0], min(LIMITI_AUMENTO[1], AUMENTO + PESO_SPESA * spesa))
+
+
+def prossimo_tetto(modo, valore_tetto, monte_medio, in_piu=0.0):
+    """LEG235: il tetto dell'estate dopo. in_piu: l'aumento votato dalla lega (LEG216), che alza insieme il tetto e il
+    livello degli stipendi."""
+    return Tetto(valore_tetto * (1 + aumento(modo, valore_tetto, monte_medio) + in_piu),
+                 livello(valore_tetto) * (1 + AUMENTO + in_piu))
 
 
 def soglia_tassa(modo, valore_tetto):
@@ -139,8 +215,11 @@ def soglia_tassa(modo, valore_tetto):
 
 
 def tassa(modo, valore_tetto, monte):
-    """LEG086: crediti di tassa di lusso per una stagione con questo monte."""
-    return TASSA * max(0.0, monte - soglia_tassa(modo, valore_tetto)) if modo == NBA else 0.0
+    """LEG086: crediti di tassa di lusso per una stagione con questo monte. La cassa non cresce con gli stipendi: conta
+    quanto si supera la soglia al livello della prima stagione (LEG235)."""
+    if modo != NBA:
+        return 0.0
+    return TASSA * max(0.0, monte - soglia_tassa(modo, valore_tetto)) / livello(valore_tetto)
 
 
 def firma_ammessa(modo, valore_tetto, monte, stipendio, eccezione=None):
@@ -149,7 +228,7 @@ def firma_ammessa(modo, valore_tetto, monte, stipendio, eccezione=None):
     tetto anche per un proprio giocatore con i diritti Bird e per un contratto al minimo."""
     if modo == NESSUNO or eccezione in (DRAFT, COMPLETAMENTO) or monte + stipendio <= valore_tetto + EPS:
         return True
-    return modo == NBA and (eccezione == BIRD or stipendio <= MINIMO + EPS)
+    return modo == NBA and (eccezione == BIRD or stipendio <= minimo(valore_tetto) + EPS)
 
 
 def scambio_ammesso(modo, valore_tetto, prima, ceduti, ricevuti):
@@ -160,21 +239,21 @@ def scambio_ammesso(modo, valore_tetto, prima, ceduti, ricevuti):
     if modo == NESSUNO or dopo <= valore_tetto + EPS:
         return True
     if modo == NBA:
-        return ricevuti <= massimo_ricevuto(ceduti) + EPS
+        return ricevuti <= massimo_ricevuto(ceduti, livello(valore_tetto)) + EPS
     return dopo <= prima + EPS
 
 
-def massimo_ricevuto(ceduti):
+def massimo_ricevuto(ceduti, livello_=1.0):
     """LEG085: con NBA leggero, sopra il tetto, gli stipendi che si possono ricevere per «ceduti»."""
-    return SCAMBIO_QUOTA * ceduti + SCAMBIO_AGGIUNTA
+    return SCAMBIO_QUOTA * ceduti + SCAMBIO_AGGIUNTA * livello_
 
 
-def ammesso_senza_somma(sommabili, soli, ricevuti):
+def ammesso_senza_somma(sommabili, soli, ricevuti, livello_=1.0):
     """LEG170, DEC70: lo scambio di un club sopra il tetto regge senza sommare gli stipendi «soli» (di chi è appena
     arrivato con uno scambio) agli altri? Gli stipendi ricevuti si dividono tra i ceduti: ognuno va con l'insieme dei
     «sommabili» o con uno dei «soli», e ogni gruppo rispetta il 125% + 0,5 per conto suo. I giocatori sono al massimo
     3 per parte: si provano tutte le divisioni."""
-    limiti = [massimo_ricevuto(sum(sommabili))] + [massimo_ricevuto(x) for x in soli]
+    limiti = [massimo_ricevuto(sum(sommabili), livello_)] + [massimo_ricevuto(x, livello_) for x in soli]
     return any(all(sum(x for x, j in zip(ricevuti, gruppi) if j == k) <= limite + EPS
                    for k, limite in enumerate(limiti))
                for gruppi in itertools.product(range(len(limiti)), repeat=len(ricevuti)))

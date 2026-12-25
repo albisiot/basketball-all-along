@@ -49,7 +49,8 @@ def affare(g, rif, valore_tetto):
     """Quanto vale il contratto, in punti: più di zero se il giocatore costa meno di quello che chiederebbe oggi."""
     if g.contratto is None:
         return 0.0
-    punti = ct.RADDOPPIO * math.log2(mc.richiesta(g, rif, valore_tetto) / max(ct.MINIMO, g.contratto.stipendio))
+    punti = ct.RADDOPPIO * math.log2(mc.richiesta(g, rif, valore_tetto)
+                                     / max(ct.minimo(valore_tetto), g.contratto.stipendio))
     return PESO_CONTRATTO * max(-CONTRATTO_MASSIMO, min(CONTRATTO_MASSIMO, punti))
 
 
