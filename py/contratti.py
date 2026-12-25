@@ -39,7 +39,7 @@ AUMENTO_OPZIONE = 2.0         # ...a stipendio doppio
 ETA_PRELAZIONE = 24
 # LEG085: modi del tetto (DEC04): il tetto della prima stagione, in quota della media dei monti ingaggi. Con NBA leggero
 # i club spendono presto più del tetto (diritti Bird): si parte un po' più in alto
-NBA, STRETTO, NORMALE, LARGO, NESSUNO = "NBA leggero", "Stretto", "Normale", "Largo", "Nessuno"
+NBA, STRETTO, NORMALE, LARGO, NESSUNO = rg.NBA, *rg.RIGIDI, rg.SENZA
 TETTI = {NBA: 1.08, STRETTO: 1.00, NORMALE: 1.03, LARGO: 1.15, NESSUNO: math.inf}
 # LEG235 (DEC102): ogni estate gli stipendi (minimo, esordienti, richieste) salgono del 3% e il tetto del 3%, un po' di
 # più se i club hanno speso sopra il tetto e un po' di meno se hanno speso sotto; la lega può votare un aumento in più
@@ -57,8 +57,11 @@ SCAMBIO_AGGIUNTA = 0.5        # ...degli stipendi ceduti + 0,5
 SOMMA_GIORNI = 60             # LEG170, DEC70: chi arriva con uno scambio sopra il tetto per tanti giorni non si somma
 BIRD, AL_MINIMO, DRAFT, COMPLETAMENTO = "bird", "minimo", "draft", "completamento"   # eccezioni al tetto
 MEDIO = "medio"               # LEG248: quella per uno svincolato a stipendio medio, se la lega l'ha votata
-# LEG086, LEG247: tassa di lusso (solo NBA leggero): la soglia in quota del tetto e i crediti per ogni unità di monte in più
+# LEG086, LEG247: tassa di lusso con NBA leggero: la soglia in quota del tetto e i crediti per ogni unità di monte in più
 TASSE = {rg.LEGGERA: (1.25, 1.0), rg.NORMALE: (1.15, 1.5), rg.SEVERA: (1.10, 2.5)}
+# LEG262 (DEC112): con i tetti rigidi c'è solo se la lega la vota; sopra il 115% non andrebbe quasi nessuno
+TASSE_RIGIDE = {rg.LEGGERA: (1.05, 1.0), rg.NORMALE: (1.05, 1.5), rg.SEVERA: (1.05, 2.5)}
+SENZA_TASSA = (math.inf, 0.0)
 PUNTI_MASSIMO = {rg.BASSO: -0.05, rg.NORMALE: 0.0, rg.ALTO: 0.05}   # LEG247: lo stipendio massimo, in quota del tetto
 QUOTA_MEDIO = 0.08            # LEG248: lo stipendio medio dell'eccezione, in quota del tetto
 SECONDA_SOGLIA = 1.30         # LEG249: in quota del tetto
@@ -73,6 +76,7 @@ class Patto(NamedTuple):
     eccezione: bool = False
     seconda_soglia: bool = False
     esordienti: int = DURATA_ESORDIENTE
+    tassa_rigida: str = rg.ASSENTE
 
 
 PATTO = Patto()
@@ -236,21 +240,27 @@ def prossimo_tetto(modo, valore_tetto, monte_medio, in_piu=0.0):
                  livello(valore_tetto) * (1 + AUMENTO + in_piu), patto(valore_tetto))
 
 
+def regole_tassa(modo, valore_tetto):
+    """LEG086, LEG247, LEG262: la tassa di lusso di quest'anno: la soglia in quota del tetto e i crediti per ogni unità di
+    monte in più. Con NBA leggero c'è sempre, con i tetti rigidi se la lega l'ha votata, senza tetto mai."""
+    if modo == NBA:
+        return TASSE[patto(valore_tetto).tassa]
+    return TASSE_RIGIDE.get(patto(valore_tetto).tassa_rigida, SENZA_TASSA) if modo != NESSUNO else SENZA_TASSA
+
+
 def soglia_tassa(modo, valore_tetto):
-    """LEG086, LEG247: soglia della tassa di lusso; infinita se il modo non ha la tassa."""
-    return valore_tetto * TASSE[patto(valore_tetto).tassa][0] if modo == NBA else math.inf
+    """LEG086, LEG247: soglia della tassa di lusso; infinita se la tassa non c'è."""
+    return valore_tetto * regole_tassa(modo, valore_tetto)[0]
 
 
-def aliquota(valore_tetto):
+def aliquota(modo, valore_tetto):
     """LEG086, LEG247: crediti di tassa per ogni unità di monte oltre la soglia."""
-    return TASSE[patto(valore_tetto).tassa][1]
+    return regole_tassa(modo, valore_tetto)[1]
 
 
 def tassa(modo, valore_tetto, monte):
     """LEG086: crediti di tassa di lusso per una stagione con questo monte."""
-    if modo != NBA:
-        return 0.0
-    return aliquota(valore_tetto) * max(0.0, monte - soglia_tassa(modo, valore_tetto))
+    return aliquota(modo, valore_tetto) * max(0.0, monte - soglia_tassa(modo, valore_tetto))
 
 
 def seconda_soglia(modo, valore_tetto):
@@ -261,7 +271,7 @@ def seconda_soglia(modo, valore_tetto):
 def medio(modo, valore_tetto, monte):
     """LEG248: lo stipendio più alto che un club con questo monte può dare con l'eccezione per gli svincolati; 0 se la
     lega non l'ha votata o se con quella firma supererebbe la seconda soglia (LEG249)."""
-    if modo != NBA or not patto(valore_tetto).eccezione or math.isinf(valore_tetto):
+    if modo == NESSUNO or not patto(valore_tetto).eccezione or math.isinf(valore_tetto):
         return 0.0
     quanto = round(QUOTA_MEDIO * valore_tetto, 2)
     return quanto if monte + quanto <= seconda_soglia(modo, valore_tetto) + EPS else 0.0
@@ -270,12 +280,13 @@ def medio(modo, valore_tetto, monte):
 def firma_ammessa(modo, valore_tetto, monte, stipendio, eccezione=None):
     """LEG085: la firma rispetta le regole del tetto? monte: il monte del club senza questo contratto.
     Le scelte del draft e il completamento delle rose (al minimo) si firmano sempre; con NBA leggero si supera il
-    tetto anche per un proprio giocatore con i diritti Bird, per un contratto al minimo e, se la lega l'ha votata, con
-    l'eccezione per gli svincolati (LEG248: chi chiama passa MEDIO solo se il club l'ha ancora)."""
+    tetto anche per un proprio giocatore con i diritti Bird e per un contratto al minimo; con ogni tetto, se la lega l'ha
+    votata, con l'eccezione per gli svincolati (LEG248: chi chiama passa MEDIO solo se il club l'ha ancora)."""
     if modo == NESSUNO or eccezione in (DRAFT, COMPLETAMENTO) or monte + stipendio <= valore_tetto + EPS:
         return True
-    return modo == NBA and (eccezione == BIRD or stipendio <= minimo(valore_tetto) + EPS
-                            or eccezione == MEDIO and stipendio <= medio(modo, valore_tetto, monte) + EPS)
+    if eccezione == MEDIO and stipendio <= medio(modo, valore_tetto, monte) + EPS:
+        return True
+    return modo == NBA and (eccezione == BIRD or stipendio <= minimo(valore_tetto) + EPS)
 
 
 def scambio_ammesso(modo, valore_tetto, prima, ceduti, ricevuti):

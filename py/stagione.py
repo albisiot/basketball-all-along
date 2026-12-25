@@ -2800,7 +2800,7 @@ def budget(lega, s, a, tv, volte=1.0):
     margine = (tv + sum(bl.incassi(prossima_annata(lega, s, a), par.livello).values()) - par.livello * bl.PALAZZETTO
                - cs.stipendi_annui(s))
     return round(bl.budget(s.cassa, volte * margine, volte * ct.soglia_tassa(lega.regole.tetto, lega.contesto.tetto),
-                           ct.aliquota(lega.contesto.tetto)), 2)
+                           ct.aliquota(lega.regole.tetto, lega.contesto.tetto)), 2)
 
 
 def previsione(lega, s):
@@ -2832,7 +2832,7 @@ def previsione(lega, s):
     else:   # oltre la soglia ogni unità di stipendio costa anche la tassa
         soglia, monte = ct.soglia_tassa(modo, lega.contesto.tetto), s.monte()
         limite = monte + attesa + tassa
-        spazio = (limite if limite <= soglia else soglia + (limite - soglia) / (1 + ct.aliquota(lega.contesto.tetto))) - monte
+        spazio = (limite if limite <= soglia else soglia + (limite - soglia) / (1 + ct.aliquota(modo, lega.contesto.tetto))) - monte
     return {**{k: round(x, 2) for k, x in v.items()}, "aperta": aperta, "attesa": round(min(attesa, max(par.massimo, s.cassa)), 2),
             "spazio": round(spazio, 2)}
 

@@ -61,6 +61,7 @@ class Regole:
     eccezione: bool = False
     seconda_soglia: bool = False
     tassa_divisa: bool = False
+    tassa_rigida: str = rg.ASSENTE       # LEG262: la tassa di lusso con i tetti rigidi
     tagli_pieni: bool = False
     esordienti: int = ct.DURATA_ESORDIENTE
     prime_protette: bool = False
@@ -96,7 +97,8 @@ class Regole:
     @property
     def patto(self):
         """LEG246: le regole sui soldi che viaggiano con il tetto."""
-        return ct.Patto(self.tassa, self.massimo, self.eccezione, self.seconda_soglia, self.esordienti)
+        return ct.Patto(self.tassa, self.massimo, self.eccezione, self.seconda_soglia, self.esordienti,
+                        self.tassa_rigida)
 
     @property
     def limiti(self):

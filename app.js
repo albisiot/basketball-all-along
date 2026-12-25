@@ -670,9 +670,9 @@ const AVVISO_IOS = `<div class="carta avvertenza"><h3>Aggiungi l'app alla scherm
 // Testi delle scelte: le regole stanno nel motore, qui solo la spiegazione per chi sceglie
 const TESTI_TETTO = {
   "NBA leggero": "Tetto morbido: lo si supera solo per rinnovare un proprio giocatore con i diritti Bird, firmare al minimo, firmare le proprie scelte del draft, completare la rosa e fare scambi entro il 125% degli stipendi ceduti (per 60 giorni chi è arrivato con uno scambio non si somma agli altri). Sopra la soglia si paga la tassa di lusso. Nessuno firma per più del 25, 30 o 35% del tetto, secondo l'età. Il tetto sale ogni estate di circa il 3%.",
-  Stretto: "Tetto rigido, all'inizio pari al monte medio della lega; poi sale ogni estate.",
-  Normale: "Tetto rigido, all'inizio un po' sopra il monte medio della lega; poi sale ogni estate.",
-  Largo: "Tetto rigido, all'inizio ben sopra il monte medio della lega; poi sale ogni estate.",
+  Stretto: "Tetto rigido, all'inizio pari al monte medio della lega; poi sale ogni estate. Nelle riunioni la lega può votare un'eccezione per gli svincolati e una tassa di lusso.",
+  Normale: "Tetto rigido, all'inizio un po' sopra il monte medio della lega; poi sale ogni estate. Nelle riunioni la lega può votare un'eccezione per gli svincolati e una tassa di lusso.",
+  Largo: "Tetto rigido, all'inizio ben sopra il monte medio della lega; poi sale ogni estate. Nelle riunioni la lega può votare un'eccezione per gli svincolati e una tassa di lusso.",
   Nessuno: "Senza limite agli stipendi: conta di più la forza del club.",
 };
 // DEC37, DEC62: da dove vengono giocatori e tecnici
@@ -1798,6 +1798,7 @@ async function apriStaff(ruolo) {
 const TESTI_VINCOLO = { bird: "Hai i diritti Bird: per rifirmarlo puoi superare il tetto.",
   minimo: "Non hai i diritti Bird: per rifirmarlo lo stipendio deve entrare nel tetto, o essere il minimo.",
   medio: "Non hai i diritti Bird, ma hai ancora l'eccezione: anche sopra il tetto puoi dargli uno stipendio medio.",
+  medio_rigido: "Lo stipendio deve entrare nel tetto, ma hai ancora l'eccezione: anche sopra il tetto puoi dargli uno stipendio medio.",
   tetto: "Per rifirmarlo lo stipendio deve entrare nel tetto.", nessuno: "" };
 const testoScontento = (x) => (x === "rifiuta" ? '<span class="t-rossa">È troppo scontento: non tornerà da te.</span>'
   : x === "freddo" ? "È scontento: conterà meno che eri il suo club." : "");

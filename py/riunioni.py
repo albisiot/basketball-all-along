@@ -172,11 +172,13 @@ def possibili(regole, squadre, stagione, riunioni, libero=False):
 
 
 def ha_senso(tema, regole, squadre):
-    """LEG246: falso per una regola che oggi non cambierebbe niente: la tassa senza tassa, il premio di una coppa che non
-    c'è, i protetti quando la lega non può più crescere, le conference con poche squadre."""
-    x = rg.REGOLE[tema]
-    if x.con_tassa and regole.tetto != ct.NBA or tema == "massimo" and regole.tetto == ct.NESSUNO:
+    """LEG246: falso per una regola che oggi non cambierebbe niente: quelle che con questo tetto non esistono (LEG262), i
+    crediti di una tassa che non c'è, il premio di una coppa che non c'è, i protetti quando la lega non può più crescere,
+    le conference con poche squadre."""
+    if regole.tetto not in rg.REGOLE[tema].tetti:
         return False
+    if tema == "tassa_divisa":
+        return regole.tetto == ct.NBA or regole.tassa_rigida != rg.ASSENTE
     if tema == "protetti":
         return squadre < c.SQUADRE_ESPANSIONE
     if tema == "premio_coppa":

@@ -256,10 +256,18 @@ def regge_tassa(s, modo, valore_tetto, prima, dopo, crediti=0.0):
     return tassa <= disponibile + EPS and 2 * tassa <= disponibile + margine + EPS
 
 
-def eccezione(g, s, estate=False):
-    """L'eccezione con cui il club s può andare sopra il tetto per g: i diritti Bird o, nel mercato d'estate, quella per uno
-    svincolato a stipendio medio, se la lega l'ha votata e il club non l'ha ancora usata (LEG248)."""
-    return ct.BIRD if bird(g, s) else ct.MEDIO if estate and not s.eccezione_usata else None
+def eccezione(g, s):
+    """L'eccezione con cui il club s può andare sopra il tetto per g: i diritti Bird, che valgono solo con NBA leggero."""
+    return ct.BIRD if bird(g, s) else None
+
+
+def eccezione_estate(g, s, modo):
+    """Quella del mercato d'estate: i diritti Bird o l'eccezione per uno svincolato a stipendio medio, se la lega l'ha
+    votata e il club non l'ha ancora usata (LEG248); con i tetti rigidi solo la seconda (LEG262). Non vale con il mercato
+    bloccato dai conti (LEG242)."""
+    if modo == ct.NBA and bird(g, s):
+        return ct.BIRD
+    return ct.MEDIO if not s.eccezione_usata and not s.mercato_fermo else None
 
 
 @dataclass
@@ -660,7 +668,8 @@ def offerta_computer(stato, g, rich, modo, valore_tetto, tagli):
     posto (o taglia una riserva), se il giocatore entrerebbe nella rotazione o copre un ruolo o una posizione scoperta,
     e se lo stipendio entra nelle regole del tetto: con spazio offre la richiesta più un premio; se lo spazio non
     basta, con NBA leggero offre la richiesta con i diritti Bird, altrimenti lo stipendio medio dell'eccezione, se c'è ed è
-    più dello spazio (LEG248), lo spazio che ha o almeno il minimo; con i tetti rigidi taglia una riserva o offre lo spazio che ha (LEG181)."""
+    più dello spazio (LEG248), lo spazio che ha o almeno il minimo; con i tetti rigidi usa l'eccezione se copre la
+    richiesta, poi taglia una riserva, poi offre il più alto tra lo stipendio medio e lo spazio che ha (LEG181, LEG262)."""
     s = stato.s
     massimo, basso = ct.massimo(g.eta, valore_tetto), ct.minimo(valore_tetto)
     if s.conta(g.ruolo) >= c.MASSIMI[g.ruolo]:
@@ -679,10 +688,10 @@ def offerta_computer(stato, g, rich, modo, valore_tetto, tagli):
             return None
         monte -= club.risparmio(s, taglio)
     spazio, ecc = min(valore_tetto, math.inf if s.budget is None else s.budget) - monte, None   # LEG243
+    medio = 0.0 if stato.medio or stato.assenti or s.eccezione_usata else min(rich, ct.medio(modo, valore_tetto, monte))
     if rich <= spazio + EPS:
         offerta = offerta_con_spazio(rich, spazio, massimo, basso)
     elif modo == ct.NBA:
-        medio = 0.0 if stato.medio or stato.assenti or s.eccezione_usata else min(rich, ct.medio(modo, valore_tetto, monte))
         if bird(g, s):
             ecc, offerta = ct.BIRD, rich
         elif medio > max(spazio, basso) + EPS and regge_tassa(s, modo, valore_tetto, monte, monte + medio):
@@ -692,8 +701,14 @@ def offerta_computer(stato, g, rich, modo, valore_tetto, tagli):
         else:
             ecc, offerta = ct.AL_MINIMO, basso
     else:
-        libera_spazio = da_tagliare(stato, g, v, monte, valore_tetto - rich, tagli) if entra and taglio is None else None
-        if libera_spazio is not None:
+        con_medio = (medio > max(spazio, 0.0) + EPS and not s.mercato_fermo
+                     and regge_tassa(s, modo, valore_tetto, monte, monte + medio))
+        intera = con_medio and medio >= rich - EPS
+        libera_spazio = (da_tagliare(stato, g, v, monte, valore_tetto - rich, tagli)
+                         if entra and taglio is None and not intera else None)
+        if con_medio and libera_spazio is None:
+            ecc, offerta = ct.MEDIO, medio
+        elif libera_spazio is not None:
             taglio = libera_spazio
             monte -= club.risparmio(s, taglio)
             offerta = offerta_con_spazio(rich, valore_tetto - monte, massimo, basso)
@@ -717,7 +732,8 @@ def ostacolo_offerta(g, s, offerta, modo, valore_tetto):
     offerta = min(offerta, ct.massimo(g.eta, valore_tetto))   # LEG180: vale anche per le offerte già salvate
     if s.mercato_fermo and offerta > ct.minimo(valore_tetto) + EPS:
         return "conti"
-    return None if ct.firma_ammessa(modo, valore_tetto, s.monte(), offerta, eccezione(g, s, True)) else "tetto"
+    ecc = eccezione_estate(g, s, modo)
+    return None if ct.firma_ammessa(modo, valore_tetto, s.monte(), offerta, ecc) else "tetto"
 
 
 def media_offerta(s, g):
@@ -734,9 +750,9 @@ def offerta_utente(stato, g, modo, valore_tetto):
     offerta = s.offerte.get(g.id)
     if offerta is None or ostacolo_offerta(g, s, offerta, modo, valore_tetto) is not None:
         return None
-    offerta, ecc = min(offerta, ct.massimo(g.eta, valore_tetto)), eccezione(g, s, True)
-    if ecc == ct.MEDIO and offerta <= ct.minimo(valore_tetto) + EPS:
-        ecc = None   # al minimo l'eccezione non si consuma
+    offerta, ecc = min(offerta, ct.massimo(g.eta, valore_tetto)), eccezione_estate(g, s, modo)
+    if modo == ct.NBA and ecc == ct.MEDIO and offerta <= ct.minimo(valore_tetto) + EPS:
+        ecc = None   # al minimo l'eccezione non si consuma: con i tetti rigidi invece serve anche lì
     _, titolare, margine = ruolo_promesso(stato, g, club.stima_attuale(s, g, stato.rnd))
     sopra = s.monte() + offerta > valore_tetto + EPS
     medio = ct.media(offerta, s.durate.get(g.id, ct.durata(g.eta_effettiva)), s.forme.get(g.id, 0.0))

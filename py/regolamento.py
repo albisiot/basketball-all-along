@@ -1,4 +1,4 @@
-"""Dopo la fase 13: le regole in più che la lega può votare (DEC111; LEG246). Per ognuna: i valori possibili, come si
+"""Dopo la fase 13: le regole in più che la lega può votare (DEC111, DEC112; LEG246). Per ognuna: i valori possibili, come si
 dicono, da quando valgono e a chi convengono. Le proposte e i voti sono in riunioni.py; quello che ogni regola cambia sta
 dove serve: contratti.py (tassa, massimo, eccezione, seconda soglia, esordienti), club.py (posti in rosa, tagli),
 scambi.py (scadenza, prime scelte), draft.py (giri, torneo), calendario.py (playoff e conference), stagione.py.
@@ -14,7 +14,7 @@ GRUPPI = {SOLDI: "Soldi e contratti", ROSE: "Draft e rose", STAGIONE: "Stagione 
 
 # i valori delle regole che non sono numeri o sì e no
 META, DUE_TERZI, FINE = "meta", "due_terzi", "fine"                      # scadenza degli scambi
-LEGGERA, NORMALE, SEVERA = "leggera", "normale", "severa"                # tassa di lusso
+ASSENTE, LEGGERA, NORMALE, SEVERA = "assente", "leggera", "normale", "severa"   # tassa di lusso
 BASSO, ALTO = "basso", "alto"                                            # stipendio massimo (in mezzo NORMALE)
 NESSUNO, CREDITI, SCELTA, POSTO = "nessuno", "crediti", "scelta", "playoff"   # premio della coppa
 
@@ -22,6 +22,10 @@ SUBITO, PROSSIMA, DRAFT = "subito", "prossima", "draft"
 QUANDO = {SUBITO: "Vale da quest'estate, già per gli scambi e gli svincolati.",
           PROSSIMA: "Vale dalla stagione che sta per cominciare.",
           DRAFT: "Vale dal prossimo draft."}
+# i tipi di tetto (LEG085): con quali esiste una regola (LEG262)
+NBA, RIGIDI, SENZA = "NBA leggero", ("Stretto", "Normale", "Largo"), "Nessuno"
+CON_TETTO = (NBA, *RIGIDI)
+TUTTI = (*CON_TETTO, SENZA)
 LIMITE = 0.8                       # quanto può pesare al massimo un interesse
 SQUADRE_CONFERENCE = 20            # sotto non si propongono due conference: sarebbero troppo piccole
 
@@ -35,8 +39,8 @@ class Regola:
     """Una regola votabile. campo: quello di lega.Regole; valori, dal meno al più, un passo alla volta (scala falso: si
     può passare a uno qualsiasi); testi: come si dice ogni valore; titoli: come si chiama la proposta di arrivarci; piu e
     meno: a chi conviene andare avanti nella scala e a chi tornare indietro (dopo i due punti il perché, detto andando
-    avanti); interesse: quanto conviene a un club andare avanti (riunioni.Votante → da −0,8 a 0,8); con_tassa: esiste
-    solo con NBA leggero."""
+    avanti); interesse: quanto conviene a un club andare avanti (riunioni.Votante → da −0,8 a 0,8); tetti: i tipi di
+    tetto con cui la regola esiste (LEG262)."""
     nome: str
     gruppo: str
     campo: str
@@ -48,7 +52,7 @@ class Regola:
     interesse: object = field(compare=False)
     quando: str = PROSSIMA
     scala: bool = True
-    con_tassa: bool = False
+    tetti: tuple = TUTTI
 
     def testo(self, valore):
         return self.testi[self.valori.index(valore)]
@@ -95,32 +99,42 @@ REGOLE = {
          "normale: 1,5 crediti per ogni credito sopra il 115% del tetto",
          "severa: 2,5 crediti per ogni credito sopra il 110% del tetto"),
         ("Tassa di lusso più leggera", "Tassa di lusso normale", "Tassa di lusso più severa"),
-        PARCHI, CARI, per_i_parchi, SUBITO, con_tassa=True),
+        PARCHI, CARI, per_i_parchi, SUBITO, tetti=(NBA,)),
+    "tassa_rigida": Regola(
+        "Tassa di lusso", SOLDI, "tassa_rigida", (ASSENTE, LEGGERA, NORMALE, SEVERA),
+        ("non c'è",
+         "leggera: 1 credito per ogni credito sopra il 105% del tetto",
+         "normale: 1,5 crediti per ogni credito sopra il 105% del tetto",
+         "severa: 2,5 crediti per ogni credito sopra il 105% del tetto"),
+        ("Togliere la tassa di lusso", "Una tassa di lusso leggera", "Una tassa di lusso normale",
+         "Una tassa di lusso severa"),
+        PARCHI, CARI, per_i_parchi, SUBITO, tetti=RIGIDI),
     "massimo": Regola(
         "Stipendio massimo", SOLDI, "massimo", (BASSO, NORMALE, ALTO),
         ("20, 25 e 30% del tetto secondo l'età", "25, 30 e 35% del tetto secondo l'età",
          "30, 35 e 40% del tetto secondo l'età"),
         ("Stipendio massimo più basso", "Stipendio massimo normale", "Stipendio massimo più alto"),
         "chi non ha stelle: per gli altri tenerne due o tre insieme diventa difficile",
-        "chi ha le stelle: gli costano di più", per_i_deboli(1.0), SUBITO),
+        "chi ha le stelle: gli costano di più", per_i_deboli(1.0), SUBITO, tetti=CON_TETTO),
     "eccezione": Regola(
         "Eccezione per gli svincolati", SOLDI, "eccezione", (False, True),
-        ("sopra il tetto si firma solo al minimo", "ogni estate chi è sopra il tetto può firmarne uno a stipendio medio"),
+        ("chi è sopra il tetto non può dare più del minimo",
+         "ogni estate chi è sopra il tetto può firmarne uno a stipendio medio"),
         ("Togliere l'eccezione per gli svincolati", "Un'eccezione per gli svincolati"),
         "chi è sopra il tetto: può ancora rinforzarsi", "chi ha spazio nel tetto: avrà più concorrenti", per_i_cari,
-        SUBITO, con_tassa=True),
+        SUBITO, tetti=CON_TETTO),
     "seconda_soglia": Regola(
         "Seconda soglia", SOLDI, "seconda_soglia", (False, True),
         ("non c'è: chi supera la tassa paga e basta",
          "sopra il 130% del tetto negli scambi non si aggiunge stipendio, non si sommano giocatori e non si danno crediti"),
         ("Togliere la seconda soglia", "Una seconda soglia sopra la tassa"),
-        PARCHI, CARI, per_i_parchi, SUBITO, con_tassa=True),
+        PARCHI, CARI, per_i_parchi, SUBITO, tetti=(NBA,)),
     "tassa_divisa": Regola(
         "Crediti della tassa", SOLDI, "tassa_divisa", (False, True),
         ("restano alla lega", "si dividono tra i club che non la pagano"),
         ("Lasciare alla lega i crediti della tassa", "Dividere i crediti della tassa"),
         "chi non paga la tassa: riceve la sua parte", "chi la paga: finanzia i rivali", per_i_parchi,
-        con_tassa=True),
+        tetti=CON_TETTO),
     "tagli": Regola(
         "Tagli", SOLDI, "tagli_pieni", (False, True),
         ("chi tagli pesa per metà, solo in quella stagione", "chi tagli pesa per intero, per tutte le stagioni che gli restano"),

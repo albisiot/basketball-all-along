@@ -517,15 +517,15 @@ def medio(car):
 
 def vincolo(car, g):
     """Per rifirmare lo svincolato g (LEG085, contratti.firma_ammessa): «bird» se i diritti Bird gli fanno superare il
-    tetto (NBA leggero), «medio» se il club ha ancora l'eccezione per gli svincolati (LEG248), «minimo» se con NBA
-    leggero lo stipendio deve entrare nel tetto o essere il minimo, «tetto» se deve entrare nel tetto (tetti rigidi),
-    «nessuno» senza tetto."""
+    tetto (NBA leggero), «medio» se il club ha ancora l'eccezione per gli svincolati (LEG248; con i tetti rigidi
+    «medio_rigido»: LEG262), «minimo» se con NBA leggero lo stipendio deve entrare nel tetto o essere il minimo, «tetto» se
+    deve entrare nel tetto (tetti rigidi), «nessuno» senza tetto."""
     modo = car.lega.regole.tetto
     if modo == ct.NESSUNO:
         return "nessuno"
     if modo == ct.NBA:
         return "bird" if mc.bird(g, car.u) else "medio" if medio(car) else "minimo"
-    return "tetto"
+    return "medio_rigido" if medio(car) else "tetto"
 
 
 PERCHE_TRATTATIVA = {"rifiuta": "è troppo scontento per restare", "mercato": "vuole provare il mercato",
