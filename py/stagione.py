@@ -1663,6 +1663,12 @@ def controlla_minimo(lega, stipendio):
         raise ValueError(f"lo stipendio minimo di quest'anno è {cifra(minimo)}")
 
 
+def controlla_tagliato(s, g):
+    """LEG268: l'utente non riprende chi ha tagliato, fino alla prossima estate."""
+    if club.ha_tagliato(s, g):
+        raise ValueError(mc.NON_SI_RIPRENDE)
+
+
 def offri(lega, s, gid, stipendio, anni=None, variazione=0.0):
     """LEG088, DEC41: offerta dell'utente a uno svincolato per la sessione del mercato (passo 21), per anni stagioni:
     da 1 al massimo per la sua età (None = la durata di mercato). stipendio: quello della prima stagione, che poi cambia
@@ -1670,6 +1676,7 @@ def offri(lega, s, gid, stipendio, anni=None, variazione=0.0):
     g = lega.giocatori.get(gid)
     if g is None or g.squadra is not None or g not in lega.liberi:
         raise ValueError(f"non è svincolato: {gid}")
+    controlla_tagliato(s, g)
     controlla_minimo(lega, stipendio)
     if g.ex_squadra == s.numero and um.rifiuta(g.umore):   # DEC45, LEG153
         raise ValueError("è troppo scontento per tornare da voi")
@@ -1688,10 +1695,11 @@ def offri(lega, s, gid, stipendio, anni=None, variazione=0.0):
 
 def firma_minimo(lega, s, gid):
     """LEG089: l'utente firma uno svincolato per una stagione al minimo; non chi è troppo scontento del club che ha
-    lasciato (LEG153)."""
+    lasciato (LEG153) né chi ha tagliato (LEG268)."""
     g = lega.giocatori[gid]
     if g not in lega.liberi:
         raise ValueError(f"{g.nome} non è svincolato")
+    controlla_tagliato(s, g)
     if g.ex_squadra == s.numero and um.rifiuta(g.umore):
         raise ValueError("È troppo scontento per tornare da voi")
     mc.firma_minimo(g, s, lega.regole.tetto, lega.contesto.tetto)
@@ -1699,12 +1707,14 @@ def firma_minimo(lega, s, gid):
 
 
 def taglia(lega, s, gid):
-    """LEG089: l'utente taglia un giocatore: metà dello stipendio resta nel monte della stagione."""
+    """LEG089: l'utente taglia un giocatore: metà dello stipendio resta nel monte della stagione. Non può riprenderlo fino
+    alla prossima estate, nemmeno se occupava un posto per i giovani (LEG268)."""
     g = lega.giocatori[gid]
     if g.squadra != s.numero:
         raise ValueError(f"non è nella rosa: {gid}")
     if g in s.giovani:   # LEG253
         lega.liberi.append(mc.libera_giovane(g, s))
+        s.tagliati += (gid,)
         return
     if g.contratto is None:   # LEG234: durante il draft le scelte non hanno ancora firmato
         raise ValueError(f"{g.nome} non ha ancora firmato: a draft finito decidi se tenerlo")
@@ -1738,6 +1748,7 @@ def firma_in_stagione(lega, s, gid, stipendio, anni=None, variazione=0.0):
     g = lega.giocatori.get(gid)
     if g is None or g.squadra is not None or g not in lega.liberi:
         raise ValueError(f"non è svincolato: {gid}")
+    controlla_tagliato(s, g)
     controlla_minimo(lega, stipendio)
     if g.ex_squadra == s.numero and um.rifiuta(g.umore):
         raise ValueError("è troppo scontento per tornare da voi")
@@ -3217,9 +3228,11 @@ def convoca_summer(lega, propri=None, richiesti=()):
         for i in richiesti:
             if i not in liberi or not sm.invitabile(lega.giocatori[i]):
                 raise ValueError(f"{lega.giocatori[i].nome} non accetta un invito")
+            controlla_tagliato(u, lega.giocatori[i])
         t.convocati[u.numero] = propri
         t.richiesti = richiesti
-    t.invitati = sm.invita(t.convocati, lega.liberi, lega.giocatori, {u.numero: richiesti} if u is not None else None)
+    t.invitati = sm.invita(t.convocati, lega.liberi, lega.giocatori, {u.numero: richiesti} if u is not None else None,
+                           {s.numero: s.tagliati for s in lega.squadre if s.tagliati})
     t.confermata = True
     return t
 
@@ -3478,12 +3491,12 @@ def completamento(lega):
     st = lega.stagione
     ordine = [lega.per_numero[k] for k in st.ordine_draft]
     prime = prime_scelte(lega)
-    tagliati = {s.numero: {g.id for g in draft.taglia_esuberi(s, lega.rnd, lega.liberi, prime)} for s in ordine}
-    lega.liberi, cambi = draft.rinnova_panchine(ordine, lega.liberi, lega.rnd, tagliati, prime)
+    tagli = sum(len(draft.taglia_esuberi(s, lega.rnd, lega.liberi, prime)) for s in ordine)
+    lega.liberi, cambi = draft.rinnova_panchine(ordine, lega.liberi, lega.rnd, prime)
     lega.liberi, conte = draft.completa_rose(ordine, lega.liberi, lega.riserva, lega.rnd)
     mc.completa_contratti(lega.squadre, lega.contesto.tetto)
     st.conteggi["giovani"] = giovani_computer(lega, ordine)
-    st.conteggi.update({"tagli": sum(map(len, tagliati.values())), "cambi_panchina": cambi, **conte})
+    st.conteggi.update({"tagli": tagli, "cambi_panchina": cambi, **conte})
     for s in lega.squadre:
         al.pulisci(s, lega.giocatori, lega.contesto.medie_tre)
     allinea_intesa(lega, estate=True)

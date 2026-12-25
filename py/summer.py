@@ -106,11 +106,11 @@ def propri(s, scelti):
     return ammessi[:PROPRI_COMPUTER]
 
 
-def invita(convocati, liberi, giocatori, richiesti=None):
+def invita(convocati, liberi, giocatori, richiesti=None, esclusi=None):
     """Gli inviti, a giro tra i club nell'ordine di convocati (il primo sceglie per primo): il migliore per stima
     pubblica tra i ruoli che mancano di più, poi il migliore di tutti. richiesti: club → svincolati che vuole, dal
     preferito (LEG203): al suo turno invita il primo ancora libero, e quando sono finiti si va avanti come per gli
-    altri. Restituisce {id: club}."""
+    altri. esclusi: club → id di chi ha tagliato, che non può invitare (LEG268). Restituisce {id: club}."""
     ordine = sorted((g for g in liberi if invitabile(g)),
                     key=lambda g: (g.eta > ETA_COMPUTER, -club.stima_pubblica(g), g.id))
     per_ruolo = {r: [g for g in ordine if g.ruolo == r] for r in c.RUOLI}
@@ -127,16 +127,21 @@ def invita(convocati, liberi, giocatori, richiesti=None):
                 invitati[voluto.id] = numero
                 fatto = True
                 continue
+            no = (esclusi or {}).get(numero, ())
+            primo = {r: next((g for g in per_ruolo[r] if g.id not in no), None) for r in c.RUOLI}
             conta = {r: sum(giocatori[i].ruolo == r for i in ids) for r in c.RUOLI}
-            mancano = {r: n - conta[r] for r, n in MINIMO_RUOLI.items() if n > conta[r] and per_ruolo[r]}
+            mancano = {r: n - conta[r] for r, n in MINIMO_RUOLI.items() if n > conta[r] and primo[r]}
             if mancano:
                 ruolo = max(mancano, key=lambda r: (mancano[r], r))
             else:
-                possibili = [r for r in c.RUOLI if per_ruolo[r]]
+                possibili = [r for r in c.RUOLI if primo[r]]
                 if not possibili:
-                    return invitati
-                ruolo = min(possibili, key=lambda r: ordine.index(per_ruolo[r][0]))
-            g = per_ruolo[ruolo].pop(0)
+                    if not any(per_ruolo.values()):
+                        return invitati
+                    continue   # restano solo giocatori che questo club ha tagliato
+                ruolo = min(possibili, key=lambda r: ordine.index(primo[r]))
+            g = primo[ruolo]
+            per_ruolo[ruolo].remove(g)
             ids.append(g.id)
             invitati[g.id] = numero
             fatto = True

@@ -877,6 +877,7 @@ function voceGiocatore(g, destra = null, nota = "") {
     g.bird && `<span class="etichetta">diritti Bird</span>`,
     g.prelazione && `<span class="etichetta verde">hai la prelazione</span>`,
     g.ex && `<span class="etichetta gialla">tuo ex</span>`,
+    g.tagliato && `<span class="etichetta rossa">tagliato da te</span>`,
     g.cessione ? `<span class="etichetta rossa">chiede la cessione</span>` : g.umore != null && g.umore < 40 && `<span class="etichetta gialla">scontento</span>`,
     g.potenziale && `<span class="etichetta verde">BOOM ${g.potenziale.boom}%</span><span class="etichetta rossa">BUST ${g.potenziale.bust}%</span>`,
   ].filter(Boolean).join("");
@@ -1987,7 +1988,7 @@ async function ufficioRinnovi() {
       <p class="tenue piccolo">I giocatori che hanno finito il contratto. Prima che il mercato apra puoi trattare solo tu: chi è contento, gioca titolare e
         crede nella squadra resta al prezzo di mercato, gli altri chiedono di più o vogliono provare il mercato. Gli esordienti si tengono anche con l'opzione o la prelazione.</p>
       <div class="cifre">${cifra("già firmati", cr(firmati))}${cifra("tetto", tettoT(p.tetto))}${cifra("spazio", p.tetto == null ? "–" : cr(Math.max(0, p.tetto - firmati)))}${cifra("minimo", cr(p.stipendio_minimo))}</div>
-      <p class="tenue piccolo">Gli stipendi della prossima stagione di chi ha ancora un contratto${restano.length ? " e di chi tieni" : ""}${p.tetto != null ? `; il tetto sale del ${num(p.sale)}%` : ""} e lo stipendio minimo diventa ${cr(p.stipendio_minimo)}.</p>
+      <p class="tenue piccolo">Gli stipendi della prossima stagione di chi ha ancora un contratto${restano.length ? " e di chi tieni" : ""}${p.tetto != null ? `; il tetto sale del ${num(p.sale)}%` : ""} e lo stipendio minimo diventa ${cr(p.stipendio_minimo)}. Potrai tagliare qualcuno dopo la conferma.</p>
       ${s.in_scadenza.length ? `<div class="lista">${s.in_scadenza.map(cartaScadenza).join("")}</div>` : '<p class="tenue piccolo">Nessun contratto in scadenza.</p>'}
       ${esito}
       <div class="bottoni"><button class="bottone" data-azione="conferma-rinnovi">Conferma i rinnovi</button></div></div>
@@ -2585,7 +2586,7 @@ function azioniGiocatore(g) {
   const pg = g.posto_giovane;   // LEG253
   if (a.includes("firma_giovane")) parti.push(`<button class="bottone secondario" data-azione="firma-giovane" data-id="${esc(g.id)}">Dagli un posto per i giovani (${cr(pg.paga)})</button>
     <p class="tenue piccolo">Resta fuori dalla rosa e dal monte, cresce nella squadra di sviluppo e può giocare ${pg.partite ? `al massimo ${pg.partite} partite` : "al massimo metà della regular season"}. Vale fino a fine stagione.</p>`);
-  else if (pg && pg.motivo) parti.push(`<p class="tenue piccolo">Posto per i giovani: ${esc(pg.motivo.charAt(0).toLowerCase() + pg.motivo.slice(1))}.</p>`);
+  else if (pg && pg.motivo && !(g.svincolato && g.svincolato.tagliato)) parti.push(`<p class="tenue piccolo">Posto per i giovani: ${esc(pg.motivo.charAt(0).toLowerCase() + pg.motivo.slice(1))}.</p>`);
   if (a.includes("promuovi")) parti.push(`<button class="bottone" data-azione="promuovi" data-id="${esc(g.id)}" data-nome="${esc(g.nome)}">Portalo in rosa al minimo (${cr(stato.stipendio_minimo)})</button>`);
   if (a.includes("osserva")) {
     parti.push(`<button class="bottone secondario" data-azione="osserva" data-id="${esc(g.id)}">${g.osservato ? "Togli dagli osservati" : "Osserva"}</button>
@@ -2609,7 +2610,7 @@ function azioniGiocatore(g) {
   if (stato.scambi && g.club === stato.club.numero && g.contratto && !g.giovane) {
     parti.push(`<button class="bottone secondario" data-azione="cerca-offerte" data-id="${esc(g.id)}">Cerca offerte</button>`);
   }
-  if (a.includes("taglia")) parti.push(`<button class="bottone secondario pericolo" data-azione="taglia" data-id="${esc(g.id)}" data-nome="${esc(g.nome)}" data-resta="${esc(g.giovane ? "Lascia il posto per i giovani e torna svincolato." : testoTaglio(g.taglio))}">${g.giovane ? "Libera il posto" : "Taglia"}</button>`);
+  if (a.includes("taglia")) parti.push(`<button class="bottone secondario pericolo" data-azione="taglia" data-id="${esc(g.id)}" data-nome="${esc(g.nome)}" data-resta="${esc(`${g.giovane ? "Lascia il posto per i giovani e torna svincolato." : testoTaglio(g.taglio)} Non potrai riprenderlo fino alla prossima estate.`)}">${g.giovane ? "Libera il posto" : "Taglia"}</button>`);
   return parti.length ? `<div class="azioni-scheda">${parti.join("")}</div>` : "";
 }
 
@@ -2703,6 +2704,7 @@ function cartaContratto(g) {
     return `<div class="carta"><h3>Svincolato</h3><p class="piccolo">Secondo te chiede circa ${cr(v.richiesta)} crediti a stagione per ${stagioni(v.durata)}.
       ${v.offerta != null ? ` La tua offerta: <b>${cr(v.offerta)}</b>${v.anni_offerta ? ` per ${stagioni(v.anni_offerta)}` : ""}${v.anni_offerta > 1 && v.variazione_offerta ? `, poi ${testoVariazione(v.variazione_offerta)}` : ""}.` : ""}
       Lo stipendio minimo di quest'anno è ${cr(v.stipendio_minimo)}.</p>
+      ${v.tagliato ? '<p class="t-rossa piccolo">L\'hai tagliato: puoi riprenderlo dalla prossima estate.</p>' : ""}
       ${v.scontento ? `<p class="t-rossa piccolo">${v.scontento === "rifiuta" ? "Se n'è andato troppo scontento: da voi non torna." : "Se n'è andato scontento: per tornare da voi vuole più di quanto vorrebbe da un altro club."}</p>` : ""}
       ${v.bird || v.ex ? `<div class="etichette">${v.bird ? '<span class="etichetta">diritti Bird con te</span>' : ""}${v.ex ? '<span class="etichetta gialla">tuo ex</span>' : ""}</div>` : ""}</div>`;
   }
@@ -5415,7 +5417,7 @@ const CAPITOLI = [
   ["soldi", "Soldi e contratti", () => ["I soldi del gioco sono i <b>crediti</b>. Il <b>monte ingaggi</b> è la somma degli stipendi della rosa; il <b>tetto</b> è quanto si può spendere, secondo la regola scelta all'inizio.",
     "Con «NBA leggero» il tetto si può superare solo in alcuni casi, per esempio per rinnovare un tuo giocatore; chi va molto oltre paga la <b>tassa di lusso</b>. Con «Stretto», «Normale» e «Largo» il tetto non si supera quasi mai.",
     "La <b>cassa</b> è un'altra cosa: paga tecnico, staff ed esoneri. La trovi, con guadagni e spese, in Mercato, «Bilancio».",
-    "Prima di firmare guarda la durata: tagliare un giocatore con anni di contratto davanti può costare."]],
+    "Prima di firmare guarda la durata: tagliare un giocatore con anni di contratto davanti può costare, e chi tagli non puoi riprenderlo fino alla prossima estate."]],
   ["dove", "Dove trovare le cose", () => ["<b>Ufficio</b>: che cosa c'è da fare adesso. Se non sai come andare avanti, torna qui.",
     "<b>Rosa</b>: i tuoi giocatori e, dal menu in alto, quelli degli altri club, con i loro rivali.",
     "<b>Mercato</b>: cerca giocatori, contratti, stipendi, bilancio e movimenti.",

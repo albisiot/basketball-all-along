@@ -175,6 +175,7 @@ class Squadra:
     numeri: dict = field(default_factory=dict)   # id → numero di maglia di chi è in rosa (LEG245)
     limiti: Limiti = Limiti()                    # le regole di oggi su rose e tagli (LEG246)
     morti: tuple = ()                            # quanto peseranno i tagliati nelle prossime stagioni (LEG251)
+    tagliati: tuple = ()                         # id di chi ha tagliato dall'inizio dell'ultima estate (LEG268)
     eccezione_usata: bool = False                # l'eccezione per uno svincolato di quest'estate (LEG248)
     posto_infortunio: bool = False               # il posto in più di questa stagione (LEG254)
     giovani: list = field(default_factory=list)  # chi occupa i posti per i giovani (LEG253)
@@ -260,15 +261,23 @@ def taglio_caro(s, g):
 
 def taglia(s, g):
     """LEG089: il giocatore diventa svincolato; metà dello stipendio resta nel monte del club per la stagione (o tutto, per
-    tutte quelle che gli restano: LEG251). Il piano di allenamento si libera."""
+    tutte quelle che gli restano: LEG251). Il piano di allenamento si libera e un accordo di rinnovo salta. Il club non può
+    riprenderlo fino alla prossima estate (LEG268)."""
     s.rosa.remove(g)
+    s.tagliati += (g.id,)
     pesi = pesa_tagliato(s, g)
     s.morto += sum(pesi[:1])
     if len(pesi) > 1:
         s.morti = tuple(round(a + b, 2) for a, b in itertools.zip_longest(s.morti, pesi[1:], fillvalue=0.0))
     g.squadra, g.contratto, g.ex_squadra = None, None, None
-    s.piani.pop(g.id, None)
+    for scelte in (s.piani, s.rinnovi, s.forme):
+        scelte.pop(g.id, None)
     return g
+
+
+def ha_tagliato(s, g):
+    """LEG268: il club ha tagliato g dall'inizio dell'ultima estate, e fino alla prossima non può riprenderlo."""
+    return g.id in s.tagliati
 
 
 def rinuncia(s, g):

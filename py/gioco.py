@@ -84,7 +84,8 @@ FASI = {
     "scambi": "Scambi", "svincolati": "Svincolati", "completamento": "Completamento",
 }
 FASI_STAGIONE = ("prestagione", "stagione", "final_eight", "meta", "playoff")
-FASI_TAGLI = ("rinnovi", "lotteria", "provini", "draft", "firme_draft", "scambi", "svincolati", "completamento")
+# non in «Rinnovi»: lì il taglio peserebbe sulla stagione appena finita, cioè niente (LEG268)
+FASI_TAGLI = ("lotteria", "provini", "draft", "firme_draft", "scambi", "svincolati", "completamento")
 FASI_FIRME = ("svincolati", "completamento")   # senza scambi: chi cambia club è stato tagliato e poi firmato
 FASI_ANTICIPATO = FASI_STAGIONE + ("lotteria", "provini", "draft", "firme_draft", "scambi", "svincolati",
                                    "completamento")   # LEG205
@@ -1943,7 +1944,7 @@ class Carriera:
         if self.puo_osservare(g):
             azioni.append("osserva")
         # solo gli svincolati: un giovane del prossimo draft non ha un club, ma non si può firmare
-        if vs.mercato_aperto(self) and vs.senza_club(self, g) == "svincolato":
+        if vs.mercato_aperto(self) and vs.senza_club(self, g) == "svincolato" and not cb.ha_tagliato(u, g):
             azioni.append("firma_minimo" if self.fase == "completamento" else "offri")
             x = vs.posto_giovane(self, g)
             if x is not None and x["motivo"] is None:

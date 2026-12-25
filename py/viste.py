@@ -411,7 +411,7 @@ def svincolato(car, g, valore):
          "stipendio_massimo": piu_alto if math.isfinite(piu_alto) else None,   # LEG180
          "massimo": ct.durata_massima(g.eta_effettiva), "offerta": u.offerte.get(g.id),
          "anni_offerta": u.durate.get(g.id), "bird": mc.bird(g, u), "vincolo": vincolo(car, g),
-         "medio": medio(car), "ex": g.ex_squadra == u.numero}
+         "medio": medio(car), "ex": g.ex_squadra == u.numero, "tagliato": cb.ha_tagliato(u, g)}   # LEG268
     if g.ex_squadra == u.numero and um.fedelta(g.umore) != 1.0:   # DEC45, LEG153
         d["scontento"] = "rifiuta" if um.rifiuta(g.umore) else "freddo"
     if car.fase == "svincolati":   # LEG207, LEG208
@@ -789,8 +789,10 @@ def summer(car):
 
 
 def summer_liberi(car, pos=None, testo=None, ordine="stima"):
-    """LEG198, LEG203: gli svincolati che accettano un invito, con i filtri degli elenchi."""
-    scelti = ordina(filtra(car, [g for g in car.lega.liberi if sm.invitabile(g)], pos, None, testo), ordine)
+    """LEG198, LEG203: gli svincolati che accettano un invito, con i filtri degli elenchi; non chi l'utente ha tagliato
+    (LEG268)."""
+    adatti = [g for g in car.lega.liberi if sm.invitabile(g) and not cb.ha_tagliato(car.u, g)]
+    scelti = ordina(filtra(car, adatti, pos, None, testo), ordine)
     return {"giocatori": [{**breve(car, g, s=s), "partecipazioni": g.summer} for g, s in scelti[:RIGHE]],
             "totale": len(scelti)}
 
@@ -2684,7 +2686,8 @@ def elenco(car, pos=None, ruolo=None, testo=None, ordine="stima"):
             r.update(richiesta=prezzi[g.id], durata=durata_mercato(g, prezzi[g.id], ct.minimo(L.contesto.tetto)),
                      offerta=u.offerte.get(g.id), anni_offerta=u.durate.get(g.id),
                      variazione_offerta=u.forme.get(g.id, 0.0),
-                     bird=mc.bird(g, u), ex=g.ex_squadra == u.numero, interesse=interesse.get(g.id))
+                     bird=mc.bird(g, u), ex=g.ex_squadra == u.numero, tagliato=cb.ha_tagliato(u, g),
+                     interesse=interesse.get(g.id))
         if turno:
             r["ammesso"] = draft.perche_no(d, u, g) is None
         righe.append(r)

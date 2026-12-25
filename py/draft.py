@@ -113,14 +113,14 @@ class Candidati:
                                         key=lambda g: (-club.stima_pubblica(g), g.id)) for p in c.POSIZIONI}
         self.presi = set()
 
-    def migliori(self, ruolo, n=CANDIDATI_PER_POSIZIONE):
-        """I migliori n liberi per ciascuna posizione del ruolo."""
-        return [g for p in c.POSIZIONI if c.RUOLO[p] == ruolo for g in self.migliori_posizione(p, n)]
+    def migliori(self, ruolo, n=CANDIDATI_PER_POSIZIONE, esclusi=()):
+        """I migliori n liberi per ciascuna posizione del ruolo, senza gli esclusi (id)."""
+        return [g for p in c.POSIZIONI if c.RUOLO[p] == ruolo for g in self.migliori_posizione(p, n, esclusi)]
 
-    def migliori_posizione(self, posizione, n):
+    def migliori_posizione(self, posizione, n, esclusi=()):
         esito = []
         for g in self.per_posizione[posizione]:
-            if g.id not in self.presi:
+            if g.id not in self.presi and g.id not in esclusi:
                 esito.append(g)
                 if len(esito) == n:
                     break
@@ -606,18 +606,17 @@ def taglia_esuberi(s, rnd, liberi, protetti=()):
     return tagliati
 
 
-def rinnova_panchine(ordine, liberi, rnd, tagliati=None, protetti=()):
+def rinnova_panchine(ordine, liberi, rnd, protetti=()):
     """LEG233: nell'ordine del draft ogni club del computer cambia fino a 3 riserve con svincolati dello stesso ruolo
     che oggi, secondo lui, valgono almeno 8 di più e almeno quanto la riserva può ancora diventare. Prima il cambio che
     rende di più. Riserva è chi resta fuori dalla rotazione, quella vera e quella che farebbe il club con le sue stime:
     chi gioca non si taglia per un giudizio sbagliato. Non si tagliano i protetti (id: le prime scelte dell'estate). Il
-    club non riprende chi ha appena tagliato (tagliati: numero → id) né chi lo ha lasciato troppo scontento (LEG153).
+    club non riprende chi ha tagliato (LEG268) né chi lo ha lasciato troppo scontento (LEG153).
     Restituisce (svincolati rimasti, cambi)."""
     liberi, cambi = list(liberi), 0
     for s in ordine:
         if s.utente:
             continue
-        via = set((tagliati or {}).get(s.numero, ()))
         for _ in range(CAMBI_PANCHINA):
             visti = {g.id: club.stima_attuale(s, g, rnd) for g in s.rosa}
             dentro = (club.in_rotazione(c.rotazione(s.rosa, lambda g: visti[g.id]))
@@ -629,7 +628,7 @@ def rinnova_panchine(ordine, liberi, rnd, tagliati=None, protetti=()):
                     soglie.setdefault(g.ruolo, []).append((soglia, g))
             migliore = None
             for x in sorted(liberi, key=lambda x: (-cn.pubblico(x), x.id))[:CONSIDERATI_PANCHINA]:
-                if x.id in via or (x.ex_squadra == s.numero and um.fedelta(x.umore) is None):
+                if club.ha_tagliato(s, x) or (x.ex_squadra == s.numero and um.fedelta(x.umore) is None):
                     continue
                 v = club.stima_attuale(s, x, rnd)
                 for soglia, g in soglie.get(x.ruolo, ()):
@@ -641,7 +640,6 @@ def rinnova_panchine(ordine, liberi, rnd, tagliati=None, protetti=()):
             _, x, g = migliore
             liberi.remove(x)
             liberi.append(club.taglia(s, g))
-            via.add(g.id)
             prendi(s, x)
             cambi += 1
     return liberi, cambi
@@ -650,8 +648,8 @@ def rinnova_panchine(ordine, liberi, rnd, tagliati=None, protetti=()):
 def completa_rose(ordine, liberi, riserva, rnd):
     """LEG026: nell'ordine del draft, prima chi è sotto un minimo di ruolo (obbligatorio), poi il computer fino a 14
     (l'utente fino a 12), con il punteggio del draft; il computer guarda il valore di oggi, senza la crescita che verrà
-    (LEG233). Se mancano svincolati del ruolo, un'integrazione dalla riserva con il profilo più basso. Restituisce
-    (svincolati rimasti, conteggi)."""
+    (LEG233). Nessuno riprende chi ha tagliato (LEG268). Se mancano svincolati del ruolo, un'integrazione dalla riserva
+    con il profilo più basso. Restituisce (svincolati rimasti, conteggi)."""
     mercato = Candidati(liberi)
     conte = {"firme": 0, "integrazioni": 0, "carenze": 0}
 
@@ -665,7 +663,7 @@ def completa_rose(ordine, liberi, riserva, rnd):
         mosse = 0
         for s in da_completare:
             ammessi = sotto_minimo(s) or ruoli_ammessi(s, s.obiettivo_rosa - len(s.rosa))
-            disponibili = [g for r in ammessi for g in mercato.migliori(r)]
+            disponibili = [g for r in ammessi for g in mercato.migliori(r, esclusi=s.tagliati)]
             if disponibili:
                 copertura = s.copertura()
                 quanto = club.stima if s.utente else club.stima_attuale

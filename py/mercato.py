@@ -54,6 +54,7 @@ MARGINE_MASSIMO = 10.0
 PESO_FEDELTA = 0.5          # il club di prima
 PESO_FORZA = 0.2            # per punto di forza del club sopra la media (tarato: con 0,05 il tetto livellava i club)
 RUMORE = 0.3
+NON_SI_RIPRENDE = "L'hai tagliato: puoi riprenderlo dalla prossima estate"   # LEG268
 # LEG089: taglio del computer per far posto a uno svincolato
 SCARTO_TAGLIO = 5.0         # lo svincolato deve valere almeno tanto più del tagliato, secondo il club
 TAGLI_SESSIONE = 1
@@ -208,10 +209,12 @@ def prossimo_tetto(squadre, modo, valore_tetto, in_piu=0.0):
 def inizio_estate(squadre, liberi, valore_tetto=None):
     """Passo 15: i tagli della stagione finita non pesano più, i contratti hanno una stagione in meno e lo stipendio di
     quella nuova (LEG236), mai sotto il minimo di quest'anno (LEG235); chi è svincolato da una stagione intera non ha più
-    un club di prima. Chi è arrivato con uno scambio nella stagione finita si somma di nuovo (LEG170)."""
+    un club di prima. Chi è arrivato con uno scambio nella stagione finita si somma di nuovo (LEG170). Ogni club può
+    riprendere chi aveva tagliato (LEG268)."""
     usciti = []
     for s in squadre:
         s.morto, s.morti = sum(s.morti[:1]), s.morti[1:]   # con i tagli cari pesano ancora (LEG251)
+        s.tagliati = ()
         s.eccezione_usata = s.posto_infortunio = False
         lasciano = s.giovani          # LEG253: valgono una stagione
         s.giovani = []
@@ -811,10 +814,12 @@ def stati_club(squadre, rnd, protetti=()):
 
 
 def raccogli_offerte(g, squadre, stati, media, gusti, modo, valore_tetto, rich, tagli, conteggi=None):
-    """LEG088: le offerte che lo svincolato avrebbe adesso, una per club che gliela fa."""
+    """LEG088: le offerte che lo svincolato avrebbe adesso, una per club che gliela fa; non chi lo ha tagliato (LEG268)."""
     senza_tetto = math.isinf(valore_tetto)
     offerte = []
     for s in squadre:
+        if club.ha_tagliato(s, g):
+            continue
         stato = stati[s.numero]
         o = (offerta_utente(stato, g, modo, valore_tetto) if s.utente
              else offerta_computer(stato, g, rich, modo, valore_tetto, tagli))
@@ -1086,6 +1091,8 @@ def firma_per_infortunio(s, assenti, liberi, modo, valore_tetto, rif, rnd):
     candidati = sorted(liberi, key=lambda g: (-club.stima_pubblica(g), g.id))[:CONSIDERATI_STAGIONE]
     migliore = None
     for g in candidati:
+        if club.ha_tagliato(s, g):   # LEG268
+            continue
         if g.ex_squadra == s.numero and um.fedelta(g.umore) is None:   # LEG153: non torna da chi ha lasciato scontento
             continue
         v = club.stima_attuale(s, g, rnd)
@@ -1135,6 +1142,8 @@ def problema_giovane(g, s, rif, valore_tetto):
         return f"I {s.limiti.due_vie} posti per i giovani sono occupati"
     if richiesta(g, rif, valore_tetto) > ct.minimo(valore_tetto) + EPS:
         return "Vale più del minimo: vuole un posto in rosa"
+    if club.ha_tagliato(s, g):   # LEG268
+        return NON_SI_RIPRENDE
     if g.ex_squadra == s.numero and um.rifiuta(g.umore):
         return "È troppo scontento per tornare da voi"
     return None
