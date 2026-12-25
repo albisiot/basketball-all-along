@@ -455,6 +455,31 @@ button.risultato { cursor: pointer; border-color: var(--bordo-forte); }
 
 /* ------------------------------------------------------------ Rosa, Lega, Mercato, Notizie e fogli */
 .sezioni { margin-bottom: 12px; }
+/* DEC109: una scelta sola tra poche voci, in una barra; la vetrina dell'albo e le sue tre pagine */
+.segmenti { display: flex; border: 1px solid var(--bordo-forte); border-radius: var(--raggio-piccolo); background: var(--carta); overflow: hidden; }
+.segmenti button {
+  flex: 1 1 0; min-width: 0; min-height: 40px; padding: 6px 2px; border: 0; border-left: 1px solid var(--bordo); background: none;
+  color: var(--testo); font: inherit; font-size: 13px; font-weight: 700; line-height: 1.15; cursor: pointer;
+}
+.segmenti button:first-child { border-left: 0; }
+.segmenti button.attivo { background: var(--accento); color: var(--sul-accento); }
+.segmenti button:focus-visible { outline-offset: -3px; }
+.segmenti + .segmenti, .segmenti + .due, .segmenti + select, .segmenti + .sezioni { margin-top: 8px; }
+.filtri-leader .due { align-items: stretch; }
+.filtri-leader select { margin-top: 0; margin-bottom: 0; }
+.filtri-leader > select { margin-top: 8px; }
+.segmenti + p { margin-top: 12px; }
+.tasti-albo { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
+.tasti-albo button {
+  min-width: 0; padding: 9px 8px; border: 1px solid var(--bordo-forte); border-radius: var(--raggio-piccolo); background: var(--carta);
+  color: var(--testo); font: inherit; line-height: 1.2; text-align: left; cursor: pointer; display: flex; flex-direction: column; justify-content: space-between; gap: 3px;
+}
+.tasti-albo b { font-size: 13px; }
+.tasti-albo span { font-size: 12px; color: var(--tenue); overflow-wrap: anywhere; }
+.vetrina .lista { margin-top: 6px; }
+.vetrina .dett { font-size: 12px; }
+.vetrina .nome .tenue { font-weight: 400; }
+.vetrina .freccia { flex: none; color: var(--tenue); font-weight: 700; }
 .legenda { margin-top: 8px; }
 tr[data-rosa], tr[data-giocatore], tr.toccabile { cursor: pointer; }
 .aree > .altri { display: flex; flex-direction: column; gap: 6px; }

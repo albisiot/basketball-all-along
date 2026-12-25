@@ -1071,9 +1071,7 @@ document.addEventListener("change", (ev) => {
   if (id === "piano-tipo" && $("#piano-pos")) $("#piano-pos").hidden = ev.target.value !== SC().piano_posizione;
   if (id === "p-tipo" && $("#p-pos")) $("#p-pos").disabled = ev.target.value !== SC().piano_posizione;
   if (id === "rosa-club") apriClub(Number(ev.target.value));
-  if (id === "leader-competizione") { sceltaLeader.competizione = ev.target.value; disegna(); }
-  if (id === "squadre-competizione") { sceltaSquadre.competizione = ev.target.value; disegna(); }
-  if (id === "albo-voce") { sceltaAlbo.voce = ev.target.value; disegna(); }
+  if (id === "leader-voce") { sceltaLeader.statistica = ev.target.value; disegna(); }
   if (id === "premi-stagione") { stagionePremi = ev.target.value; disegna(); }
   if (id === "stipendi-club") { clubStipendi = ev.target.value; disegna(); }
   if (id === "sc-club") cambiaClubScambio(ev.target.value ? Number(ev.target.value) : null);
@@ -3136,6 +3134,10 @@ const opzioniSelect = (valori, scelto, primo = null) => (primo != null ? `<optio
 const chipsSezioni = (sezioni, attiva, azione) => `<div class="chips sezioni">${sezioni.map(([k, n]) =>
   `<button class="chip ${attiva === k ? "attiva" : ""}" data-azione="${azione}" data-sezione="${k}">${esc(n)}</button>`).join("")}</div>`;
 
+// DEC109: una scelta sola tra poche voci, in una barra: [chiave, nome]
+const segmenti = (voci, attiva, azione, nome) => `<div class="segmenti" role="group" aria-label="${esc(nome)}">${voci.map(([k, n]) =>
+  `<button class="${attiva === k ? "attivo" : ""}" aria-pressed="${attiva === k}" data-azione="${azione}" data-voce="${k}">${esc(n)}</button>`).join("")}</div>`;
+
 // Tabella con alcune righe visibili (da..a) e le altre dietro «Mostra tutto»
 function tabellaAPezzi(testa, righe, da, a, classe = "") {
   const nascoste = (r) => (r.length ? `<tbody class="altri" hidden>${r.join("")}</tbody>` : "");
@@ -4346,8 +4348,12 @@ function modificaOfferta(el) {
 }
 
 // ------------------------------------------------------------ Lega
-const SEZIONI_LEGA = [["classifica", "Classifica"], ["risultati", "Risultati"], ["final_eight", "Final Eight"], ["all_star", "All-Star"],
-  ["playoff", "Playoff"], ["leader", "Leader"], ["squadre", "Squadre"], ["calendario", "Calendario"], ["draft", "Draft"], ["premi", "Premi"], ["club", "Club"], ["riunioni", "Riunioni"], ["albo", "Albo"]];
+// DEC109: le sezioni in tre gruppi; ogni gruppo si riapre sull'ultima sezione vista
+const NOMI_SEZIONI = { summer: "Summer League", classifica: "Classifica", risultati: "Risultati", calendario: "Calendario", final_eight: "Final Eight",
+  all_star: "All-Star", playoff: "Playoff", club: "Club", leader: "Leader", squadre: "Squadre", albo: "Albo", premi: "Premi", draft: "Draft", riunioni: "Riunioni" };
+const GRUPPI_LEGA = [["stagione", "Stagione", ["summer", "classifica", "risultati", "calendario", "final_eight", "all_star", "playoff", "club"]],
+  ["statistiche", "Statistiche", ["leader", "squadre"]], ["storia", "Storia", ["albo", "premi", "draft", "riunioni"]]];
+const ultimaLega = { stagione: "classifica", statistiche: "leader", storia: "albo" };
 const NOMI_LEADER = { punti: "Punti", rimbalzi: "Rimbalzi", assist: "Assist", recuperi: "Recuperi", stoppate: "Stoppate", valutazione: "Valutazione",
   triple: "Triple", tiri_pct: "% tiro", "3p": "% da tre", tl: "% liberi", ts: "TS%", doppie_doppie: "Doppie doppie", triple_doppie: "Triple doppie" };
 // DEC81: le statistiche di squadra: [voce, sigla, nome, meglio se bassa]
@@ -4358,12 +4364,14 @@ const VOCI_SQUADRE = [["netto", "NET", "differenza tra i due rating"], ["offensi
   ["rimbalzi", "RIM", "rimbalzi a partita"], ["assist", "AST", "assist a partita"], ["palle_perse", "PP", "palle perse a partita", true]];
 let sceltaSquadre = { voce: "netto", competizione: "regular" };
 let sezioneLega = "classifica";
-let sceltaLeader = { statistica: "punti", competizione: "regular" };
+let sceltaLeader = { statistica: "punti", competizione: "regular", ordine: "media" };
 let stagionePremi = "";
 // DEC43: albo della lega
-const SEZIONI_ALBO = [["record", "Record"], ["hall", "Hall of Fame"], ["club", "Club"], ["maglie", "Maglie ritirate"]];
-const TIPI_RECORD = [["gara", "In una gara"], ["squadra", "Di squadra"], ["stagione_totali", "Totali di una stagione"], ["stagione", "Medie di una stagione"],
-  ["carriera", "Totali in carriera"], ["carriera_medie", "Medie in carriera"], ["playoff", "Totali nei playoff"], ["palmares", "Palmarès"]];
+// DEC109: l'albo si apre sulla vetrina dei primati; ogni gruppo ha i suoi tipi di record
+const GRUPPI_ALBO = [["gara", "Gara", [["gara", "Giocatori"], ["squadra", "Squadre"]]], ["stagione", "Stagione", [["stagione", "Medie"], ["stagione_totali", "Totali"]]],
+  ["carriera", "Carriera", [["carriera_medie", "Medie"], ["carriera", "Totali"], ["palmares", "Palmarès"]]], ["playoff", "Playoff", [["playoff", "Totali"]]]];
+const NOMI_TIPI = { gara: "in una gara", squadra: "record di squadra", stagione: "media di una stagione", stagione_totali: "totale di una stagione",
+  carriera: "totale in carriera", carriera_medie: "media in carriera", playoff: "totale nei playoff", palmares: "palmarès" };
 const NOMI_ALBO = { punti: "Punti", rimbalzi: "Rimbalzi", assist: "Assist", recuperi: "Recuperi", stoppate: "Stoppate", t3f: "Triple",
   valutazione: "Valutazione", partite: "Partite", punti_squadra: "Punti segnati", scarto: "Scarto", punti_due: "Punti delle due squadre",
   titoli: "Titoli", mvp: "MVP", quintetto: "Quintetti ideali", all_star: "All-Star", canestri: "Canestri", tlf: "Liberi segnati", rimbalzi_offensivi: "Rimbalzi offensivi",
@@ -4371,7 +4379,8 @@ const NOMI_ALBO = { punti: "Punti", rimbalzi: "Rimbalzi", assist: "Assist", recu
   doppie_doppie: "Doppie doppie", triple_doppie: "Triple doppie", da_30: "Partite da 30 punti", da_40: "Partite da 40 punti", da_50: "Partite da 50 punti", da_60: "Partite da 60 punti",
   tiri_pct: "% tiro", "3p": "% da tre", tl: "% liberi", ts: "TS%" };
 let sezioneAlbo = "record";
-let sceltaAlbo = { tipo: "gara", voce: "punti" };
+let sceltaAlbo = { tipo: "gara" };
+let alboVisto = null;    // l'ultima lettura dell'albo: la classifica intera di una voce si apre da qui
 
 function tabellaClassifica(cl) {
   const z = cl.zone;
@@ -4583,6 +4592,8 @@ async function simulaCalendario() {
   else if (s && stato.fase === "playoff") avviso("Finita la regular season: play-in e playoff si giocano dall'Ufficio.", true);
 }
 
+const intero = (x) => Number(x).toLocaleString("it-IT");
+const segmentiCompetizione = (attiva, azione) => segmenti(SC().competizioni.map((k) => [k, k === "regular" ? "Stagione" : nomeCompetizione(k)]), attiva, azione, "Competizione");
 const SEZIONI_LEGA_F = {
   async classifica() {
     const cl = await chiama("classifica");
@@ -4644,21 +4655,21 @@ const SEZIONI_LEGA_F = {
   async leader() {
     const l = await chiama("leader", sceltaLeader);
     const voci = SC().leader.map((k) => [k, NOMI_LEADER[k] || k]);
-    const competizioni = SC().competizioni.map((k) => [k, nomeCompetizione(k)]);
-    const [colonna, ultima, nota] = { media: ["A partita", "Totale", "Media a partita, tra chi ha giocato buona parte delle partite della sua squadra."],
+    const totali = l.tipo === "media" && l.ordine === "totale";
+    const [colonna, ultima, nota] = totali ? ["Totale", "A partita", "La somma di tutte le partite giocate."] : { media: ["A partita", "Totale", "Media a partita, tra chi ha giocato buona parte delle partite della sua squadra."],
       percentuale: ["%", "Tiri", "Solo chi ha segnato abbastanza: il minimo cresce con le partite, in proporzione a quello della NBA."],
       conteggio: ["Quante", "", "Una doppia doppia è una partita con almeno 10 in due voci tra punti, rimbalzi, assist, recuperi e stoppate; una tripla doppia in tre."] }[l.tipo];
     const righe = l.righe.map((r, i) => `<tr class="${r.club.numero === stato.club.numero ? "mia" : ""}" data-giocatore="${esc(r.id)}"><td>${i + 1}</td>
-      <td class="sx"><span class="club-riga">${mini(r.club)}<span>${esc(r.nome)}</span></span></td><td>${r.partite}</td><td><b>${l.tipo === "conteggio" ? r.valore : num(r.valore)}</b></td>${ultima ? `<td>${l.tipo === "percentuale" ? `${r.totale}/${r.tentati}` : r.totale}</td>` : ""}</tr>`).join("");
-    return `<div class="carta"><div class="chips">${voci.map(([k, n]) => `<button class="chip ${sceltaLeader.statistica === k ? "attiva" : ""}" data-azione="leader-voce" data-voce="${k}">${esc(n)}</button>`).join("")}</div>
-      <select id="leader-competizione" aria-label="Competizione">${opzioniSelect(competizioni, sceltaLeader.competizione)}</select></div>
+      <td class="sx"><span class="club-riga">${mini(r.club)}<span>${esc(r.nome)}</span></span></td><td>${r.partite}</td><td><b>${l.tipo === "conteggio" ? r.valore : totali ? intero(r.totale) : num(r.valore)}</b></td>${ultima ? `<td>${l.tipo === "percentuale" ? `${r.totale}/${r.tentati}` : totali ? num(r.valore) : intero(r.totale)}</td>` : ""}</tr>`).join("");
+    const scelta = `<select id="leader-voce" aria-label="Statistica">${opzioniSelect(voci, sceltaLeader.statistica)}</select>`;
+    return `<div class="carta filtri-leader">${segmentiCompetizione(sceltaLeader.competizione, "leader-competizione")}
+      ${l.tipo === "media" ? `<div class="due">${segmenti([["media", "Medie"], ["totale", "Totali"]], l.ordine, "leader-ordine", "Medie o totali")}${scelta}</div>` : scelta}</div>
       <div class="carta">${righe ? `<table class="tabella"><thead><tr><th></th><th class="sx">Giocatore</th><th>PG</th><th>${colonna}</th>${ultima ? `<th>${ultima}</th>` : ""}</tr></thead><tbody>${righe}</tbody></table>
         <p class="tenue piccolo">${nota}</p>` : '<p class="tenue piccolo">Ancora nessuno.</p>'}</div>`;
   },
   async squadre() {
     const q = await chiama("statistiche_squadre", { competizione: sceltaSquadre.competizione });
-    const competizioni = SC().competizioni.map((k) => [k, nomeCompetizione(k)]);
-    const testa = `<div class="carta"><select id="squadre-competizione" aria-label="Competizione">${opzioniSelect(competizioni, sceltaSquadre.competizione)}</select></div>`;
+    const testa = `<div class="carta">${segmentiCompetizione(sceltaSquadre.competizione, "squadre-competizione")}</div>`;
     if (!q.righe.length) return `${testa}${vuoto("Ancora nessuna partita con queste statistiche.")}`;
     const scelta = VOCI_SQUADRE.find(([k]) => k === sceltaSquadre.voce);
     const righe = [...q.righe].sort((a, b) => (scelta[3] ? 1 : -1) * (a[scelta[0]] - b[scelta[0]]) || a.club.numero - b.club.numero);
@@ -4717,8 +4728,8 @@ const SEZIONI_LEGA_F = {
       ${settimane.length ? `<div class="carta"><h3>${esc(nomePremio("settimana"))}</h3><div class="lista">${aPezzi(settimane, 6)}</div></div>` : ""}`;
   },
   async albo() {
-    const a = await chiama("albo");
-    return chipsSezioni(SEZIONI_ALBO, sezioneAlbo, "sezione-albo") + PARTI_ALBO[sezioneAlbo](a);
+    alboVisto = await chiama("albo");
+    return PARTI_ALBO[sezioneAlbo](alboVisto);
   },
   // DEC93, DEC94: le regole che si votano, le riunioni passate e l'ultimo draft di espansione
   async riunioni() {
@@ -4738,51 +4749,81 @@ const SEZIONI_LEGA_F = {
   },
 };
 
+function menuLega() {
+  const [gruppo, , sezioni] = GRUPPI_LEGA.find(([, , x]) => x.includes(sezioneLega));
+  ultimaLega[gruppo] = sezioneLega;
+  const visibili = sezioni.filter((k) => k !== "summer" || stato.summer);
+  return segmenti(GRUPPI_LEGA, gruppo, "gruppo-lega", "Parti della Lega")
+    + chipsSezioni(visibili.map((k) => [k, k === "final_eight" ? COPPA() : NOMI_SEZIONI[k]]), sezioneLega, "sezione-lega");
+}
+
 async function vistaLega(v, mio) {
   if (sezioneLega === "summer" && !stato.summer) sezioneLega = "classifica";
-  const sezioni = stato.summer ? [["summer", "Summer League"], ...SEZIONI_LEGA] : SEZIONI_LEGA;
   const corpo = await SEZIONI_LEGA_F[sezioneLega]();
   if (mio !== giro) return;
-  posa(v, chipsSezioni(sezioni.map(([k, n]) => [k, k === "final_eight" ? COPPA() : n]), sezioneLega, "sezione-lega") + corpo);
+  posa(v, menuLega() + corpo);
   centraBracket(v);
 }
 
 // DEC43: le parti dell'albo
 const giocatoreAlbo = (r) => `<span class="club-riga">${r.club ? mini(r.club) : ""}<button class="link" data-giocatore="${esc(r.id)}">${esc(r.nome)}</button></span>`;
 const voceAlbo = (k) => (k === "coppe" ? `Coppe (${COPPA()})` : NOMI_ALBO[k] || nomePremio(k));
+const righeAlbo = (a, tipo, voce) => a[tipo][voce] || [];
+const gruppoAlbo = (tipo) => GRUPPI_ALBO.find(([, , x]) => x.some(([k]) => k === tipo));
+
+// DEC109: una voce della vetrina: chi ha il primato e quanto; toccandola si apre la classifica intera
+function rigaVetrina(a, tipo, voce) {
+  const righe = righeAlbo(a, tipo, voce), r = righe[0];
+  if (!r) return `<div class="voce"><div class="corpo"><div class="dett">${esc(voceAlbo(voce))}</div><div class="tenue">ancora nessuno</div></div></div>`;
+  const pari = righe.filter((x) => x.valore === r.valore).length;
+  const altri = pari === 1 ? "" : pari === 2 ? " e un altro" : pari < 10 ? ` e altri ${pari - 1}` : " e altri";   // le righe sono al massimo 10
+  const media = MEDIE_ALBO.includes(tipo);
+  return `<button class="voce ${r.club && r.club.numero === stato.club.numero ? "mia" : ""}" data-azione="apri-record" data-voce="${voce}">
+    <div class="corpo"><div class="dett">${esc(voceAlbo(voce))}</div><div class="nome">${esc(tipo === "squadra" ? r.club.nome : r.nome)}${altri ? `<span class="tenue">${altri}</span>` : ""}</div></div>
+    <div class="valore">${media ? num(r.valore) : intero(r.valore)}${r.stagione ? `<small>stagione ${r.stagione}</small>` : ""}</div><span class="freccia" aria-hidden="true">›</span></button>`;
+}
+
+// La classifica intera di una voce, nel foglio
+function apriRecord(voce) {
+  const a = alboVisto, tipo = sceltaAlbo.tipo, media = MEDIE_ALBO.includes(tipo), diStagione = ["stagione", "stagione_totali"].includes(tipo);
+  const conPartite = diStagione || (["carriera", "carriera_medie", "playoff"].includes(tipo) && voce !== "partite");
+  // gara e squadra: avversario, stagione e competizione in una seconda riga, perché a 375 px la tabella stia nella carta
+  const corpo = righeAlbo(a, tipo, voce).map((r, i) => {
+    const valore = `<td><b>${media ? num(r.valore) : intero(r.valore)}</b></td>`;
+    const quando = `S${r.stagione} ${esc(nomeCompetizione(r.competizione))}`;
+    if (tipo === "squadra") return `<tr><td>${i + 1}</td><td class="sx"><span class="club-riga">${mini(r.club)}<span>${esc(r.club.nome)}</span></span>
+      <div class="riga2">${r.punti[0]}-${r.punti[1]} contro ${esc(r.avversario.nome)} · ${quando}</div></td>${valore}</tr>`;
+    if (tipo === "gara") return `<tr><td>${i + 1}</td><td class="sx">${giocatoreAlbo(r)}<div class="riga2">contro ${esc(r.avversario.nome)} · ${quando}</div></td>${valore}</tr>`;
+    const sotto = [diStagione && `stagione ${r.stagione}`, conPartite && `${r.partite} ${r.partite === 1 ? "partita" : "partite"}`, !diStagione && r.ritirato && "ritirato"].filter(Boolean).join(" · ");
+    return `<tr><td>${i + 1}</td><td class="sx">${giocatoreAlbo(r)}${sotto ? `<div class="riga2">${sotto}</div>` : ""}</td>${valore}</tr>`;
+  }).join("");
+  // DEC88: le partite da 30, 40, 50 e 60 si contano da quando ci sono
+  const daQuando = voce.startsWith("da_") ? " Una partita da 52 punti conta tra quelle da 30, da 40 e da 50. Nelle carriere iniziate prima di questa versione si contano solo le partite giocate da ora in poi." : "";
+  apriFoglio(`<h2>${esc(voceAlbo(voce))}</h2><p class="tenue">${esc(maiuscola(NOMI_TIPI[tipo]))}</p>
+    <div class="carta"><table class="tabella"><thead><tr><th></th><th class="sx">${tipo === "squadra" ? "Club" : "Giocatore"}</th><th>${esc(voceAlbo(voce))}</th></tr></thead><tbody>${corpo}</tbody></table>
+      <p class="tenue piccolo">${NOTE_ALBO[tipo]}${daQuando}</p></div>`);
+}
+
+const MEDIE_ALBO = ["stagione", "carriera_medie"];
+const NOTE_ALBO = { gara: "Le migliori prestazioni in una partita, in tutte le competizioni, stagione in corso compresa.",
+  squadra: "Le partite con più punti segnati e le vittorie più larghe, in tutte le competizioni.",
+  stagione: "Le migliori medie a partita di una regular season, tra chi ha giocato almeno il 60% delle partite di chi ne ha giocate di più. Per le percentuali serve anche un minimo di canestri.",
+  stagione_totali: "I totali più alti in una regular season, stagione in corso compresa.",
+  carriera: "I totali di regular season nella lega, stagione in corso compresa.",
+  carriera_medie: "Le medie di regular season nella lega, delle stagioni finite, tra chi ha giocato almeno il 60% delle partite di 3 stagioni (di quelle finite, se sono meno).",
+  playoff: "I totali nei playoff della lega, stagione in corso compresa.", palmares: "Titoli, coppe e premi vinti nella lega, stagione in corso compresa." };
 const PARTI_ALBO = {
   record(a) {
-    const voci = a.voci[sceltaAlbo.tipo];
-    if (!voci.includes(sceltaAlbo.voce)) sceltaAlbo.voce = voci[0];
-    const righe = a[sceltaAlbo.tipo][sceltaAlbo.voce] || [];
-    const tipo = sceltaAlbo.tipo, media = ["stagione", "carriera_medie"].includes(tipo), diStagione = ["stagione", "stagione_totali"].includes(tipo);
-    const conPartite = diStagione || (["carriera", "carriera_medie", "playoff"].includes(tipo) && sceltaAlbo.voce !== "partite");
-    // gara e squadra: avversario, stagione e competizione in una seconda riga, perché a 375 px la tabella stia nella carta
-    const testa = tipo === "squadra" ? "<th class=\"sx\">Club</th>"
-      : tipo === "gara" ? "<th class=\"sx\">Giocatore</th>"
-      : "<th class=\"sx\">Giocatore</th>";
-    const corpo = righe.map((r, i) => {
-      const valore = `<td><b>${media ? num(r.valore) : Number(r.valore).toLocaleString("it-IT")}</b></td>`;
-      const quando = `S${r.stagione} ${esc(nomeCompetizione(r.competizione))}`;
-      if (tipo === "squadra") return `<tr><td>${i + 1}</td><td class="sx"><span class="club-riga">${mini(r.club)}<span>${esc(r.club.nome)}</span></span>
-        <div class="riga2">${r.punti[0]}-${r.punti[1]} contro ${esc(r.avversario.nome)} · ${quando}</div></td>${valore}</tr>`;
-      if (tipo === "gara") return `<tr><td>${i + 1}</td><td class="sx">${giocatoreAlbo(r)}<div class="riga2">contro ${esc(r.avversario.nome)} · ${quando}</div></td>${valore}</tr>`;
-      const sotto = [diStagione && `stagione ${r.stagione}`, conPartite && `${r.partite} ${r.partite === 1 ? "partita" : "partite"}`, !diStagione && r.ritirato && "ritirato"].filter(Boolean).join(" · ");
-      return `<tr><td>${i + 1}</td><td class="sx">${giocatoreAlbo(r)}${sotto ? `<div class="riga2">${sotto}</div>` : ""}</td>${valore}</tr>`;
-    }).join("");
-    const nota = { gara: "Le migliori prestazioni in una partita, in tutte le competizioni, stagione in corso compresa.",
-      squadra: "Le partite con più punti segnati e le vittorie più larghe, in tutte le competizioni.",
-      stagione: "Le migliori medie a partita di una regular season, tra chi ha giocato almeno il 60% delle partite di chi ne ha giocate di più. Per le percentuali serve anche un minimo di canestri.",
-      stagione_totali: "I totali più alti in una regular season, stagione in corso compresa.",
-      carriera: "I totali di regular season nella lega, stagione in corso compresa.",
-      carriera_medie: "Le medie di regular season nella lega, delle stagioni finite, tra chi ha giocato almeno il 60% delle partite di 3 stagioni (di quelle finite, se sono meno).",
-      playoff: "I totali nei playoff della lega, stagione in corso compresa.", palmares: "Titoli, coppe e premi vinti nella lega, stagione in corso compresa." }[tipo];
-    // DEC88: le partite da 30, 40, 50 e 60 si contano da quando ci sono
-    const daQuando = String(sceltaAlbo.voce).startsWith("da_") ? " Una partita da 52 punti conta tra quelle da 30, da 40 e da 50. Nelle carriere iniziate prima di questa versione si contano solo le partite giocate da ora in poi." : "";
-    return `<div class="carta"><div class="chips">${TIPI_RECORD.map(([k, n]) => `<button class="chip ${tipo === k ? "attiva" : ""}" data-azione="albo-tipo" data-tipo="${k}">${esc(n)}</button>`).join("")}</div>
-        <div class="campo"><label for="albo-voce">Classifica</label><select id="albo-voce">${voci.map((k) => `<option value="${k}" ${sceltaAlbo.voce === k ? "selected" : ""}>${esc(voceAlbo(k))}</option>`).join("")}</select></div></div>
-      <div class="carta">${corpo ? `<table class="tabella"><thead><tr><th></th>${testa}<th>${esc(voceAlbo(sceltaAlbo.voce))}</th></tr></thead><tbody>${corpo}</tbody></table>` : '<p class="tenue piccolo">Ancora nessun record: arrivano con le partite e le stagioni finite.</p>'}
-        <p class="tenue piccolo">${nota}${daQuando}</p></div>`;
+    const tipo = sceltaAlbo.tipo, [gruppo, , tipi] = gruppoAlbo(tipo);
+    const primo = a.club[0], m = a.maglie;
+    const tasto = (k, nome, testo) => `<button data-azione="sezione-albo" data-sezione="${k}"><b>${nome}</b><span>${esc(testo)}</span></button>`;
+    const voci = a.voci[tipo];
+    return `<div class="tasti-albo">${tasto("hall", "Hall of Fame", a.hall.length === 1 ? "1 giocatore" : a.hall.length ? `${a.hall.length} giocatori` : "ancora nessuno")}
+        ${tasto("club", "Club più vincenti", primo && primo.titoli ? nomeBreve(primo.club.nome) : "ancora nessuno")}
+        ${tasto("maglie", "Maglie ritirate", m.ritirate.length ? String(m.ritirate.length) : m.candidati.length ? "puoi sceglierne" : "ancora nessuna")}</div>
+      <div class="carta vetrina"><h3>Primati</h3>${segmenti(GRUPPI_ALBO, gruppo, "albo-gruppo", "Primati di")}${tipi.length > 1 ? segmenti(tipi, tipo, "albo-tipo", "Tipo di primato") : ""}
+        ${voci.some((k) => righeAlbo(a, tipo, k).length) ? `<div class="lista">${voci.map((k) => rigaVetrina(a, tipo, k)).join("")}</div>`
+      : `<p class="tenue piccolo">Ancora nessun primato: ${MEDIE_ALBO.includes(tipo) ? "le medie arrivano a stagione finita" : tipo === "palmares" ? "arriva con i primi premi" : tipo === "playoff" ? "arrivano con i playoff" : "arrivano con le partite"}.</p>`}</div>`;
   },
   hall(a) {
     const nomeVoce = nomeVittoria;
@@ -4801,7 +4842,7 @@ const PARTI_ALBO = {
     const righe = a.club.map((r) => `<tr class="${r.club.numero === stato.club.numero ? "mia" : ""}" data-rosa="${r.club.numero}">
       <td class="sx"><span class="club-riga">${mini(r.club)}<span>${esc(r.club.nome)}</span></span></td><td><b>${r.titoli}</b></td><td>${r.coppe}</td>
       <td>${r.migliore ? `${r.migliore.vinte}-${r.migliore.perse} <span class="tenue">(${r.migliore.stagione})</span>` : "–"}</td></tr>`).join("");
-    return `<div class="carta"><table class="tabella"><thead><tr><th class="sx">Club</th><th>Titoli</th><th>Coppe</th><th>Migliore stagione</th></tr></thead><tbody>${righe}</tbody></table>
+    return `<div class="carta"><h3>Club più vincenti</h3><table class="tabella"><thead><tr><th class="sx">Club</th><th>Titoli</th><th>Coppe</th><th>Migliore stagione</th></tr></thead><tbody>${righe}</tbody></table>
       <p class="tenue piccolo">Titoli dei playoff, coppe (${esc(COPPA())}) e la migliore regular season di ogni club nella lega.</p></div>`;
   },
   maglie(a) {
@@ -5238,7 +5279,9 @@ const AZIONI_PAGINA = {
   "mostra-tutto": (el) => { el.parentElement.querySelectorAll("tbody.altri").forEach((x) => (x.hidden = false)); el.remove(); },
   "rosa-mia": () => apriClub(null),
   "livello-rosa": (el) => mostraLivello(el.dataset.livello),
-  "sezione-lega": (el) => { sezioneLega = el.dataset.sezione; disegna(); },
+  // DEC109: «Albo» porta sempre alla vetrina, anche da una sua pagina
+  "sezione-lega": (el) => { sezioneLega = el.dataset.sezione; if (sezioneLega === "albo") sezioneAlbo = "record"; disegna(); },
+  "gruppo-lega": (el) => { if (!GRUPPI_LEGA.find(([k]) => k === el.dataset.voce)[2].includes(sezioneLega)) sezioneLega = ultimaLega[el.dataset.voce]; disegna(); },
   // DEC46: calendario a mese
   "cal-vista": (el) => { calVista = el.dataset.vista; disegna(); },
   "cal-mese": (el) => { calMese = { stagione: stato.stagione, mese: el.dataset.mese }; ridisegnaMese(); },
@@ -5253,7 +5296,9 @@ const AZIONI_PAGINA = {
   "vai-ufficio": () => { scheda = "ufficio"; inCima(); disegna(); },
   "sezione-mercato": (el) => { sezioneMercato = el.dataset.sezione; disegna(); },
   "sezione-notizie": (el) => { vistaStoria = el.dataset.sezione === "storia"; disegna(); },
-  "leader-voce": (el) => { sceltaLeader.statistica = el.dataset.voce; disegna(); },
+  "leader-competizione": (el) => { sceltaLeader.competizione = el.dataset.voce; disegna(); },
+  "leader-ordine": (el) => { sceltaLeader.ordine = el.dataset.voce; disegna(); },
+  "squadre-competizione": (el) => { sceltaSquadre.competizione = el.dataset.voce; disegna(); },
   "squadre-voce": (el) => { sceltaSquadre.voce = el.dataset.voce; disegna(); },
   "sezione-albo": (el) => { sezioneAlbo = el.dataset.sezione; disegna(); },
   "andamento-voce": (el) => {
@@ -5263,7 +5308,14 @@ const AZIONI_PAGINA = {
   },
   confronta: apriConfronto,
   "confronta-con": confrontaCon,
-  "albo-tipo": (el) => { sceltaAlbo.tipo = el.dataset.tipo; disegna(); },
+  "albo-tipo": (el) => { sceltaAlbo.tipo = el.dataset.voce; disegna(); },
+  // il primo tipo del gruppo che ha già qualcosa: nella prima stagione le medie sono vuote
+  "albo-gruppo": (el) => {
+    const tipi = GRUPPI_ALBO.find(([k]) => k === el.dataset.voce)[2].map(([k]) => k);
+    if (!tipi.includes(sceltaAlbo.tipo)) sceltaAlbo.tipo = tipi.find((t) => alboVisto && alboVisto.voci[t].some((k) => righeAlbo(alboVisto, t, k).length)) || tipi[0];
+    disegna();
+  },
+  "apri-record": (el) => apriRecord(el.dataset.voce),
   "ritira-maglia": async (el) => (await conferma({ titolo: `Ritirare la maglia di ${el.dataset.nome}?`, testo: "Resta ritirata per sempre.", si: "Ritira la maglia" }))
     && fatto("ritira_maglia", { id: el.dataset.id }, "Maglia ritirata"),
   piano: apriPiano,

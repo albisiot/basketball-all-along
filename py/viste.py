@@ -78,6 +78,7 @@ RAPPORTO_RUOLO = 5            # giocatori per ruolo che servono al confronto
 RAPPORTO_RUMORE = 0.25        # errore della lettura (in percentile) con analisi dei dati zero
 COMPETIZIONI = {"regular": sg.REGULAR, "final_eight": sg.FINAL_EIGHT, "play_in": sg.PLAY_IN, "playoff": sg.PLAYOFF}
 ORDINI = ("stima", "eta", "pubblico", "nome", "stipendio")
+ORDINI_LEADER = ("media", "totale")   # DEC109
 TIPI_MOVIMENTO = ("draft", "firma", "rinnovo", "scambio", "espansione", "taglio", "rinuncia", "scadenza",
                   "ritiro")
 FASI_DRAFT = ("draft_iniziale", "draft")
@@ -2122,14 +2123,17 @@ def leader_percentuale(statistica, stat):
     return sorted(esito, key=lambda r: (-r[0], -r[3], r[1]))
 
 
-def leader(car, statistica="punti", competizione="regular"):
+def leader(car, statistica="punti", competizione="regular", ordine="media"):
     """I 15 migliori per una voce. Medie a partita (punti, rimbalzi, assist, recuperi, stoppate, valutazione, triple),
     tra chi ha giocato almeno il 60% delle gare della sua squadra nella competizione; percentuali di tiro, da tre, ai
-    liberi e TS% tra chi ha segnato abbastanza (LEG185); quante doppie doppie e triple doppie (DEC81)."""
+    liberi e TS% tra chi ha segnato abbastanza (LEG185); quante doppie doppie e triple doppie (DEC81). Le voci con una
+    media si possono ordinare anche per totale, senza un minimo di gare (DEC109)."""
     if statistica not in VOCI_CLASSIFICHE:
         raise ValueError(f"Statistica sconosciuta: {statistica}")
     if competizione not in COMPETIZIONI:
         raise ValueError(f"Competizione sconosciuta: {competizione}")
+    if ordine not in ORDINI_LEADER:
+        raise ValueError(f"Ordine sconosciuto: {ordine}")
     stat = statistiche(car, COMPETIZIONI[competizione])
     righe = []
     tipo = "percentuale" if statistica in PERCENTUALI else "conteggio" if statistica in sts.CONTEGGI else "media"
@@ -2146,11 +2150,14 @@ def leader(car, statistica="punti", competizione="regular"):
         righe = [riga(gid, v, v) for v, gid in conti[:LEADER]]
     elif stat is not None:
         voci = VOCI_LEADER.get(statistica, ("t3f",))
-        ammessi = [(per_partita(x, voci), gid, x) for gid, x in stat.giocatori.items()
-                   if x["partite"] >= sts.QUOTA_PREMI * stat.squadre[x["squadra"]]["giocate"]]
-        for v, gid, x in sorted(ammessi, key=lambda t: (-t[0], t[1]))[:LEADER]:
-            righe.append(riga(gid, v, round(sum(x[k] for k in voci))))
-    return {"statistica": statistica, "tipo": tipo, "competizione": competizione, "righe": righe}
+        tutti = [(per_partita(x, voci), gid, sum(x[k] for k in voci), x) for gid, x in stat.giocatori.items()]
+        if ordine == "totale":
+            tutti = sorted((t for t in tutti if t[2] > 0), key=lambda t: (-t[2], -t[0], t[1]))
+        else:
+            tutti = sorted((t for t in tutti if t[3]["partite"]
+                            >= sts.QUOTA_PREMI * stat.squadre[t[3]["squadra"]]["giocate"]), key=lambda t: (-t[0], t[1]))
+        righe = [riga(gid, v, round(totale)) for v, gid, totale, _ in tutti[:LEADER]]
+    return {"statistica": statistica, "tipo": tipo, "competizione": competizione, "ordine": ordine, "righe": righe}
 
 
 def statistiche_squadre(car, competizione="regular"):
