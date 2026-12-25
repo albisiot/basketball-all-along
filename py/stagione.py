@@ -2074,14 +2074,15 @@ def rispondi(lega, s, risposta):
     crediti = round(pd.CREDITI_OFFERTI * lega.regole.cassa.entrata / cs.ENTRATA, 2)
     if r.da == pd.TECNICO:
         if risposta == "porta":
-            r.parere = prova("appoggio", pd.p_appoggio(r.tipo, fiducia, quale))
-            if r.parere:
-                if r.tipo == pd.RIPOSO:
-                    metti_in_campo(lega, s, r)
-                elif crediti_possibili(lega):
+            appoggio = prova("appoggio", pd.p_appoggio(r.tipo, fiducia, quale))
+            if appoggio and r.tipo == pd.RIPOSO:
+                metti_in_campo(lega, s, r)   # prima di segnare il sì: se la rotazione non lo permette, non è successo niente
+            r.parere = appoggio
+            if appoggio:
+                if r.tipo != pd.RIPOSO and crediti_possibili(lega):
                     r.crediti = crediti
                 accetta_richiesta(lega, s, r)
-            return r, r.parere
+            return r, appoggio
         if risposta == "rifiuta":
             chiudi_richiesta(lega, s, r, pd.RIFIUTATA)
             return r, None
@@ -2501,8 +2502,9 @@ def meta_stagione(lega):
         s = lega.per_numero[k]
         if (not s.utente and s.tecnico is not None and dr.cambia_tecnico_meta(s.direttore, posizione)
                 and tc.puo_esonerare(s, lega.tecnici, media, lega.regole.cassa)):
+            esonerato = s.tecnico
             tc.libera(s, esonero=True)
-            tc.assumi([s], lega.tecnici, lega.rnd, lega.regole.cassa, media)
+            tc.assumi([s], lega.tecnici, lega.rnd, lega.regole.cassa, media, {k: esonerato})
             cambiate.append(k)
             if lega.regole.motore and not s.utente:
                 s.mandato = mandato_computer(lega, s)
@@ -2914,8 +2916,10 @@ def tecnici(lega):
     tc.ingressi(lega.tecnici, lega.rnd)
     classifica = [lega.per_numero[k] for k in st.classifica]
     media, par = lega.contesto.media_tecnici, lega.regole.cassa
+    prima = {s.numero: s.tecnico for s in classifica}
     esoneri, cambiati, lasciato = tc.giudizi(classifica, lega.tecnici, lega.regole.livello, lega.rnd, media, par,
                                              lega.regole.esonero)
+    esonerati = {s.numero: prima[s.numero] for s in classifica if s.tecnico is not prima[s.numero]}
     if lasciato is not None:
         lascia_utente(lasciato)
         st.esonero_utente = lasciato.numero
@@ -2923,7 +2927,7 @@ def tecnici(lega):
     computer = [s for s in lega.squadre if not s.utente]
     rinnovi, separazioni = tc.contratti_scaduti(computer, lega.tecnici, lega.rnd, par, media)
     senza = [s for s in classifica[::-1] if s.tecnico is None and not s.utente]
-    assunti = tc.assumi(senza, lega.tecnici, lega.rnd, par, media)
+    assunti = tc.assumi(senza, lega.tecnici, lega.rnd, par, media, esonerati)
     st.conteggi.update({"tecnici_generati": len(nuovi), "ritiri_tecnici": len(ritirati), "ex_entrati": entrati_ex,
                         "esoneri": esoneri, "esoneri_direttori": len(cambiati), "rinnovi_tecnici": rinnovi,
                         "separazioni": separazioni, "assunzioni": assunti})

@@ -248,16 +248,16 @@ def liberi(tecnici):
     return [t for t in tecnici if t.stato == LIBERO]
 
 
-def assumi(squadre, tecnici, rnd, par, media):
+def assumi(squadre, tecnici, rnd, par, media, esonerati=None):
     """LEG032, LEG091: le squadre, nell'ordine dato, prendono tra i liberi che possono pagare quello con l'utilità
     migliore (indice stimato meno il costo); chi non può pagarne nessuno resta con il traghettatore. Contratto da 2 a
-    5 stagioni secondo la fascia (DEC41); a stagione iniziata si paga subito metà stipendio. Restituisce quante hanno
-    assunto."""
+    5 stagioni secondo la fascia (DEC41); a stagione iniziata si paga subito metà stipendio. esonerati {club: tecnico}:
+    chi ogni club ha appena mandato via e quindi non riprende (LEG033). Restituisce quante hanno assunto."""
     assunti = 0
     for s in squadre:
-        disponibili = liberi(tecnici)
+        disponibili = [t for t in liberi(tecnici) if t is not (esonerati or {}).get(s.numero)]
         if not disponibili:
-            break
+            continue
         pagabili = [t for t in disponibili if cs.accessibile(s, stipendio(t, media, par))]
         if not pagabili:
             continue

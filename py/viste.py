@@ -1496,8 +1496,8 @@ def testo_promessa(p):
     if p.tipo == sp.CESSIONE:
         return f"Una nuova squadra entro la giornata {p.scadenza}"
     if p.tipo == sp.RINFORZO:
-        return (f"Un nuovo compagno tra i primi {sp.ROTAZIONE_RINFORZO} della rosa entro metà stagione "
-                f"(giornata {p.scadenza})")
+        return (f"Un nuovo compagno tra i primi {sp.ROTAZIONE_RINFORZO} della rosa entro la chiusura degli "
+                f"scambi (giornata {p.scadenza})")
     return "Playoff o play-in in questa stagione"
 
 

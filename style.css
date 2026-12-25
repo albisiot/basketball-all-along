@@ -421,7 +421,7 @@ button.risultato { cursor: pointer; border-color: var(--bordo-forte); }
 .gruppo-scelte { font-size: 12px; font-weight: 700; color: var(--tenue); text-transform: uppercase; letter-spacing: 0.04em; margin: 10px 2px 2px; }
 .altre-forme { margin-top: 14px; border-top: 1px solid var(--bordo); padding-top: 8px; }
 .altre-forme h3 { margin: 4px 0 8px; }
-.forma { border: 1px solid var(--bordo); border-radius: var(--raggio); padding: 10px; margin-top: 8px; }
+.forma { scroll-margin-top: 56px; border: 1px solid var(--bordo); border-radius: var(--raggio); padding: 10px; margin-top: 8px; }
 .carta h4 { margin: 12px 0 6px; }
 .forma h4 { margin: 0 0 4px; }
 .scelte-rosa { margin-top: 12px; }

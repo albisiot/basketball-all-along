@@ -1479,8 +1479,8 @@ class Carriera:
         if self.fase in FASI_STAGIONE and L.stagione.finestra is None and sg.finestra_stagione(L):
             sg.apri_finestra_stagione(L)   # salvataggi di prima della finestra della stagione (DEC54)
         if self.fase in FASI_STAGIONE and L.stagione.finestra is None:
-            raise ValueError("Gli scambi in stagione si fanno fino a metà campionato: si riaprono d'estate, dopo il "
-                             "draft")
+            quando = f"alla giornata {sg.scadenza(L)}" if sg.scade_dopo(L) else "a metà campionato"   # LEG255
+            raise ValueError(f"Gli scambi in stagione si fanno fino {quando}: si riaprono d'estate, dopo il draft")
         return sg.finestra_aperta(L)
 
     def notizie_mercato(self):
@@ -1593,12 +1593,14 @@ class Carriera:
         p = sg.accetta_proposta(self.lega, self.u, int(indice))
         self.notizia(f"Accetti la proposta di {self.nome(p['club'])}.", "utente")
 
-    def rifiuta_proposta(self, indice):
+    def rifiuta_proposta(self, club):
+        """Si rifiuta per club (ognuno ne ha al massimo una aperta), non per posto nell'elenco: un secondo tocco non
+        manda via la proposta dopo."""
         f = self.finestra()
-        indice = int(indice)
-        if not 0 <= indice < len(f.ricevute):
-            raise ValueError("Proposta inesistente")
-        f.ricevute.pop(indice)
+        p = next((p for p in f.ricevute if p["club"] == int(club)), None)
+        if p is None:
+            raise ValueError("Questa proposta non c'è più")
+        f.ricevute.remove(p)
 
     def chiudi_finestra(self):
         L = self.lega
@@ -2012,7 +2014,7 @@ class Carriera:
         posto = self.u.posto_infortunio
         numero, rivali, ex = self.numero, self.livelli_rivali(), len(st.ex_in_campo) if st is not None else 0
         extra = metodo(**argomenti) or {}
-        if self.u.limiti.infortuni and self.u.posto_infortunio and not posto:   # LEG254
+        if self.numero == numero and self.u.limiti.infortuni and self.u.posto_infortunio and not posto:   # LEG254
             self.notizia(f"Un infortunio lungo: fino a fine stagione puoi avere {self.u.posti} giocatori in rosa.", "utente")
         nuovi = self.registra_movimenti(prima, fase, stagione)
         if st is not None:
