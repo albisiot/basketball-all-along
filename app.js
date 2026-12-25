@@ -58,11 +58,16 @@ worker.onmessage = (ev) => {
   if (m.tipo === "errore_avvio") return notaAvvio(`Errore all'avvio: ${m.errore}. La prima volta serve la connessione.`, true);
   if (m.tipo === "pronto") return segnalaPronto(m);
   if (m.tipo === "avanzamento") return suAvanzamento ? suAvanzamento(m) : barra(m.n / m.tot, m.testo);
+  segnaSalvataggio(m.nonSalvata || null);
   const p = attese.get(m.id);
   if (!p) return;
   attese.delete(m.id);
   if (m.ok) p.ok(m.dati);
   else p.ko(new Error(m.errore));
+  if (m.superata && stato) {   // DEC117: il motore ha già riaperto la carriera com'è nell'altra scheda
+    calma = false;
+    azione("stato", {}, null);
+  }
 };
 worker.onerror = (ev) => notaAvvio(`Errore del motore: ${ev.message || "il worker non parte"}.`, true);
 
@@ -555,6 +560,31 @@ document.addEventListener("touchmove", (ev) => {
 }, { passive: false });
 
 // ------------------------------------------------------------ salvataggio sul dispositivo
+// DEC117: se un salvataggio non riesce si va avanti in memoria, e una striscia rossa lo dice finché uno riesce
+let nonSalvata = null;   // perché le ultime scelte non sono salvate; null se lo sono
+function segnaSalvataggio(motivo) {
+  nonSalvata = motivo;
+  $("#non-salvata").hidden = !motivo;
+  if (motivo) $("#non-salvata-testo").textContent = `Le ultime scelte non sono salvate: ${motivo}. Se chiudi l'app si perdono.`;
+}
+async function riprovaSalvataggio() {
+  try {
+    carriere = await chiama("salva", {}, "Salvo la carriera…");
+    if (!stato) disegna();
+    if (nonSalvata) avviso("Ancora non riesce: esporta una copia o elimina una carriera che non ti serve");
+    else avviso("Carriera salvata", true);
+  } catch (e) { avviso(e.message); }
+}
+// Prima di aprire un'altra carriera o ricaricare l'app: quello che non è salvato si perderebbe
+const lasciaNonSalvata = async () => !nonSalvata || conferma({ titolo: "Lasciare la carriera aperta?", si: "Lascia", pericolo: true,
+  testo: "Le ultime scelte non sono salvate e si perdono. Se vuoi tenerle, annulla e tocca prima «Esporta»." });
+// Chi chiude la scheda: qui può chiedere solo il browser
+window.addEventListener("beforeunload", (ev) => { if (nonSalvata) ev.preventDefault(); });
+// Tornando all'app si controlla che la carriera non sia andata avanti in un'altra scheda
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && stato) chiama("allinea").catch((e) => avviso(e.message));
+});
+
 let conservazioneChiesta = false;
 // Al primo tocco chiede al browser di non cancellare i dati quando manca spazio
 async function chiediConservazione() {
@@ -617,7 +647,8 @@ async function esporta(el) {
 }
 
 // DEC42: un file importato diventa una carriera in più, accanto alle altre
-function importa() {
+async function importa() {
+  if (nonSalvata && !(await lasciaNonSalvata())) return;   // senza attese inutili: Safari apre i file solo subito dopo il tocco
   const input = $("#file-importa");
   input.onchange = async () => {
     const file = input.files[0];
@@ -635,8 +666,9 @@ function importa() {
 }
 
 async function continua(el) {
-  scheda = "ufficio";
   const k = el.dataset.id;
+  if (k !== attiva && !(await lasciaNonSalvata())) return;
+  scheda = "ufficio";
   if (await azione("carica", { carriera: k }, "Carico la carriera…")) attiva = k;
 }
 
@@ -838,6 +870,7 @@ function vistaIniziale() {
 }
 
 async function nuovaCarriera() {
+  if (!(await lasciaNonSalvata())) return;
   const posizione = $("#n-posizione").value;
   const args = {
     nome: nomeScelto($("#n-nome")), colori: [$("#n-c1").value, $("#n-c2").value], squadre: Number($("#n-squadre").value),
@@ -5544,6 +5577,7 @@ function giocaPlayoff(el) {
 const AZIONI_PAGINA = {
   indietro: () => indietro(),
   nuova: nuovaCarriera, "mescola-nomi": mescolaNomi, continua, esporta, importa, elimina, menu: menuIniziale,
+  "riprova-salvataggio": riprovaSalvataggio,
   "mostra-altri": (el) => { const altri = el.previousElementSibling; if (altri) altri.hidden = false; el.remove(); },
   durata: sceltaAnni,
   "filtro-pos": filtraPosizione,
@@ -5763,7 +5797,7 @@ if ("serviceWorker" in navigator) {
     if (primo) { primo = false; return; }
     $("#aggiorna").hidden = false;
   });
-  $("#ricarica").addEventListener("click", () => location.reload());
+  $("#ricarica").addEventListener("click", async () => { if (await lasciaNonSalvata()) location.reload(); });
 }
 
 // ------------------------------------------------------------ avvio

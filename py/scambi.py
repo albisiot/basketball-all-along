@@ -191,7 +191,8 @@ def crediti_massimi(s):
 
 
 def stipendi(cede):
-    return sum(g.contratto.stipendio for g in giocatori(cede))
+    """Gli stipendi dei giocatori ceduti; chi non ha un contratto non si può scambiare e non conta."""
+    return sum(g.contratto.stipendio for g in giocatori(cede) if g.contratto is not None)
 
 
 def valutata(s):

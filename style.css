@@ -95,13 +95,24 @@ body:not(:has(#schede:not([hidden]))) main { padding-bottom: 28px; }
 @keyframes rimbalzo { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-14px); } }
 
 /* ------------------------------------------------------------ testata */
+.cima { position: sticky; top: 0; z-index: 10; }
 .testata {
-  position: sticky; top: 0; z-index: 10;
   display: flex; align-items: center; gap: 10px;
   padding: calc(8px + env(safe-area-inset-top)) 14px 8px;
   background: var(--carta); border-bottom: 1px solid var(--bordo);
 }
 .testata .titolo { flex: 1; min-width: 0; }
+/* DEC117: le ultime scelte non sono salvate */
+.non-salvata {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 14px;
+  background: var(--rosso); color: #fff; font-size: 13px; font-weight: 600;
+}
+.testata[hidden] + .non-salvata { padding-top: calc(8px + env(safe-area-inset-top)); }
+.non-salvata p { flex: 1 1 280px; margin: 0; }   /* sul telefono i due bottoni vanno sotto, insieme */
+.non-salvata button {
+  border: 1px solid #fff; border-radius: var(--raggio-piccolo); padding: 6px 12px; font: inherit; font-weight: 700;
+  background: none; color: #fff; cursor: pointer;
+}
 /* DEC50: la freccia per tornare alla pagina di prima */
 .indietro {
   flex: none; width: 30px; height: 38px; margin: 0 -4px 0 -8px; padding: 0; border: 0; border-radius: 8px;

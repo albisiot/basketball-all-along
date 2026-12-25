@@ -25,6 +25,7 @@
     <p id="avvio-nota" class="avvio-nota"></p>
   </div>
 
+  <div class="cima">
   <header id="testata" class="testata" hidden>
     <button id="indietro" class="indietro" data-azione="indietro" aria-label="Indietro" title="Indietro" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
     <div id="stemma"></div>
@@ -34,6 +35,12 @@
     </div>
     <div id="fiducia" class="fiducia" title="Fiducia della proprietà"></div>
   </header>
+  <!-- DEC117: resta finché un salvataggio non riesce -->
+  <div id="non-salvata" class="non-salvata" role="alert" hidden>
+    <p id="non-salvata-testo"></p>
+    <button data-azione="riprova-salvataggio">Riprova</button><button data-azione="esporta">Esporta</button>
+  </div>
+  </div>
 
   <main id="vista"></main>
 

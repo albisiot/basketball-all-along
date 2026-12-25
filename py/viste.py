@@ -157,6 +157,17 @@ def numero(x, nome):
         raise ValueError(f"{nome} non valido") from None
 
 
+def numero_scritto(x, errore):
+    """Un numero scritto dall'utente, anche con la virgola; «nan» e «inf», che Python accetta, non sono numeri."""
+    try:
+        v = float(str(x).replace(",", "."))
+    except ValueError:
+        v = math.nan
+    if not math.isfinite(v):
+        raise ValueError(errore)
+    return v
+
+
 def stima(car, g):
     """LEG079, LEG082: la stima del club dell'utente (valore più il suo errore), la deviazione e la conoscenza."""
     con = car.u.conoscenza
@@ -175,7 +186,7 @@ def breve(car, g, stat=None, s=None):
          "fascia": g.fascia, "stima": round(valore), "min": round(valore - dev), "max": round(valore + dev),
          "conoscenza": round(livello), "club": g.squadra, "nome_club": car.nome(g.squadra)}
     k = g.contratto
-    if k is not None:
+    if k is not None and g.squadra is not None:   # chi si ritira può avere ancora un contratto: non vale più
         d.update(stipendio=round(k.stipendio, 2), anni=k.anni, esordiente=k.esordiente)
         if k.variazione and k.anni > 1:   # LEG236: cambia ancora
             d["variazione"] = k.variazione
@@ -1292,7 +1303,7 @@ def rosa(car, club=None):
              "progetto": None if s.utente else sc.progetto(sg.quadro_lettura(L), s),   # DEC80
              "rivali": [rivale(car, s.numero, k) for k, _ in rv.di(L.rivali, s.numero, sg.numeri(L))[:RIVALI]],
              "contro_di_te": None if s.utente else rivale(car, car.numero, s.numero)}   # DEC114
-    if st is not None and st.record:
+    if st is not None and s.numero in st.record:   # un club nuovo dell'espansione non ha giocato la stagione finita
         giocate = sum(s.numero in (r.casa, r.ospite) for r in st.risultati)
         esito["record"] = [st.record[s.numero][0], giocate - st.record[s.numero][0]]
         esito["posizione"] = st.provvisoria.get(s.numero)
@@ -1321,7 +1332,8 @@ def scheda(car, id):
               "stagioni_titolare": g.stagioni_titolare, "apprese": list(g.apprese),
               "tre_allenato": round(sum(g.allenate.values()), 1), "aree": aree(g, errore),
               "senza_club": senza_club(car, g),
-              "contratto": contratto_giocatore(car, g) if g.contratto is not None else None,
+              "contratto": (contratto_giocatore(car, g) if g.contratto is not None and g.squadra is not None
+                            else None),   # chi si ritira può averne ancora uno: non vale più
               "intesa": intesa(car, g), "statistiche": statistiche_giocatore(car, g),
               "stagione_statistiche": L.stagione.numero if L.stagione is not None else None,   # DEC66
               "carriera": carriera_giocatore(car, g), "infortuni": infortuni_giocatore(car, g),
@@ -2708,10 +2720,7 @@ def mercato_cerca(car, ruolo=None, pos=None, eta_max=None, stima_min=None, club=
     prezzi = {g.id: round(g.contratto.stipendio, 2) if g.contratto is not None else richiesta_offerta(car, g, s[0])
               for g, s in scelti}
     if prezzo_max not in (None, ""):
-        try:
-            limite = float(str(prezzo_max).replace(",", "."))
-        except ValueError:
-            raise ValueError("Prezzo massimo non valido") from None
+        limite = numero_scritto(prezzo_max, "Prezzo massimo non valido")
         scelti = [x for x in scelti if prezzi[x[0].id] <= limite + 1e-9]
     ordina(scelti, ordine, prezzi)
     finestra = L.stagione is not None and L.stagione.finestra is not None and L.stagione.finestra.aperta
@@ -2812,7 +2821,8 @@ def elemento(car, x, q=None, impegni=None):
 
 def anteprima_scambio(car, club, dai=(), ricevi=()):
     """Cosa succede con uno scambio, prima di proporlo: ostacoli (LEG092), stipendi, monte e tetto, rosa e ruoli,
-    forza della rotazione secondo le stime dell'utente, e quanti crediti può mettere ognuno dei due (DEC78)."""
+    forza della rotazione secondo le stime dell'utente, e quanti crediti può mettere ognuno dei due (DEC78). Chi nel
+    frattempo è rimasto senza club o senza contratto è un ostacolo come gli altri."""
     L, u = car.lega, car.u
     f = sg.finestra_aperta(L)
     s = L.per_numero[numero(club, "Club")]

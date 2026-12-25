@@ -1543,10 +1543,7 @@ class Carriera:
         altri, crediti = [], 0.0
         for i in ids or ():
             if isinstance(i, str) and i.startswith("CR"):
-                try:
-                    crediti += float(i[2:].replace(",", "."))
-                except ValueError:
-                    raise ValueError(f"Crediti non validi: {i}") from None
+                crediti += vs.numero_scritto(i[2:], f"Crediti non validi: {i[2:]}")
             else:
                 altri.append(i)
         return altri, round(crediti * 2) / 2
@@ -1635,11 +1632,11 @@ class Carriera:
             self.mercato_stagione()
         else:
             self.in_fase("svincolati")
+        stipendio = vs.numero_scritto(stipendio, "Stipendio non valido")
         try:
-            stipendio = float(str(stipendio).replace(",", "."))
             anni = None if anni in (None, "") else int(anni)
-        except ValueError:
-            raise ValueError("Stipendio o durata non validi") from None
+        except (TypeError, ValueError):
+            raise ValueError("Durata non valida") from None
         variazione = leggi_variazione(variazione)
         if self.fase not in FASI_STAGIONE:
             sg.offri(self.lega, self.u, id, stipendio, anni, variazione)
@@ -2395,11 +2392,16 @@ AZIONI = {
 CON_AVANZAMENTO = {"gioca", "gioca_final_eight", "gioca_playoff", "gioca_summer"}
 
 
+def non_e_un_numero(testo):
+    """NaN e Infinity, che il JSON di Python accetterebbe."""
+    raise ValueError(f"Numero non valido: {testo}")
+
+
 def api(comando, argomenti="{}", avanzamento=None):
     """Esegue un comando e restituisce JSON: {ok: true, dati, salva} oppure {ok: false, errore}. Le azioni
     restituiscono lo stato aggiornato (con le risposte del comando, se ci sono) e salva vero."""
     try:
-        a = json.loads(argomenti) if isinstance(argomenti, str) else dict(argomenti or {})
+        a = json.loads(argomenti, parse_constant=non_e_un_numero) if isinstance(argomenti, str) else dict(argomenti or {})
         if not isinstance(a, dict):
             raise ValueError("Argomenti non validi")
         if comando == "opzioni":
