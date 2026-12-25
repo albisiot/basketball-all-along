@@ -24,6 +24,7 @@ import inventati as inv
 import mercato as mc
 import nomi as nm
 import nomi_club as nc
+import regolamento as rg
 import staff as sf
 import tattica as tt
 import tecnici as tc
@@ -54,6 +55,26 @@ class Regole:
     oggi: bool = False           # giocatori veri della stagione 2026-27, giovani del draft inventati (LEG166, DEC62)
     conti: str = bl.NORMALI      # penalità per chi chiude in rosso: leggere, normali o severe (LEG242, LEG244)
     soldi: float = 1.0           # livello degli stipendi, che muove anche cassa, tecnici e staff (LEG235, DEC107)
+    # DEC111, LEG246: le altre regole che la lega può votare (regolamento.py), con il valore di sempre
+    tassa: str = rg.NORMALE
+    massimo: str = rg.NORMALE
+    eccezione: bool = False
+    seconda_soglia: bool = False
+    tassa_divisa: bool = False
+    tagli_pieni: bool = False
+    esordienti: int = ct.DURATA_ESORDIENTE
+    prime_protette: bool = False
+    rosa: int = c.ROSA_MASSIMA
+    due_vie: int = 0
+    posto_infortuni: bool = False
+    protetti: int = rg.PROTETTI
+    scadenza: str = rg.META
+    coppa: bool = True
+    premio_coppa: str = rg.NESSUNO
+    primo_turno: int = 7
+    scelta_avversario: bool = False
+    conference: bool = False
+    presenze_premi: int = 60
 
     def __post_init__(self):
         object.__setattr__(self, "lotteria", draft.modo_lotteria(self.lotteria))
@@ -66,8 +87,21 @@ class Regole:
         if self.tetto not in ct.TETTI:
             raise ValueError(f"tetto sconosciuto: {self.tetto}")
         cal.formato(self.squadre, self.playoff, self.play_in)      # LEG158: almeno una squadra resta fuori
+        for x in rg.REGOLE.values():
+            if getattr(self, x.campo) not in x.valori:
+                raise ValueError(f"{x.nome}: valore sconosciuto ({getattr(self, x.campo)})")
         if self.gironi not in cal.GIRONI:
             raise ValueError(f"incontri in regular season: {', '.join(map(str, cal.GIRONI))}")
+
+    @property
+    def patto(self):
+        """LEG246: le regole sui soldi che viaggiano con il tetto."""
+        return ct.Patto(self.tassa, self.massimo, self.eccezione, self.seconda_soglia, self.esordienti)
+
+    @property
+    def limiti(self):
+        """LEG246: le regole su rose e tagli, uguali per tutti i club."""
+        return club.Limiti(self.rosa, self.due_vie, self.posto_infortuni, self.tagli_pieni, self.protetti)
 
     @property
     def cassa(self):
@@ -90,6 +124,7 @@ class Contesto:
     medie_tendenze: dict = field(default_factory=dict)   # posizione → {TNDnnn: media del catalogo} (LEG067)
     medie_tre: dict = field(default_factory=dict)        # posizione → media di TR3 del catalogo (LEG076)
     riferimento: float = 70.0            # RIF: forza media delle rotazioni, aggiornata ogni estate (LEG083)
+    est: tuple = ()                      # LEG259: i club della conference dell'Est; vuoto senza conference
     tetto: float = math.inf              # tetto ingaggi della stagione (LEG085), con il livello degli stipendi (LEG235)
     media_tecnici: float = 70.0          # indice medio dei tecnici del catalogo, per i loro stipendi (LEG091)
 
@@ -110,6 +145,7 @@ class Dati:
     nomi: dict = field(default_factory=dict)       # aree, capacita, tendenze, compiti, dimensioni… → {codice: nome}
     veri: object = None    # nelle carriere inventate, i Dati veri: «Simile a» cerca lì (LEG099)
     oggi: dict = field(default_factory=dict)       # stagione 2026-27: giocatori {id: eta, valore…}, tecnici (LEG166)
+    maglie: dict = field(default_factory=dict)     # id → numeri di maglia veri, dal più suo (LEG245)
 
     @classmethod
     def da_pacchetto(cls, p):
@@ -119,7 +155,7 @@ class Dati:
         return cls(giocatori=p["catalogo"], tecnici=p["tecnici"], pesi_aree=d["pesi_aree"], dimensioni=d["dimensioni"],
                    formule=d["formule"], compiti=d["compiti"], nazioni=d["nazioni"], compagni=frozenset(d["compagni"]),
                    info=p.get("info", {}), info_tecnici=p.get("info_tecnici", {}), nomi=p.get("nomi", {}),
-                   oggi=p.get("oggi") or {})
+                   oggi=p.get("oggi") or {}, maglie=p.get("maglie") or {})
 
 
 @dataclass
@@ -142,6 +178,8 @@ class Stagione:
     playoff: list = field(default_factory=list)       # turni dei playoff (quelli del tabellone)
     tabellone_play_in: object = None                  # calendario.PlayIn in corso
     tabellone_playoff: object = None                  # calendario.Tabellone in corso
+    avversari: dict = field(default_factory=dict)     # LEG258: testa di serie → l'avversario che ha scelto
+    torneo: object = None                             # LEG261: calendario.Torneo per la prima scelta, in corso o finito
     campione: int | None = None
     minutaggi: dict = field(default_factory=dict)
     rendimenti: dict | None = None     # dal motore partita; None = senza motore (rendimento casuale, LEG017)
@@ -397,6 +435,15 @@ def draft_iniziale(lega, fino_all_utente=False):
     return True
 
 
+def applica_regole(lega):
+    """LEG246: porta le regole di oggi dove servono: quelle sui soldi nel tetto, quelle su rose e tagli nei club."""
+    r, cx = lega.regole, lega.contesto
+    if cx.tetto is not None:
+        cx.tetto = ct.Tetto(cx.tetto, ct.livello(cx.tetto), r.patto)
+    for s in lega.squadre:
+        s.limiti = r.limiti
+
+
 def contratti_iniziali(lega):
     """Fine della creazione: svincolati, prime scelte, scelte del primo draft annuale, riferimento degli stipendi,
     contratti iniziali e tetto (LEG083, LEG085)."""
@@ -408,6 +455,7 @@ def contratti_iniziali(lega):
     draft.nuove_scelte(lega.squadre, lega.regole.giri_annuali, lega.contesto.stagione)
     lega.contesto.riferimento = mc.riferimento(lega.squadre)
     lega.contesto.tetto = mc.contratti_iniziali(lega.squadre, lega.regole.tetto, lega.contesto.riferimento, lega.rnd)
+    applica_regole(lega)
 
 
 PASSI_INIZIALI = (
@@ -463,7 +511,7 @@ def controlla(lega):
     problemi = []
     visti = {}
     for s in lega.squadre:
-        if not c.ROSA_MINIMA <= len(s.rosa) <= c.ROSA_MASSIMA:
+        if not c.ROSA_MINIMA <= len(s.rosa) <= s.posti:
             problemi.append(f"{s.nome}: {len(s.rosa)} giocatori")
         for r in c.RUOLI:
             if s.conta(r) < c.MINIMI[r]:
@@ -476,6 +524,14 @@ def controlla(lega):
                 problemi.append(f"{g.id}: squadra {g.squadra} invece di {s.numero}")
             if g.ritirato or g.id in lega.ritirati:
                 problemi.append(f"{g.id} ritirato in rosa")
+        if len(s.giovani) > s.limiti.due_vie:   # LEG253
+            problemi.append(f"{s.nome}: {len(s.giovani)} giovani fuori rosa")
+        for g in s.giovani:
+            if g.id in visti:
+                problemi.append(f"{g.id} in due rose")
+            visti[g.id] = s.numero
+            if g.squadra != s.numero or g.ritirato or g.contratto is None or not g.contratto.giovane:
+                problemi.append(f"{g.id} in uno stato sbagliato tra i giovani di {s.nome}")
         if s.tecnico is not None and (s.tecnico.squadra != s.numero or s.tecnico.stato != tc.SQUADRA):
             problemi.append(f"{s.nome}: tecnico {s.tecnico.id} in uno stato sbagliato")
         for ruolo, p in s.staff.items():

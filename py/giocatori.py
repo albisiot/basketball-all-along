@@ -118,6 +118,7 @@ class Giocatore:
     prelazione: int | None = None   # club che lo ha invitato e quest'estate può pareggiare le offerte (LEG202)
     spinta: float = 0.0           # di quanto i premi hanno alzato la forbice del potenziale sopra il picco (LEG201)
     somma_dal: object = None      # LEG170: giorno (LEG156) da cui negli scambi il suo stipendio si somma agli altri
+    maglie: dict = field(default_factory=dict)   # LEG245: club → numero di maglia che ha o aveva lì; l'ultimo in fondo
 
     @property
     def ruolo(self):

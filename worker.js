@@ -9,7 +9,7 @@
 
 // Le due righe seguenti le scrive strumenti/crea_pwa.py (DEC16): non vanno cambiate a mano.
 const PYODIDE = "314.0.8";
-const MODULI = ["avvio.py", "albo.py", "all_star.py", "allenamento.py", "bilancio.py", "calendario.py", "cassa.py", "club.py", "conoscenza.py", "contratti.py", "contromosse.py", "costanti.py", "direttore.py", "draft.py", "espansione.py", "formazione.py", "giocatori.py", "gioco.py", "intesa.py", "inventati.py", "lega.py", "mercato.py", "nomi.py", "nomi_club.py", "partita.py", "presidente.py", "riunioni.py", "salute.py", "scambi.py", "schemi.py", "spogliatoio.py", "staff.py", "stagione.py", "statistiche.py", "summer.py", "tattica.py", "tecnici.py", "umore.py", "viste.py"];
+const MODULI = ["avvio.py", "albo.py", "all_star.py", "allenamento.py", "bilancio.py", "calendario.py", "cassa.py", "club.py", "conoscenza.py", "contratti.py", "contromosse.py", "costanti.py", "direttore.py", "draft.py", "espansione.py", "formazione.py", "giocatori.py", "gioco.py", "intesa.py", "inventati.py", "lega.py", "maglie.py", "mercato.py", "nomi.py", "nomi_club.py", "partita.py", "presidente.py", "regolamento.py", "riunioni.py", "salute.py", "scambi.py", "schemi.py", "spogliatoio.py", "staff.py", "stagione.py", "statistiche.py", "summer.py", "tattica.py", "tecnici.py", "umore.py", "viste.py"];
 
 const BASE = `https://cdn.jsdelivr.net/pyodide/v${PYODIDE}/full/`;
 const CARTELLA = "/gioco";

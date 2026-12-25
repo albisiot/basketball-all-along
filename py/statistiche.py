@@ -160,10 +160,11 @@ def per_partita(x, voce):
     return x[voce] / x["partite"] if x["partite"] else 0.0
 
 
-def concorrenti(stat):
-    """LEG120: chi concorre ai premi: almeno il 60% delle partite della sua squadra. {id: voci}."""
+def concorrenti(stat, quota=QUOTA_PREMI):
+    """LEG120: chi concorre ai premi: almeno il 60% delle partite della sua squadra, o la quota votata dalla lega
+    (LEG260). {id: voci}."""
     return {i: x for i, x in stat.giocatori.items()
-            if x["partite"] >= QUOTA_PREMI * stat.squadre[x["squadra"]]["giocate"]}
+            if x["partite"] >= quota * stat.squadre[x["squadra"]]["giocate"]}
 
 
 def valutazioni(stat):
@@ -172,13 +173,13 @@ def valutazioni(stat):
     return {i: per_partita(x, "valutazione") for i, x in concorrenti(stat).items()} if stat is not None else {}
 
 
-def premi(stat, giocatori, matricole, prima=None):
+def premi(stat, giocatori, matricole, prima=None, quota=QUOTA_PREMI):
     """LEG120: premi della regular season: {premio: id} (primo, secondo quintetto e quintetto difensivo: elenchi di id).
     Primo e secondo quintetto (DEC77) sono i posti 1-5 e 6-10 della classifica per l'MVP, di qualsiasi ruolo.
     matricole: id al primo anno dopo il draft annuale; prima: valutazioni medie della stagione prima (valutazioni()).
-    Chi non ha giocato almeno il 60% delle partite della squadra non concorre; per il più migliorato serve il 60% anche
-    nella stagione prima."""
-    ammessi = {i: x for i, x in concorrenti(stat).items() if i in giocatori}
+    Chi non ha giocato almeno il 60% delle partite della squadra, o la quota votata dalla lega (LEG260), non concorre; per
+    il più migliorato serve il 60% anche nella stagione prima."""
+    ammessi = {i: x for i, x in concorrenti(stat, quota).items() if i in giocatori}
     if not ammessi:
         return {}
     prima = prima or {}

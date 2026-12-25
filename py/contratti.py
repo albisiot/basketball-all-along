@@ -1,7 +1,7 @@
 """Contratto unico per giocatori, tecnici e staff (DEC15) e regole del tetto ingaggi (SPECIFICA, sezione 4,
 «Contratti, tetto ingaggi e cassa»; LEG083-LEG086). Ripreso da mercato.py del calcio.
 
-Modulo foglia: non importa nessun altro modulo del progetto. Le funzioni ricevono numeri (valore atteso, monte
+Modulo foglia: importa solo i valori delle regole votabili (regolamento.py). Le funzioni ricevono numeri (valore atteso, monte
 ingaggi, tetto) e restituiscono numeri o contratti. Il controllo del tetto è uno solo (`firma_ammessa` per le firme,
 `scambio_ammesso` per gli scambi) e conosce diritti Bird, contratti al minimo, scelte del draft e completamento delle
 rose (DEC04: nel calcio le funzioni del tetto erano due e non sapevano delle eccezioni).
@@ -9,6 +9,9 @@ rose (DEC04: nel calcio le funzioni del tetto erano due e non sapevano delle ecc
 import itertools
 import math
 from dataclasses import dataclass
+from typing import NamedTuple
+
+import regolamento as rg
 
 DURATA_PROPOSTA = 2     # LEG032, LEG051: la durata che l'app propone all'utente per tecnico e staff
 
@@ -29,7 +32,8 @@ QUOTA_RICHIESTA = 0.85
 DURATA_MINIMO = 2
 # LEG084: esordienti del draft annuale, opzione del club, prelazione
 DURATA_ESORDIENTE = 3
-ESORDIENTE_MASSIMO = 1.5      # la prima scelta; l'ultima prende il minimo
+ESORDIENTE_MASSIMO = 1.5      # la prima scelta; l'ultima dei primi GIRI_ESORDIENTI giri prende il minimo
+GIRI_ESORDIENTI = 2           # il terzo giro, se c'è, firma al minimo (LEG246)
 OPZIONE = 2                   # stagioni in più a scelta del club...
 AUMENTO_OPZIONE = 2.0         # ...a stipendio doppio
 ETA_PRELAZIONE = 24
@@ -52,24 +56,44 @@ SCAMBIO_QUOTA = 1.25          # NBA leggero, sopra il tetto dopo uno scambio: si
 SCAMBIO_AGGIUNTA = 0.5        # ...degli stipendi ceduti + 0,5
 SOMMA_GIORNI = 60             # LEG170, DEC70: chi arriva con uno scambio sopra il tetto per tanti giorni non si somma
 BIRD, AL_MINIMO, DRAFT, COMPLETAMENTO = "bird", "minimo", "draft", "completamento"   # eccezioni al tetto
-# LEG086: tassa di lusso (solo NBA leggero)
-SOGLIA_TASSA = 1.15           # soglia = tetto × 1,15
-TASSA = 1.5                   # crediti per ogni unità di monte oltre la soglia
+MEDIO = "medio"               # LEG248: quella per uno svincolato a stipendio medio, se la lega l'ha votata
+# LEG086, LEG247: tassa di lusso (solo NBA leggero): la soglia in quota del tetto e i crediti per ogni unità di monte in più
+TASSE = {rg.LEGGERA: (1.25, 1.0), rg.NORMALE: (1.15, 1.5), rg.SEVERA: (1.10, 2.5)}
+PUNTI_MASSIMO = {rg.BASSO: -0.05, rg.NORMALE: 0.0, rg.ALTO: 0.05}   # LEG247: lo stipendio massimo, in quota del tetto
+QUOTA_MEDIO = 0.08            # LEG248: lo stipendio medio dell'eccezione, in quota del tetto
+SECONDA_SOGLIA = 1.30         # LEG249: in quota del tetto
 MALUS_TASSA = 2.0             # punti di fiducia della proprietà per ogni credito di tassa che la cassa non copre
 EPS = 1e-9
 
 
+class Patto(NamedTuple):
+    """LEG246: le regole sui soldi che la lega può votare e che servono dove si guarda il tetto."""
+    tassa: str = rg.NORMALE
+    massimo: str = rg.NORMALE
+    eccezione: bool = False
+    seconda_soglia: bool = False
+    esordienti: int = DURATA_ESORDIENTE
+
+
+PATTO = Patto()
+
+
 class Tetto(float):
     """Il tetto ingaggi di una stagione con il livello degli stipendi (LEG235): 1 all'inizio della carriera, poi sale
-    ogni estate. Dove basta il numero vale come un numero."""
+    ogni estate; e con le regole votate sui soldi (LEG246). Dove basta il numero vale come un numero."""
 
-    def __new__(cls, valore, livello=1.0):
+    def __new__(cls, valore, livello=1.0, patto=PATTO):
         x = super().__new__(cls, valore)
-        x.livello = livello
+        x.livello, x.patto = livello, patto
         return x
 
     def __reduce__(self):
-        return Tetto, (float(self), self.livello)
+        return Tetto, (float(self), self.livello, self.patto)
+
+
+def patto(valore_tetto):
+    """LEG246: le regole sui soldi di quest'anno."""
+    return getattr(valore_tetto, "patto", PATTO)
 
 
 def livello(valore_tetto):
@@ -94,6 +118,7 @@ class Contratto:
     minimo: bool = False       # contratto al minimo
     variazione: float = 0.0    # LEG236: quanto cambia ogni stagione, in quota dello stipendio della prima
     primo: float = 0.0         # stipendio della prima stagione, se cambia
+    giovane: bool = False      # occupa un posto per i giovani, fuori dalla rosa (LEG253)
 
     @property
     def scaduto(self):
@@ -140,10 +165,10 @@ def stipendio_mercato(atteso, riferimento, livello_=1.0):
 
 def massimo(eta, valore_tetto):
     """LEG180: lo stipendio più alto che un giocatore può firmare: 25% del tetto fino a 25 anni, 30% fino a 28, poi
-    35%. Senza tetto non c'è massimo."""
+    35%; 5 punti in più o in meno se la lega l'ha votato (LEG247). Senza tetto non c'è massimo."""
     if math.isinf(valore_tetto):
         return math.inf
-    quota = next((q for limite, q in QUOTE_MASSIMO if eta <= limite), QUOTA_MASSIMO)
+    quota = next((q for limite, q in QUOTE_MASSIMO if eta <= limite), QUOTA_MASSIMO) + PUNTI_MASSIMO[patto(valore_tetto).massimo]
     return max(minimo(valore_tetto), round(quota * valore_tetto, 2))
 
 
@@ -174,12 +199,14 @@ def _per_eta(scala, eta_effettiva):
     return 1
 
 
-def esordiente(numero, totale, livello_=1.0):
-    """LEG084: contratto della scelta numero «numero» su «totale»: 3 stagioni, da 1,5 (la prima) al minimo
-    (l'ultima), al livello degli stipendi di quest'anno (LEG235), con opzione del club e prelazione."""
-    quota = (numero - 1) / max(1, totale - 1)
+def esordiente(numero, totale, valore_tetto=None):
+    """LEG084: contratto della scelta numero «numero» su «totale»: 3 stagioni (o quelle votate, LEG247), da 1,5 (la prima)
+    al minimo (l'ultima e quelle dopo: il terzo giro, LEG246), al livello degli stipendi di quest'anno (LEG235), con
+    opzione del club e prelazione."""
+    livello_, anni = livello(valore_tetto), patto(valore_tetto).esordienti
+    quota = min(1.0, (numero - 1) / max(1, totale - 1))
     stipendio = round(livello_ * (ESORDIENTE_MASSIMO - quota * (ESORDIENTE_MASSIMO - MINIMO)), 2)
-    return Contratto(stipendio=stipendio, durata=DURATA_ESORDIENTE, anni=DURATA_ESORDIENTE, esordiente=True,
+    return Contratto(stipendio=stipendio, durata=anni, anni=anni, esordiente=True,
                      opzione=True, prelazione=True)
 
 
@@ -206,38 +233,62 @@ def prossimo_tetto(modo, valore_tetto, monte_medio, in_piu=0.0):
     """LEG235: il tetto dell'estate dopo. in_piu: l'aumento votato dalla lega (LEG216), che alza insieme il tetto e il
     livello degli stipendi."""
     return Tetto(valore_tetto * (1 + aumento(modo, valore_tetto, monte_medio) + in_piu),
-                 livello(valore_tetto) * (1 + AUMENTO + in_piu))
+                 livello(valore_tetto) * (1 + AUMENTO + in_piu), patto(valore_tetto))
 
 
 def soglia_tassa(modo, valore_tetto):
-    """LEG086: soglia della tassa di lusso; infinita se il modo non ha la tassa."""
-    return valore_tetto * SOGLIA_TASSA if modo == NBA else math.inf
+    """LEG086, LEG247: soglia della tassa di lusso; infinita se il modo non ha la tassa."""
+    return valore_tetto * TASSE[patto(valore_tetto).tassa][0] if modo == NBA else math.inf
+
+
+def aliquota(valore_tetto):
+    """LEG086, LEG247: crediti di tassa per ogni unità di monte oltre la soglia."""
+    return TASSE[patto(valore_tetto).tassa][1]
 
 
 def tassa(modo, valore_tetto, monte):
     """LEG086: crediti di tassa di lusso per una stagione con questo monte."""
     if modo != NBA:
         return 0.0
-    return TASSA * max(0.0, monte - soglia_tassa(modo, valore_tetto))
+    return aliquota(valore_tetto) * max(0.0, monte - soglia_tassa(modo, valore_tetto))
+
+
+def seconda_soglia(modo, valore_tetto):
+    """LEG249: la soglia oltre la quale ci sono altri limiti; infinita se la lega non l'ha votata."""
+    return valore_tetto * SECONDA_SOGLIA if modo == NBA and patto(valore_tetto).seconda_soglia else math.inf
+
+
+def medio(modo, valore_tetto, monte):
+    """LEG248: lo stipendio più alto che un club con questo monte può dare con l'eccezione per gli svincolati; 0 se la
+    lega non l'ha votata o se con quella firma supererebbe la seconda soglia (LEG249)."""
+    if modo != NBA or not patto(valore_tetto).eccezione or math.isinf(valore_tetto):
+        return 0.0
+    quanto = round(QUOTA_MEDIO * valore_tetto, 2)
+    return quanto if monte + quanto <= seconda_soglia(modo, valore_tetto) + EPS else 0.0
 
 
 def firma_ammessa(modo, valore_tetto, monte, stipendio, eccezione=None):
     """LEG085: la firma rispetta le regole del tetto? monte: il monte del club senza questo contratto.
     Le scelte del draft e il completamento delle rose (al minimo) si firmano sempre; con NBA leggero si supera il
-    tetto anche per un proprio giocatore con i diritti Bird e per un contratto al minimo."""
+    tetto anche per un proprio giocatore con i diritti Bird, per un contratto al minimo e, se la lega l'ha votata, con
+    l'eccezione per gli svincolati (LEG248: chi chiama passa MEDIO solo se il club l'ha ancora)."""
     if modo == NESSUNO or eccezione in (DRAFT, COMPLETAMENTO) or monte + stipendio <= valore_tetto + EPS:
         return True
-    return modo == NBA and (eccezione == BIRD or stipendio <= minimo(valore_tetto) + EPS)
+    return modo == NBA and (eccezione == BIRD or stipendio <= minimo(valore_tetto) + EPS
+                            or eccezione == MEDIO and stipendio <= medio(modo, valore_tetto, monte) + EPS)
 
 
 def scambio_ammesso(modo, valore_tetto, prima, ceduti, ricevuti):
     """LEG085: lo scambio rispetta le regole del tetto per un club che cede stipendi «ceduti» e riceve «ricevuti»?
     Con i tetti rigidi dopo lo scambio il club sta nel tetto o non alza il monte; con NBA leggero chi resta sopra il
-    tetto riceve al massimo il 125% degli stipendi ceduti + 0,5."""
+    tetto riceve al massimo il 125% degli stipendi ceduti + 0,5, e chi resta sopra la seconda soglia (LEG249) non più di
+    quello che cede."""
     dopo = prima - ceduti + ricevuti
     if modo == NESSUNO or dopo <= valore_tetto + EPS:
         return True
     if modo == NBA:
+        if dopo > seconda_soglia(modo, valore_tetto) + EPS:
+            return ricevuti <= ceduti + EPS
         return ricevuti <= massimo_ricevuto(ceduti, livello(valore_tetto)) + EPS
     return dopo <= prima + EPS
 
@@ -245,6 +296,13 @@ def scambio_ammesso(modo, valore_tetto, prima, ceduti, ricevuti):
 def massimo_ricevuto(ceduti, livello_=1.0):
     """LEG085: con NBA leggero, sopra il tetto, gli stipendi che si possono ricevere per «ceduti»."""
     return SCAMBIO_QUOTA * ceduti + SCAMBIO_AGGIUNTA * livello_
+
+
+def uno_per_uno(ceduti, ricevuti):
+    """LEG249: sopra la seconda soglia gli stipendi non si sommano: ogni giocatore che arriva costa al massimo quanto uno
+    di quelli che partono, e ognuno di loro vale per uno solo."""
+    ceduti = sorted(ceduti, reverse=True)
+    return len(ricevuti) <= len(ceduti) and all(r <= x + EPS for r, x in zip(sorted(ricevuti, reverse=True), ceduti))
 
 
 def ammesso_senza_somma(sommabili, soli, ricevuti, livello_=1.0):

@@ -26,6 +26,7 @@ VALORE_CREDITO = 0.3     # LEG093: punti di forza per credito negli scambi, con 
 SALDO, INTERESSI, STIPENDI, TASSA = ("Saldo della stagione", "Interessi sul debito", "Stipendi di tecnico e staff",
                                      "Tassa di lusso")   # voci dei movimenti
 ENTRATA_INIZIALE = "Entrata"
+GIOVANI = "Posti per i giovani"   # LEG253
 EPS = 1e-9
 
 

@@ -16,7 +16,7 @@ numero dispari di squadre ogni giornata una riposa. Le funzioni che ricevono una
 ricavano la coppa dalla lunghezza; i playoff li ricevono dal formato, o li ricavano come prima.
 """
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 
 import costanti as c
@@ -46,6 +46,11 @@ ACCOPPIAMENTI = {
 }
 NOMI_TURNI = {4: ("Semifinali", FINALE), 8: ("Quarti", "Semifinali", FINALE),
               16: ("Ottavi", "Quarti", "Semifinali", FINALE)}
+# LEG259: con le conference i primi turni sono dentro Est e Ovest, la finale tra le due campionesse
+NOMI_CONFERENCE = {8: ("Semifinali di conference", "Finali di conference", FINALE),
+                   16: ("Primo turno", "Semifinali di conference", "Finali di conference", FINALE)}
+EST, OVEST = "Est", "Ovest"
+VITTORIE_PRIMO = {5: 3, 7: 4}                # LEG257: gare vinte che servono al primo turno, al meglio di 5 o di 7
 POSTO = {4: "Quarto posto", 8: "Ottavo posto", 16: "Sedicesimo posto"}
 SQUADRE_PLAYOFF = tuple(ACCOPPIAMENTI)       # DEC51: le scelte a inizio carriera
 GIRONI = (2, 3, 4)                           # DEC60, LEG164: incontri tra due club in regular season
@@ -61,6 +66,34 @@ class Formato:
     squadre_coppa: int        # squadre nella coppa: 8 o 4
     squadre_playoff: int      # squadre nei playoff: 4, 8 o 16
     con_play_in: bool = True
+    primo_turno: int = 7      # LEG257: primo turno al meglio di 5 o di 7
+    scelta: bool = False      # LEG258: al primo turno le migliori scelgono l'avversario
+    est: tuple = ()           # LEG259: i club dell'Est; vuoto senza conference
+
+    @property
+    def conference(self):
+        return bool(self.est)
+
+    @property
+    def quanti(self):
+        """Quante classifiche danno posti ai playoff: una, o due con le conference (LEG259)."""
+        return 2 if self.est else 1
+
+    @property
+    def per_gruppo(self):
+        """Squadre ai playoff da ogni classifica."""
+        return self.squadre_playoff // self.quanti
+
+    def gruppi(self, classifica):
+        """Le classifiche che danno posti ai playoff: quella della lega, o Est e Ovest nello stesso ordine (LEG259)."""
+        if not self.est:
+            return [list(classifica)]
+        return [[k for k in classifica if (k in self.est) == dentro] for dentro in (True, False)]
+
+    @property
+    def vittorie(self):
+        """Vittorie che servono in ogni turno dei playoff (LEG008, LEG257)."""
+        return (VITTORIE_PRIMO[self.primo_turno],) + (VITTORIE_SERIE,) * (len(self.turni) - 1)
 
     @property
     def turni_coppa(self):
@@ -77,8 +110,8 @@ class Formato:
 
     @property
     def dirette(self):
-        """Squadre direttamente ai playoff."""
-        return self.squadre_playoff - 2 if self.con_play_in else self.squadre_playoff
+        """Squadre direttamente ai playoff (con le conference, da ognuna)."""
+        return self.per_gruppo - 2 if self.con_play_in else self.per_gruppo
 
     @property
     def play_in(self):
@@ -87,19 +120,25 @@ class Formato:
 
     @property
     def accoppiamenti(self):
-        """Primo turno dei playoff, per testa di serie."""
-        return ACCOPPIAMENTI[self.squadre_playoff]
+        """Primo turno dei playoff, per testa di serie (con le conference, di ognuna)."""
+        return ACCOPPIAMENTI[self.per_gruppo]
 
     @property
     def turni(self):
         """Nomi dei turni dei playoff."""
-        return NOMI_TURNI[self.squadre_playoff]
+        return (NOMI_CONFERENCE if self.est else NOMI_TURNI)[self.squadre_playoff]
 
     @property
     def turni_play_in(self):
-        """Nomi delle tre gare del play-in (nessuna senza play-in)."""
-        d = self.dirette
-        return (f"{d + 1}-{d + 2}", f"{d + 3}-{d + 4}", POSTO[self.squadre_playoff]) if self.con_play_in else ()
+        """Nomi delle gare del play-in: tre, o sei con le conference (nessuna senza play-in)."""
+        if not self.con_play_in:
+            return ()
+        d, ultimo = self.dirette, POSTO[self.per_gruppo]
+        prime = (f"{d + 1}-{d + 2}", f"{d + 3}-{d + 4}")
+        if not self.est:
+            return prime + (ultimo,)
+        return (tuple(f"{nome}, {x}" for nome in (EST, OVEST) for x in prime)
+                + tuple(f"{nome}, {ultimo.lower()}" for nome in (EST, OVEST)))
 
 
 # LEG007, LEG008: Final Eight, prime 6 ai playoff, play-in tra 7ª e 10ª
@@ -119,9 +158,19 @@ def playoff_base(squadre):
     return 8 if squadre >= SQUADRE_GRANDE else 4
 
 
-def formato(squadre, playoff=0, con_play_in=True):
-    """Il formato di una lega con questo numero di squadre; playoff 0 vuol dire come prima (DEC35)."""
+def conference_possibili(squadre, playoff=0, con_play_in=True):
+    """LEG259: due conference vogliono almeno 8 squadre ai playoff, e in ognuna almeno una deve restare fuori."""
+    n = playoff or playoff_base(squadre)
+    return n in NOMI_CONFERENCE and squadre // 2 > n // 2 + (2 if con_play_in else 0)
+
+
+def formato(squadre, playoff=0, con_play_in=True, primo_turno=7, scelta=False, est=()):
+    """Il formato di una lega con questo numero di squadre; playoff 0 vuol dire come prima (DEC35). Primo turno, scelta
+    dell'avversario e conference (i club dell'Est) secondo i voti della lega (LEG257-LEG259)."""
     base = GRANDE if squadre >= SQUADRE_GRANDE else PICCOLO
+    if primo_turno != 7 or scelta or est:
+        return replace(formato(squadre, playoff, con_play_in), primo_turno=primo_turno, scelta=scelta,
+                       est=tuple(est) if conference_possibili(squadre, playoff, con_play_in) else ())
     n = playoff or playoff_base(squadre)
     if n == base.squadre_playoff and con_play_in:
         return base
@@ -178,9 +227,10 @@ def data_coppa(turno, turni):
     return DATE_COPPA[len(DATE_COPPA) - turni + turno - 1]
 
 
-def data_play_in(gara):
-    """LEG156: la data della gara (da 1) del play-in: le prime due insieme, poi l'ultima."""
-    return DATE_PLAY_IN[0 if gara <= 2 else 1]
+def data_play_in(gara, gruppi=1):
+    """LEG156: la data della gara (da 1) del play-in: le prime due insieme, poi l'ultima (con due conference, LEG259, le
+    prime quattro e le ultime due)."""
+    return DATE_PLAY_IN[0 if gara <= 2 * gruppi else 1]
 
 
 def data_playoff(turno, gara):
@@ -332,7 +382,8 @@ class Serie:
 
 def gioca_gara(s, gioca, vittorie, neutro):
     """La gara successiva della serie s: gara secca (vittorie 1) in casa della meglio piazzata, salvo campo neutro;
-    serie al meglio di 7 con il campo 2-2-1-1-1 (LEG008). Restituisce il risultato."""
+    serie al meglio di 7 con il campo 2-2-1-1-1 (LEG008), o di 5 con il campo 2-2-1 (LEG257). Restituisce il
+    risultato."""
     numero = len(s.gare) + 1
     if vittorie == 1:
         casa, ospite, giornata = s.alta, s.bassa, 0
@@ -374,9 +425,13 @@ class Tabellone:
     meglio piazzata secondo «ordine» ha il fattore campo e il turno dopo accoppia le vincenti in ordine."""
     nomi: tuple
     ordine: list
-    vittorie: int
+    vittorie: object        # quante ne servono: un numero, o uno per turno (LEG257)
     neutro: bool
     turni: list = field(default_factory=list)
+
+    def servono(self, turno=None):
+        """Le vittorie che servono in un turno (da 1), o in quello in corso."""
+        return self.vittorie if isinstance(self.vittorie, int) else self.vittorie[(turno or len(self.turni)) - 1]
 
     @property
     def finito(self):
@@ -403,7 +458,7 @@ def giornata(t, gioca):
     finisce si apre il successivo. Restituisce le gare giocate, come (serie, risultato)."""
     if t.finito:
         return []
-    fatte = [(s, gioca_gara(s, gioca, t.vittorie, t.neutro)) for s in t.turno if s.vincente is None]
+    fatte = [(s, gioca_gara(s, gioca, t.servono(), t.neutro)) for s in t.turno if s.vincente is None]
     if all(s.vincente is not None for s in t.turno) and len(t.turni) < len(t.nomi):
         vincenti = [s.vincente for s in t.turno]
         t.turni.append([Serie(t.nomi[len(t.turni)], *meglio_piazzata(vincenti[i], vincenti[i + 1], t.ordine))
@@ -432,7 +487,8 @@ class PlayIn:
     """LEG008: 7ª-8ª (chi vince è la settima testa di serie) e 9ª-10ª nella prima giornata, poi la perdente di 7-8
     contro la vincente di 9-10 (chi vince è l'ottava), in gara secca in casa della meglio piazzata. Nelle leghe sotto
     le 16 squadre (DEC35) lo stesso con 3ª-4ª e 5ª-6ª: «settima» e «ottava» sono allora la terza e la quarta testa
-    di serie; con altri playoff (DEC51) le ultime due. Senza play-in è finito subito, senza gare."""
+    di serie; con altri playoff (DEC51) le ultime due. Senza play-in è finito subito, senza gare. Con le conference
+    (LEG259) uno a Est e uno a Ovest nelle stesse due giornate: «settima» e «ottava» sono allora coppie (Est, Ovest)."""
     ordine: list
     gare: list = field(default_factory=list)
     formato: Formato = None       # None nelle carriere di prima: si ricava dalla classifica
@@ -443,15 +499,34 @@ class PlayIn:
 
     @property
     def finito(self):
-        return len(self.gare) == (3 if self.f.con_play_in else 0)
+        return len(self.gare) == len(self.f.turni_play_in)
+
+    def _una_o_due(self, serie):
+        vincenti = tuple(s.vincente for s in serie)
+        return vincenti if self.f.conference else vincenti[0]
 
     @property
     def settima(self):
-        return self.gare[0].vincente if self.gare else None
+        return self._una_o_due(self.gare[:2 * self.f.quanti:2]) if self.gare else None
 
     @property
     def ottava(self):
-        return self.gare[2].vincente if self.finito and self.gare else None
+        return self._una_o_due(self.gare[2 * self.f.quanti:]) if self.finito and self.gare else None
+
+    @property
+    def prossimi(self):
+        """I club che giocano la prossima giornata."""
+        f = self.f
+        if self.finito:
+            return []
+        if not self.gare:
+            return [k for g in f.gruppi(self.ordine) for k in g[f.dirette:f.play_in]]
+        return [k for i in range(f.quanti) for k in (self.gare[2 * i].perdente, self.gare[2 * i + 1].vincente)]
+
+
+def perdenti_play_in(gare, f):
+    """LEG165: chi ha perso la gara tra le prime due del play-in (una per conference, LEG259)."""
+    return [gare[2 * i].perdente for i in range(f.quanti)] if gare else []
 
 
 def giornata_play_in(p, gioca):
@@ -459,16 +534,17 @@ def giornata_play_in(p, gioca):
     f = p.f
     if p.finito:
         return []
+    gia, nomi = len(p.gare), f.turni_play_in
     if not p.gare:
-        s7, s8, s9, s10 = p.ordine[f.dirette:f.play_in]
-        p.gare += [gioca_secca(f.turni_play_in[0], s7, s8, gioca, False),
-                   gioca_secca(f.turni_play_in[1], s9, s10, gioca, False)]
-    elif len(p.gare) == 2:
-        p.gare.append(gioca_secca(f.turni_play_in[2],
-                                  *meglio_piazzata(p.gare[0].perdente, p.gare[1].vincente, p.ordine), gioca, False))
+        for i, gruppo in enumerate(f.gruppi(p.ordine)):
+            s7, s8, s9, s10 = gruppo[f.dirette:f.play_in]
+            p.gare += [gioca_secca(nomi[2 * i], s7, s8, gioca, False),
+                       gioca_secca(nomi[2 * i + 1], s9, s10, gioca, False)]
     else:
-        return []
-    return [(s, s.gare[0]) for s in p.gare[-2 if len(p.gare) == 2 else -1:]]
+        for i in range(f.quanti):
+            p.gare.append(gioca_secca(nomi[2 * f.quanti + i], *meglio_piazzata(
+                p.gare[2 * i].perdente, p.gare[2 * i + 1].vincente, p.ordine), gioca, False))
+    return [(s, s.gare[0]) for s in p.gare[gia:]]
 
 
 def play_in(classifica_finale, gioca, f=None):
@@ -479,14 +555,35 @@ def play_in(classifica_finale, gioca, f=None):
     return p.gare, p.settima, p.ottava
 
 
-def apri_playoff(classifica_finale, settima, ottava, f=None):
+def teste_di_serie(classifica_finale, settima, ottava, f):
+    """LEG008: le teste di serie dei playoff, con quelle del play-in (None finché non si sanno): un elenco, o due con le
+    conference (LEG259)."""
+    if not f.con_play_in:
+        ultime = [[]] * f.quanti
+    elif f.conference:
+        ultime = [list(x) for x in zip(settima or (None, None), ottava or (None, None))]
+    else:
+        ultime = [[settima, ottava]]
+    return [gruppo[:f.dirette] + x for gruppo, x in zip(f.gruppi(classifica_finale), ultime)]
+
+
+def primo_turno(teste, f, avversari=None):
+    """LEG008: le coppie del primo turno, secondo le teste di serie. avversari (LEG258): {chi ha scelto: chi ha scelto}:
+    chi sceglie resta al suo posto nel tabellone, e di fronte trova l'avversario che ha voluto."""
+    coppie = [(gruppo[a - 1], gruppo[b - 1]) for gruppo in teste for a, b in f.accoppiamenti]
+    return [(a, avversari[a]) for a, _ in coppie] if avversari else coppie
+
+
+def apri_playoff(classifica_finale, settima, ottava, f=None, avversari=None):
     """LEG008: quarti 1-8, 4-5, 2-7, 3-6 (semifinali 1-4, 2-3 sotto le 16 squadre, DEC35; ottavi 1-16, 8-9, 5-12,
-    4-13, 3-14, 6-11, 7-10, 2-15 con 16 squadre, DEC51), poi semifinali e finale, tutte al meglio di 7. Settima e
-    ottava sono le teste di serie del play-in (None senza play-in)."""
+    4-13, 3-14, 6-11, 7-10, 2-15 con 16 squadre, DEC51), poi semifinali e finale, tutte al meglio di 7 (il primo turno
+    anche di 5, LEG257). Settima e ottava sono le teste di serie del play-in (None senza play-in). Con le conference
+    (LEG259) metà tabellone è dell'Est e metà dell'Ovest: si incontrano solo in finale."""
     f = f or formato(len(classifica_finale))
-    teste = classifica_finale[:f.dirette] + ([settima, ottava] if f.con_play_in else [])
-    return apri_tabellone(f.turni, classifica_finale, [(teste[a - 1], teste[b - 1]) for a, b in f.accoppiamenti],
-                          VITTORIE_SERIE, False)
+    teste = teste_di_serie(classifica_finale, settima, ottava, f)
+    vittorie = f.vittorie
+    return apri_tabellone(f.turni, classifica_finale, primo_turno(teste, f, avversari),
+                          VITTORIE_SERIE if set(vittorie) == {VITTORIE_SERIE} else vittorie, False)
 
 
 def playoff(classifica_finale, settima, ottava, gioca, f=None):
@@ -526,30 +623,39 @@ def controlla_final_eight(turni, classifica_meta):
     return controlla_tabellone(turni, attese, f.coppa, classifica_meta, secche=True, neutro=True)
 
 
-def controlla_playoff(gare_play_in, settima, ottava, turni, classifica_finale, f=None):
+def controlla_playoff(gare_play_in, settima, ottava, turni, classifica_finale, f=None, avversari=None):
     problemi = []
     s = classifica_finale
     f = f or formato(len(s))
-    d = f.dirette
+    d, n = f.dirette, f.quanti
     if f.con_play_in:
-        prima, seconda, terza = gare_play_in
-        if (prima.alta, prima.bassa) != (s[d], s[d + 1]) or (seconda.alta, seconda.bassa) != (s[d + 2], s[d + 3]):
-            problemi.append("play-in: accoppiamenti sbagliati")
-        if {terza.alta, terza.bassa} != {prima.perdente, seconda.vincente}:
-            problemi.append("play-in: gara dell'ultimo posto sbagliata")
-        if settima != prima.vincente or ottava != terza.vincente:
-            problemi.append("play-in: teste di serie sbagliate")
+        if len(gare_play_in) != len(f.turni_play_in):
+            return ["play-in: numero di gare sbagliato"]
+        for i, gruppo in enumerate(f.gruppi(s)):
+            prima, seconda, terza = gare_play_in[2 * i], gare_play_in[2 * i + 1], gare_play_in[2 * n + i]
+            if (prima.alta, prima.bassa, seconda.alta, seconda.bassa) != tuple(gruppo[d:d + 4]):
+                problemi.append("play-in: accoppiamenti sbagliati")
+            if {terza.alta, terza.bassa} != {prima.perdente, seconda.vincente}:
+                problemi.append("play-in: gara dell'ultimo posto sbagliata")
+            if (settima[i] if f.conference else settima, ottava[i] if f.conference else ottava) != (
+                    prima.vincente, terza.vincente):
+                problemi.append("play-in: teste di serie sbagliate")
         for g in gare_play_in:
             problemi += controlla_gara(g, s, neutro=False)
     elif gare_play_in or settima is not None or ottava is not None:
         problemi.append("play-in giocato senza play-in")
-    teste = s[:d] + ([settima, ottava] if f.con_play_in else [])
-    attese = [(teste[a - 1], teste[b - 1]) for a, b in f.accoppiamenti]
-    problemi += controlla_tabellone(turni, attese, "playoff", s, secche=False, neutro=False)
+    teste = teste_di_serie(s, settima, ottava, f)
+    if avversari:                       # LEG258: ognuna delle migliori ne ha scelta una della metà bassa della sua parte
+        for gruppo in teste:
+            meta = len(gruppo) // 2
+            if sorted(avversari.get(k, -1) for k in gruppo[:meta]) != sorted(gruppo[meta:]):
+                return problemi + ["playoff: avversari scelti sbagliati"]
+    problemi += controlla_tabellone(turni, primo_turno(teste, f, avversari), "playoff", s, secche=False, neutro=False,
+                                    vittorie=f.vittorie)
     return problemi
 
 
-def controlla_tabellone(turni, attese, nome, ordine, secche, neutro):
+def controlla_tabellone(turni, attese, nome, ordine, secche, neutro, vittorie=()):
     problemi = []
     serie = [len(attese) >> k for k in range(len(attese).bit_length())]     # 4, 2, 1 (o 2, 1)
     if [len(t) for t in turni] != serie:
@@ -565,11 +671,12 @@ def controlla_tabellone(turni, attese, nome, ordine, secche, neutro):
         for i, s in enumerate(dopo):
             if {s.alta, s.bassa} != {vincenti[2 * i], vincenti[2 * i + 1]}:
                 problemi.append(f"{nome}: {s.turno} non tra le vincenti del turno prima")
-    for turno in turni:
+    for i, turno in enumerate(turni):
         for s in turno:
             if ordine.index(s.alta) > ordine.index(s.bassa):
                 problemi.append(f"{nome}: fattore campo sbagliato in {s.alta}-{s.bassa}")
-            problemi += controlla_gara(s, ordine, neutro) if secche else controlla_serie(s, nome)
+            problemi += (controlla_gara(s, ordine, neutro) if secche else
+                         controlla_serie(s, nome, vittorie[i] if vittorie else VITTORIE_SERIE))
     return problemi
 
 
@@ -587,10 +694,10 @@ def controlla_gara(s, ordine, neutro):
     return problemi
 
 
-def controlla_serie(s, nome):
+def controlla_serie(s, nome, vittorie=VITTORIE_SERIE):
     problemi = []
     va, vb = s.vittorie(s.alta), s.vittorie(s.bassa)
-    if max(va, vb) != VITTORIE_SERIE or min(va, vb) >= VITTORIE_SERIE or len(s.gare) != va + vb:
+    if max(va, vb) != vittorie or min(va, vb) >= vittorie or len(s.gare) != va + vb:
         problemi.append(f"{nome} {s.turno}: serie finita {va}-{vb}")
     if s.vincente != (s.alta if va > vb else s.bassa):
         problemi.append(f"{nome} {s.turno}: vincente sbagliata")
@@ -598,6 +705,82 @@ def controlla_serie(s, nome):
         if (r.casa == s.alta) != in_casa_alta or r.punti_casa == r.punti_ospite:
             problemi.append(f"{nome} {s.turno}: gara {r.giornata} con il campo sbagliato o pari")
     return problemi
+
+
+# ---------------------------------------------------------------- torneo per la prima scelta (LEG261)
+
+MASSIMO_TORNEO = 16
+FINALINA = "Terzo posto"
+
+
+@dataclass
+class Torneo:
+    """LEG261: chi è fuori dai playoff si gioca le prime scelte del draft, in gare secche. «ordine»: i club dal peggiore
+    della classifica. A ogni turno il peggiore rimasto riceve il migliore, il secondo peggiore il secondo migliore e così
+    via; al primo turno, se non sono 2, 4, 8 o 16, i peggiori passano senza giocare. Chi perde in semifinale gioca per la
+    terza scelta."""
+    ordine: list
+    turni: list = field(default_factory=list)     # turno → le sue gare (Serie: «alta» gioca in casa)
+    dentro: list = field(default_factory=list)    # chi può ancora vincere, dal peggiore
+
+    @property
+    def finito(self):
+        return len(self.dentro) < 2
+
+    @property
+    def prossime(self):
+        """Le gare del prossimo turno: (nome, chi gioca in casa, ospite)."""
+        n = len(self.dentro)
+        if n < 2:
+            return []
+        posti = 1 << (n - 1).bit_length()
+        giocano = self.dentro[posti - n:]           # gli altri passano il turno
+        nome = {2: FINALE, 4: "Semifinali", 8: "Quarti"}.get(posti, "Primo turno")
+        gare = [(nome, giocano[i], giocano[-1 - i]) for i in range(len(giocano) // 2)]
+        if n == 2 and self.turni and len(self.turni[-1]) == 2:
+            a, b = sorted((s.perdente for s in self.turni[-1]), key=self.ordine.index)
+            gare.append((FINALINA, a, b))
+        return gare
+
+    @property
+    def riposano(self):
+        """Chi passa il prossimo turno senza giocare."""
+        n = len(self.dentro)
+        return self.dentro[:(1 << (n - 1).bit_length()) - n] if n > 1 else []
+
+    @property
+    def scelte(self):
+        """A torneo finito i club con le prime scelte: chi vince la finale, chi la perde, terzo e quarto (o chi ha perso la
+        semifinale, se era una sola)."""
+        if not self.finito:
+            return []
+        if not self.turni:
+            return list(self.dentro)
+        finale = self.turni[-1][0]
+        esito = [finale.vincente, finale.perdente]
+        if len(self.turni[-1]) > 1:
+            esito += [self.turni[-1][1].vincente, self.turni[-1][1].perdente]
+        elif len(self.turni) > 1:
+            esito += [s.perdente for s in self.turni[-2]]
+        return esito
+
+
+def apri_torneo(fuori):
+    """LEG261: il torneo tra chi è fuori dai playoff, dal peggiore: al massimo 16 club."""
+    ordine = list(fuori)[:MASSIMO_TORNEO]
+    return Torneo(ordine, dentro=list(ordine))
+
+
+def giornata_torneo(t, gioca):
+    """Un turno del torneo per la prima scelta. Restituisce le gare giocate, come (serie, risultato)."""
+    if t.finito:
+        return []
+    riposano = t.riposano
+    turno = [gioca_secca(nome, casa, ospite, gioca, False) for nome, casa, ospite in t.prossime]
+    t.turni.append(turno)
+    avanti = set(riposano) | {s.vincente for s in turno if s.turno != FINALINA}
+    t.dentro = [k for k in t.dentro if k in avanti]
+    return [(s, s.gare[0]) for s in turno]
 
 
 def probabilita_vittoria(differenza_forza, neutro=False):

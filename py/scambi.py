@@ -27,6 +27,7 @@ import functools
 import math
 from dataclasses import dataclass, field
 from datetime import timedelta
+from types import SimpleNamespace
 
 import calendario as cal
 import cassa as cs
@@ -133,6 +134,9 @@ class Quadro:
     meta: bool = False                            # finestra della stagione in corso (DEC54)
     giornata: int = -1                            # giornata in cui è stato preparato
     oggi: object = None                           # LEG170: il giorno del calendario (LEG156); None in estate
+    chiude: object = None                         # LEG255: il giorno in cui si chiudono gli scambi della stagione
+    gruppi: int = 1                               # LEG259: 2 con le conference
+    prime: bool = False                           # LEG252: non si resta senza prima scelta per due draft di fila
     cache: dict = field(default_factory=dict, repr=False, compare=False)
 
     def __getstate__(self):
@@ -342,8 +346,9 @@ def distribuzione_321(q, posti, giro):
     pallina); nona e decima vanno in lotteria con due palline, chi è fuori dal play-in con tre (le retrocesse due). Al
     secondo giro chi era in lotteria sceglie in ordine inverso di quello uscito, gli altri come al primo."""
     n, dentro = q.squadre, q.qualificate
-    dirette = dentro - 2 if q.play_in else dentro
-    pesi, retrocesse, limite = draft.misura_321(n, dentro, q.play_in)
+    g = q.gruppi                        # con le conference (LEG259) due settime, due ottave e così via
+    dirette = dentro - 2 * g if q.play_in else dentro
+    pesi, retrocesse, limite = draft.misura_321(n, dentro, q.play_in, g)
     quanti = len(pesi)
     tabella = numeri_321(pesi, retrocesse, limite)
     primo = {}
@@ -361,11 +366,12 @@ def distribuzione_321(q, posti, giro):
             continue
         if r <= dirette:
             aggiungi(p, n - r + 1)
-        elif q.play_in and r <= dirette + 2:
-            aggiungi(p / 2, n - dirette)
-            aggiungi(p / 2, (quanti - 1,))
-        elif q.play_in and r <= dirette + 4:
-            aggiungi(p, (quanti - 2 if r == dirette + 3 else quanti - 3,))
+        elif q.play_in and r <= dirette + 2 * g:
+            lato = (r - dirette - 1) % g
+            aggiungi(p / 2, n - dirette - lato)
+            aggiungi(p / 2, (quanti - 1 - lato,))
+        elif q.play_in and r <= dirette + 4 * g:
+            aggiungi(p, (quanti + g - (r - dirette),))
         else:
             aggiungi(p, (n - r,))
     if giro < 2:
@@ -417,7 +423,7 @@ def orizzonte_scelte(q, s):
 
 
 def contributi(q, stagioni, t):
-    """LEG094 (DEC57): quanto vale, in punti di forza, la scelta numero k (da 1 a 2n) per un club che guarda
+    """LEG094 (DEC57): quanto vale, in punti di forza, la scelta numero k (da 1 a 2n o 3n) per un club che guarda
     «stagioni» stagioni (almeno 3), per il draft tra t anni: 0,05 per ogni punto del giocatore atteso al suo picco
     (valore atteso più crescita che manca) sopra il rimpiazzo (RIF − 10), × stagioni/5, ×0,8 per ogni draft più in
     là. Una scelta è un bene che dura: un club che guarda poco lontano la vale meno, ma non la regala."""
@@ -427,7 +433,7 @@ def contributi(q, stagioni, t):
     base = q.rif - RIMPIAZZO
     fattore = PESO_SCELTA * min(stagioni, ORIZZONTE_PIENO) / ORIZZONTE_PIENO * SCONTO_ANNO ** max(0, t)
     esito = [0.0]
-    for k in range(1, 2 * q.squadre + 1):
+    for k in range(1, max(2, q.giri) * q.squadre + 1):
         v0, d0 = atteso(k)
         esito.append(max(0.0, v0 + d0 - base) * fattore)
     q.cache[chiave] = esito
@@ -667,11 +673,11 @@ def ostacoli(q, a, b, cede_a, cede_b, nome=None):
         if not ct.scambio_ammesso(q.modo, q.tetto, s.monte(), stipendi(cede), stipendi(riceve)):
             problemi.append(f"{nome(s)} non rispetta le regole del tetto ingaggi")
         else:
-            problemi += problemi_somma(q, s, cede, riceve, nome)
+            problemi += problemi_somma(q, s, cede, riceve, nome) or problemi_soglia(q, s, cede, riceve, nome)
         via, arrivano = giocatori(cede), giocatori(riceve)
         dopo_rosa = len(s.rosa) - len(via) + len(arrivano)
-        if dopo_rosa > c.ROSA_MASSIMA:
-            problemi.append(f"{nome(s)} supera i {c.ROSA_MASSIMA} giocatori")
+        if dopo_rosa > s.posti:
+            problemi.append(f"{nome(s)} supera i {s.posti} giocatori")
         if dopo_rosa < min(c.ROSA_MINIMA, len(s.rosa)):
             problemi.append(f"{nome(s)} scende sotto i {c.ROSA_MINIMA} giocatori")
         for r in c.RUOLI:
@@ -679,6 +685,45 @@ def ostacoli(q, a, b, cede_a, cede_b, nome=None):
             nuova = conta - sum(g.ruolo == r for g in via) + sum(g.ruolo == r for g in arrivano)
             if nuova < min(c.MINIMI[r], conta) or nuova > max(c.MASSIMI[r], conta):
                 problemi.append(f"{nome(s)} esce dai limiti di ruolo ({r.lower()})")
+    return problemi + problemi_prime(q, a, b, cede_a, cede_b, nome)
+
+
+def problemi_soglia(q, s, cede, riceve, nome):
+    """LEG249: chi dopo lo scambio resta sopra la seconda soglia non dà crediti e non somma gli stipendi: ogni giocatore
+    che riceve costa al massimo quanto uno di quelli che cede. (Che in tutto non riceva più di quanto cede lo dice
+    contratti.scambio_ammesso.)"""
+    if s.monte() - stipendi(cede) + stipendi(riceve) <= ct.seconda_soglia(q.modo, q.tetto) + EPS:
+        return []
+    problemi = []
+    if crediti(cede):
+        problemi.append(f"{nome(s)} è sopra la seconda soglia: non può dare crediti")
+    if not ct.uno_per_uno(*([g.contratto.stipendio for g in giocatori(x)] for x in (cede, riceve))):
+        problemi.append(f"{nome(s)} è sopra la seconda soglia: non può sommare gli stipendi, ogni giocatore che riceve deve "
+                        "costare al massimo quanto uno di quelli che cede")
+    return problemi
+
+
+def draft_scoperti(q, scelte):
+    """LEG252: le coppie di draft di fila (il primo anno) in cui queste scelte non danno una prima scelta sicura: contano
+    quelle semplici e quelle tra due, non le protette, che possono restare a chi le ha date."""
+    anni = {x.anno for x in scelte if x.giro == 1 and not x.protezione}
+    return {a for a in range(q.prossimo, q.prossimo + club.ANNI_SCELTE - 1) if a not in anni and a + 1 not in anni}
+
+
+def problemi_prime(q, a, b, cede_a, cede_b, nome):
+    """LEG252: se la lega l'ha votato, con uno scambio un club non può restare senza prima scelta per due draft di
+    fila."""
+    if not q.prime or not (scelte_in(cede_a) or scelte_in(cede_b)):
+        return []
+    dopo_a, dopo_b = SimpleNamespace(scelte=list(a.scelte)), SimpleNamespace(scelte=list(b.scelte))
+    for da, verso, cede in ((dopo_a, dopo_b, cede_a), (dopo_b, dopo_a, cede_b)):
+        for x in scelte_in(cede):
+            sposta_scelta(da, verso, x)
+    problemi = []
+    for s, poi in ((a, dopo_a), (b, dopo_b)):
+        nuovi = draft_scoperti(q, poi.scelte) - draft_scoperti(q, s.scelte)
+        if nuovi:
+            problemi.append(f"{nome(s)} resterebbe senza prima scelta nei draft {min(nuovi)} e {min(nuovi) + 1}")
     return problemi
 
 
@@ -688,11 +733,12 @@ def non_sommabile(q, g):
     return q.modo == ct.NBA and g.somma_dal is not None and (q.oggi is None or q.oggi < g.somma_dal)
 
 
-def quando_somma(g):
-    """LEG170: da quando si somma lo stipendio di chi è arrivato con uno scambio, a parole."""
+def quando_somma(g, chiude=None):
+    """LEG170: da quando si somma lo stipendio di chi è arrivato con uno scambio, a parole. chiude: il giorno in cui si
+    chiudono gli scambi della stagione (LEG255)."""
     if g.somma_dal <= cal.INIZIO_ANDATA:
         return "dall'inizio della stagione"
-    if g.somma_dal >= cal.INIZIO_RITORNO:   # la finestra è già chiusa
+    if g.somma_dal >= (chiude or cal.INIZIO_RITORNO):   # la finestra è già chiusa
         return "dalla prossima estate"
     return cal.dal_giorno(g.somma_dal)
 
@@ -710,9 +756,9 @@ def problemi_somma(q, s, cede, riceve, nome):
         return []
     if len(soli) == 1:
         return [f"{nome(s)} non può sommare lo stipendio di {soli[0].nome} a quello degli altri: è arrivato da poco con "
-                f"uno scambio (si somma {quando_somma(soli[0])})"]
+                f"uno scambio (si somma {quando_somma(soli[0], q.chiude)})"]
     return [f"{nome(s)} non può sommare gli stipendi di chi è arrivato da poco con uno scambio ("
-            + ", ".join(f"{g.nome}: {quando_somma(g)}" for g in soli) + ")"]
+            + ", ".join(f"{g.nome}: {quando_somma(g, q.chiude)}" for g in soli) + ")"]
 
 
 def problemi_elemento(q, s, altro, x, nome=None):
@@ -788,7 +834,7 @@ def problemi_scelta(q, s, altro, x, nome=None):
         return ["si proteggono solo le proprie scelte del primo giro"]
     if not 1 <= x.protezione < q.squadre:
         return [f"la protezione va da 1 a {q.squadre - 1}"]
-    vietate = draft.protezioni_vietate(q.lotteria, q.squadre, q.qualificate, q.play_in)
+    vietate = draft.protezioni_vietate(q.lotteria, q.squadre, q.qualificate, q.play_in, q.gruppi)
     if vietate and vietate[0] <= x.protezione <= vietate[1]:
         da, a = vietate
         return [f"con la lotteria 3-2-1 non si danno protezioni {f'da 1–{da} a 1–{a}' if a > da else f'1–{da}'}"]
@@ -869,11 +915,13 @@ def esegui(a, b, cede_a, cede_b, q=None):
 def pareggia(q, s, o, cede, riceve, valori):
     """LEG183: le varianti dell'offerta di s a o che rispettano le regole del tetto e delle rose. Se uno dei due
     riceverebbe troppi stipendi, dà anche un suo giocatore che fa quadrare i conti (fino a 3 prove, dal meno prezioso);
-    se una rosa supererebbe i 15, quel club dà anche il suo meno prezioso. Se l'offerta va già bene resta com'è."""
+    se una rosa supererebbe i posti che ha, quel club dà anche il suo meno prezioso. Se l'offerta va già bene resta com'è."""
     def ammessi(a, b):
         ca, cb = stipendi(a), stipendi(b)
-        return (ct.scambio_ammesso(q.modo, q.tetto, monte_s, ca, cb) and not (s.mercato_fermo and cb > ca + EPS),
-                ct.scambio_ammesso(q.modo, q.tetto, monte_o, cb, ca) and not (o.mercato_fermo and ca > cb + EPS))
+        return (ct.scambio_ammesso(q.modo, q.tetto, monte_s, ca, cb) and not (s.mercato_fermo and cb > ca + EPS)
+                and not problemi_soglia(q, s, a, b, lambda x: x.nome),
+                ct.scambio_ammesso(q.modo, q.tetto, monte_o, cb, ca) and not (o.mercato_fermo and ca > cb + EPS)
+                and not problemi_soglia(q, o, b, a, lambda x: x.nome))
 
     def altri_di(x, presi):
         return sorted((g for g in x.rosa if g.contratto is not None and g not in presi),
@@ -894,9 +942,9 @@ def pareggia(q, s, o, cede, riceve, valori):
         if not all(ammessi(a, b)):
             continue
         arrivi = len(giocatori(a)) - len(giocatori(b))
-        if len(o.rosa) + arrivi > c.ROSA_MASSIMA:
+        if len(o.rosa) + arrivi > o.posti:
             b = b + altri_di(o, b)[:1]
-        elif len(s.rosa) - arrivi > c.ROSA_MASSIMA:
+        elif len(s.rosa) - arrivi > s.posti:
             a = a + altri_di(s, a)[:1]
         esito.append((a, b))
         if len(esito) == ZAVORRE:

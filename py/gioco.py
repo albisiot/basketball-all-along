@@ -45,9 +45,11 @@ import draft
 import espansione as es
 import inventati as inv
 import lega as lg
+import maglie as mg
 import mercato as mc
 import nomi_club as nc
 import presidente as pd
+import regolamento as rg
 import riunioni as ru
 import scambi as sc
 import schemi as sk
@@ -463,13 +465,13 @@ class Carriera:
         if fuori:
             self.notizia(f"Rinunci a {', '.join(g.nome for g in fuori)}: ora "
                          f"{'è svincolato' if len(fuori) == 1 else 'sono svincolati'}.", "utente")
-        self.archivio_draft[-1]["rinunce"] = list(rinunce)
         self.dopo_draft()
 
     def dopo_draft(self):
         """Le firme delle scelte, poi la Summer League."""
         L = self.lega
         sg.esegui(L, "draft")
+        self.archivio_draft[-1]["rinunce"] = list(L.stagione.rinunce)   # anche quelle del computer (LEG251)
         if L.regole.motore:
             sg.apri_summer(L)
             self.fase = "summer"
@@ -600,7 +602,7 @@ class Carriera:
         """Dopo i contratti e l'eventuale espansione: la lotteria, o subito il draft se non c'è."""
         L = self.lega
         sg.esegui(L, "espansione")
-        if L.regole.lotteria != draft.NESSUNA:
+        if L.regole.lotteria not in (draft.NESSUNA, draft.TORNEO):   # LEG261: le prime scelte si sanno già
             self.fase = "lotteria"
         else:
             sg.apri_draft(L)
@@ -1014,6 +1016,12 @@ class Carriera:
         coppa = self.formato.coppa
         dentro = self.numero in L.stagione.classifica_meta[:self.formato.squadre_coppa]
         meta = "Finito il girone d'andata" if sg.gironi(L) == 2 else "Siamo a metà regular season"
+        if not L.regole.coppa:   # LEG256: senza coppa si passa subito a metà stagione
+            self.notizia(f"{meta}.", "utente")
+            self.notizie_all_star()
+            sg.esegui(L, "final_eight")
+            self.meta_stagione()
+            return
         self.notizia(f"{meta}: {'sei' if dentro else 'non sei'} nella {coppa}.", "utente")
         self.notizie_all_star()
         self.fase = "final_eight"
@@ -1030,24 +1038,34 @@ class Carriera:
             self.notizie_gare(sg.giornata_final_eight(L), coppa)
         if t.finito:
             sg.esegui(L, "final_eight")
-            self.notizia(f"{self.nome(t.vincente)} vince la {coppa}.", "lega")
-            tecnici = {s.numero: s.tecnico for s in L.squadre}
-            prima = vs.schemi_breve(self)
-            sg.esegui(L, "meta_stagione")
-            dopo = vs.schemi_breve(self)
-            if any(prima[k]["nome"] != dopo[k]["nome"] for k in ("attacco", "difesa")):   # LEG210
-                self.notizia(f"Dopo metà stagione cambia il gioco: in attacco «{dopo['attacco']['nome']}», in difesa "
-                             f"«{dopo['difesa']['nome']}».", "utente")
-            self.notizie_all_star()
-            for s in L.squadre:
-                if s.tecnico is not tecnici[s.numero] and s.tecnico is not None:
-                    self.notizia(f"{s.nome} cambia tecnico: arriva {s.tecnico.nome}.", "tecnici")
+            premio = PREMI_COPPA.get(L.regole.premio_coppa)   # LEG256
+            self.notizia(f"{self.nome(t.vincente)} vince la {coppa}" + (
+                f" e riceve {premio.format(cifra(sg.PREMIO_CREDITI * L.regole.cassa.livello))}" if premio else "") + ".",
+                "utente" if premio and t.vincente == self.numero else "lega")
+            self.meta_stagione()
+
+    def meta_stagione(self):
+        """Dopo la coppa: il passo di metà stagione con le sue notizie."""
+        L = self.lega
+        tecnici = {s.numero: s.tecnico for s in L.squadre}
+        prima = vs.schemi_breve(self)
+        sg.esegui(L, "meta_stagione")
+        dopo = vs.schemi_breve(self)
+        if any(prima[k]["nome"] != dopo[k]["nome"] for k in ("attacco", "difesa")):   # LEG210
+            self.notizia(f"Dopo metà stagione cambia il gioco: in attacco «{dopo['attacco']['nome']}», in difesa "
+                         f"«{dopo['difesa']['nome']}».", "utente")
+        self.notizie_all_star()
+        for s in L.squadre:
+            if s.tecnico is not tecnici[s.numero] and s.tecnico is not None:
+                self.notizia(f"{s.nome} cambia tecnico: arriva {s.tecnico.nome}.", "tecnici")
+        if not sg.scade_dopo(L):   # LEG255: se gli scambi vanno avanti, a metà stagione non c'è un giro in più
             self.notizie_finestra()
-            self.fase = "meta"
+        self.fase = "meta"
 
     def continua_meta(self):
         self.in_fase("meta")
-        self.chiudi_finestra()
+        if not sg.scade_dopo(self.lega):
+            self.chiudi_finestra()
         self.fase = "stagione"
 
     def fine_regular(self):
@@ -1059,23 +1077,37 @@ class Carriera:
         self.notizia(f"Fine della regular season: chiudi al {posizione}° posto.", "utente")
         self.fase = "playoff"
         if not self.formato.con_play_in:        # DEC51: senza play-in il tabellone si sa subito
-            sg.apri_playoff(L)
+            sg.apri_playoff(L, aspetta=True)    # LEG258: prima però l'utente può scegliere l'avversario
 
     def serie_utente(self):
         """La serie ancora aperta dell'utente nei playoff, «play_in» se deve giocare la prossima giornata del
-        play-in, o None."""
+        play-in, «torneo» se è ancora nel torneo per la prima scelta (LEG261), o None."""
         st = self.lega.stagione
-        p = st.tabellone_play_in
-        if p is None or not p.finito:
-            if p is None or not p.gare:
-                prossimi = st.classifica[self.formato.dirette:self.formato.play_in]
-            else:
-                prossimi = [p.gare[0].perdente, p.gare[1].vincente]
-            return "play_in" if self.numero in prossimi else None
+        p = st.tabellone_play_in or cal.PlayIn(sg.ordine_playoff(self.lega), formato=self.formato)   # lettura
+        if not p.finito:
+            return "play_in" if self.numero in p.prossimi else None
         t = st.tabellone_playoff
         if t is None:
             return None
+        if self.gara_torneo() is not None:
+            return "torneo"
         return next((s for s in t.turno if s.vincente is None and self.numero in (s.alta, s.bassa)), None)
+
+    def gara_torneo(self):
+        """LEG261: la prossima gara dell'utente nel torneo per la prima scelta: (turno, chi gioca in casa, ospite), con None
+        al posto dei club se passa il turno; None se non è nel torneo."""
+        t = self.lega.stagione.torneo
+        if t is None or t.finito:
+            return None
+        gara = next((x for x in t.prossime if self.numero in x[1:]), None)
+        return gara or ((t.prossime[0][0], None, None) if self.numero in t.dentro else None)
+
+    def scegli_avversario(self, club):
+        """LEG258: l'avversario del primo turno, se tocca all'utente."""
+        self.in_fase("playoff")
+        k = vs.numero(club, "Club")
+        sg.avversario_utente(self.lega, k)
+        self.notizia(f"Primo turno: hai scelto di affrontare {self.nome(k)}.", "utente")
 
     def gioca_playoff(self, fino="gara", avanzamento=None):
         """Play-in e playoff: la prossima giornata (una gara per serie), fino alla fine della serie dell'utente,
@@ -1090,8 +1122,8 @@ class Carriera:
             mia = self.serie_utente()
             if mia is None:
                 fino = "turno"
-            elif mia == "play_in":
-                while not sg.playoff_finiti(L) and self.serie_utente() == "play_in":
+            elif isinstance(mia, str):          # play-in o torneo per la prima scelta: finché ci sei dentro
+                while not sg.playoff_finiti(L) and self.serie_utente() == mia:
                     self.giornata_playoff(avanzamento)
             else:
                 while mia.vincente is None:
@@ -1114,12 +1146,19 @@ class Carriera:
 
     def giornata_playoff(self, avanzamento=None):
         L = self.lega
+        st = L.stagione
         fatte = sg.giornata_playoff(L)
         nome = cal.PLAYIN_NOME if fatte and fatte[0][0].turno in self.formato.turni_play_in else cal.PLAYOFF_NOME
-        self.notizie_gare(fatte, nome)
+        torneo = [x for x in fatte if st.torneo is not None and any(x[0] is s for t in st.torneo.turni for s in t)]
+        self.notizie_gare([x for x in fatte if x not in torneo], nome)
+        self.notizie_gare(torneo, vs.NOME_TORNEO)
+        if torneo and st.torneo.finito:
+            self.notizia(f"{vs.NOME_TORNEO}: vince {self.nome(st.torneo.scelte[0])}, che ha la prima scelta del draft.",
+                         "lega")
         if avanzamento is not None and fatte:
             s = next((s for s, _ in fatte if self.numero in (s.alta, s.bassa)), fatte[0][0])
-            avanzamento(len(s.gare), len(cal.CAMPO_SERIE), f"{s.turno} · gara {len(s.gare)}")
+            gare = 1 if len(s.gare) == 1 and s.vincente is not None else 2 * st.tabellone_playoff.servono() - 1
+            avanzamento(len(s.gare), max(gare, len(s.gare)), f"{s.turno} · gara {len(s.gare)}")
 
     def notizie_gare(self, fatte, nome):
         """Le gare dell'utente e le serie decise."""
@@ -1160,7 +1199,7 @@ class Carriera:
                 + ".", "lega")
         self.riepilogo = {"stagione": st.numero, "posizione": posizione, "obiettivo": list(st.obiettivi[self.numero]),
                           "fiducia_prima": round(fiducia), "fiducia": round(u.direttore.fiducia),
-                          "campione": self.nome(st.campione), "final_eight": self.nome(st.final_eight[-1][0].vincente),
+                          "campione": self.nome(st.campione), "final_eight": self.nome(st.final_eight[-1][0].vincente) if st.final_eight else None,
                           "premi": {k: v for k, v in premi.items() if k in st.premi},
                           "esonerato": st.esonero_utente is not None,
                           "squadra": vs.andamento_rosa(self, prima)}
@@ -1199,8 +1238,8 @@ class Carriera:
         di ogni club ([club, vinte, giocate]), per l'albo."""
         st = self.lega.stagione
         esito = {}
-        for chiave, competizione, club in (("campioni", sg.PLAYOFF, st.campione),
-                                          ("coppa", sg.FINAL_EIGHT, st.final_eight[-1][0].vincente)):
+        coppa = st.final_eight[-1][0].vincente if st.final_eight else None   # LEG256: può non esserci
+        for chiave, competizione, club in (("campioni", sg.PLAYOFF, st.campione), ("coppa", sg.FINAL_EIGHT, coppa)):
             stat = st.statistiche.get(competizione)
             esito[chiave] = sorted(i for i, x in (stat.giocatori.items() if stat else ()) if x["squadra"] == club)
         regular = st.statistiche.get(sg.REGULAR)
@@ -1380,14 +1419,24 @@ class Carriera:
         self.fase = "draft"
 
     def taglia(self, id):
+        g = self.lega.giocatori.get(id)
+        if g in self.u.giovani:   # LEG253
+            testo = f"{g.nome} lascia il posto per i giovani e torna svincolato."
+        elif g in self.u.rosa and g.contratto is not None:
+            x = vs.costo_taglio(self.u, g)
+            testo = f"Hai tagliato {g.nome}: " + (
+                "metà del suo stipendio resta nel monte della stagione." if not x["pieno"] else
+                "il suo stipendio resta tutto nel monte " + ("della stagione." if x["stagioni"] == 1 else
+                                                             f"per {x['stagioni']} stagioni."))
+        else:
+            testo = ""
         if self.fase in FASI_STAGIONE:   # DEC54: in stagione finché si firmano svincolati
             self.mercato_stagione()
             sg.taglia_in_stagione(self.lega, self.u, id)
         else:
             self.in_fase(*FASI_TAGLI)
             sg.taglia(self.lega, self.u, id)
-        g = self.lega.giocatori[id]
-        self.notizia(f"Hai tagliato {g.nome}: metà del suo stipendio resta nel monte della stagione.", "utente")
+        self.notizia(testo, "utente")
 
     def mercato_stagione(self):
         """DEC54: in stagione gli svincolati si firmano finché mancano almeno 10 giornate."""
@@ -1420,6 +1469,8 @@ class Carriera:
         f = st.finestra
         if f is not None and f.meta:
             self.notizie_finestra()
+        if sg.scade_dopo(L) and st.giornata == sg.scadenza(L):   # LEG255
+            self.notizia("Gli scambi della stagione sono chiusi.", "mercato")
         for giornata, numero, gid, stipendio, tagliato in st.firme_stagione:
             if giornata == st.giornata:
                 self.notizia(f"{self.nome(numero)} firma {L.giocatori[gid].nome} per l'infortunio di un suo giocatore"
@@ -1438,7 +1489,7 @@ class Carriera:
                              f"{self.nome(x['a'])} per {self.elenco_elementi(x['cede_a'])}."
                              + "".join(f" {self.lega.giocatori[i].nome} aveva chiesto la cessione."   # LEG184
                                        for i in x.get("scontenti", ())), "mercato")
-        if f.meta and st.giornata < sg.meta(self.lega):
+        if f.meta and st.giornata < sg.scadenza(self.lega) and self.fase != "final_eight":
             for p in f.ricevute:
                 if p.get("giornata") == st.giornata:
                     self.notizia(f"{self.nome(p['club'])} ti propone uno scambio: vale per {sc.RICEVUTE_GIORNATE} "
@@ -1629,6 +1680,23 @@ class Carriera:
         sg.firma_minimo(self.lega, self.u, id)
         self.notizia(f"{g.nome} firma per una stagione al minimo.", "utente")
 
+    def firma_giovane(self, id):
+        """LEG253: uno svincolato fino a 23 anni in un posto per i giovani, a rose fatte o in stagione."""
+        if self.fase in FASI_STAGIONE:
+            self.mercato_stagione()
+        else:
+            self.in_fase("completamento")
+        g = self.lega.giocatori[id]
+        sg.firma_giovane(self.lega, self.u, id)
+        self.notizia(f"{g.nome} occupa un posto per i giovani: cresce nella squadra di sviluppo.", "utente")
+
+    def promuovi(self, id):
+        """LEG253: un tuo giovane passa in rosa al minimo, fino ai playoff."""
+        self.in_fase("completamento", *(x for x in FASI_STAGIONE if x != "playoff"))
+        g = self.lega.giocatori[id]
+        sg.promuovi(self.lega, self.u, id)
+        self.notizia(f"{g.nome} passa dalla squadra di sviluppo alla rosa, al minimo.", "utente")
+
     def completa_minimi(self):
         self.in_fase("completamento")
         arrivati = sg.completa_utente(self.lega, self.u)
@@ -1638,8 +1706,8 @@ class Carriera:
     def inizia_stagione(self):
         self.in_fase("completamento")
         L, u = self.lega, self.u
-        if len(u.rosa) > c.ROSA_MASSIMA:
-            n = len(u.rosa) - c.ROSA_MASSIMA
+        if len(u.rosa) > u.posti:
+            n = len(u.rosa) - u.posti
             raise ValueError(f"La rosa ha {len(u.rosa)} giocatori: tagliane {n}")
         prima = {g.id for g in u.rosa}
         sg.esegui(L, "completamento")
@@ -1705,7 +1773,8 @@ class Carriera:
             "fase": self.fase, "nome_fase": self.nome_fase(), "stagione": self.stagione, "coppa": self.formato.coppa,
             "gironi": sg.gironi(L), "giri": L.regole.giri_annuali,
             "protezioni_vietate": draft.protezioni_vietate(L.regole.lotteria, len(L.squadre),
-                                                           self.formato.qualificate, self.formato.con_play_in),
+                                                           self.formato.qualificate, self.formato.con_play_in,
+                                                           self.formato.quanti),
             "club": self.club(u), "club_lega": [self.club(s) for s in L.squadre],
             "fiducia": round(u.direttore.fiducia), "obiettivo": list(u.direttore.obiettivo),
             "tetto": round(L.contesto.tetto, 2) if L.contesto.tetto != float("inf") else None,
@@ -1718,7 +1787,10 @@ class Carriera:
             "staff": {r: self.persona(p, sf.stipendio(p, L.regole.cassa)) for r, p in u.staff.items()},
             "allenamento": {"intensita": u.intensita, "piani": [{"id": gid, "nome": L.giocatori[gid].nome,
                                                                  "tipo": p.tipo} for gid, p in u.piani.items()]},
-            "incarichi": list(u.incarichi), "rosa": len(u.rosa), "ruoli": {r: u.conta(r) for r in c.RUOLI},
+            "incarichi": list(u.incarichi), "rosa": len(u.rosa), "rosa_massima": u.posti,
+            "posto_infortunio": u.limiti.infortuni and u.posto_infortunio,
+            "giovani": [vs.giovane(self, g, vs.statistiche(self)) for g in u.giovani], "posti_giovani": u.limiti.due_vie,
+            "tagli_pieni": u.limiti.tagli_pieni, "medio": vs.medio(self), "ruoli": {r: u.conta(r) for r in c.RUOLI},
             "notizie": self.notizie[-NOTIZIE_STATO:][::-1],
             "umore": vs.umore_squadra(self), "spogliatoio": vs.spogliatoio(self),
             "presidenza": vs.presidenza(self), "conti": self.stato_conti(),
@@ -1732,6 +1804,7 @@ class Carriera:
                           "posizione": st.provvisoria.get(self.numero), "puo_parlare": self.puo_parlare()})
         if self.fase in ("tecnico_iniziale", "staff_iniziale", "draft_iniziale", "draft"):
             esito["draft"] = self.stato_draft()
+        esito["con_coppa"] = L.regole.coppa
         if self.fase == "final_eight":
             t = st.tabellone_final_eight or cal.apri_final_eight(st.classifica_meta)   # lettura: non lo salva
             esito["final_eight"] = {"turno": t.turno[0].turno, "in_gara": gioca_ancora(t.turno, self.numero)}
@@ -1756,13 +1829,14 @@ class Carriera:
         if self.fase in FASI_SCAMBI and st.finestra is not None:
             f = st.finestra
             esito["scambi"] = {"ricevute": [{**self.proposta(p["club"], p["cede_u"], p["cede_s"]),
-                                             "scade": (min(p["giornata"] + sc.RICEVUTE_GIORNATE, sg.meta(L))
+                                             "scade": (min(p["giornata"] + sc.RICEVUTE_GIORNATE, sg.scadenza(L))
                                                        if f.meta and p.get("giornata") is not None
-                                                       and p["giornata"] < sg.meta(L) else None)}
+                                                       and p["giornata"] < sg.scadenza(L) else None)}
                                             for p in f.ricevute],
                                "controproposte": [self.proposta(k, *v) for k, v in f.contro.items()],
                                "fatte": dict(f.proposte), "rifiuti": dict(f.rifiuti), "rialzo": sc.RIALZO,
-                               "stagione": f.meta, "fino_giornata": sg.meta(L) if f.meta else None,
+                               "stagione": f.meta, "fino_giornata": sg.scadenza(L) if f.meta else None,
+                               "dopo_meta": bool(f.meta and sg.scade_dopo(L)),
                                "massimi": {"giocatori": sc.MASSIMO_PER_PARTE, "scelte": sc.MASSIMO_SCELTE}}
         if self.fase in FASI_STAGIONE and st is not None and st.calendario:   # DEC54: svincolati in stagione
             esito["mercato_stagione"] = {"aperto": sg.svincolati_aperti(L),
@@ -1785,16 +1859,28 @@ class Carriera:
         """Dove sta l'utente nei playoff: il play-in da giocare, la sua serie (aperta, o vinta in attesa del turno
         dopo, o persa), l'attesa della fine del play-in per chi è già dentro, o fuori."""
         st = self.lega.stagione
+        liberi = sg.scelta_avversario(self.lega)
+        if liberi:                      # LEG258: tocca all'utente scegliere l'avversario
+            return {"scegli": [vs.avversario_possibile(self, k) for k in liberi]}
         mia = self.serie_utente()
         if mia == "play_in":
             return {"play_in": True}
+        if mia == "torneo":             # LEG261
+            turno, casa, ospite = self.gara_torneo()
+            return {"torneo": {"turno": turno, "in_casa": casa == self.numero, "avversario": None if casa is None else
+                               self.nome(ospite if casa == self.numero else casa)}}
         t = st.tabellone_playoff
         if mia is None and t is not None:
             giocate = [s for turno in t.turni for s in turno if self.numero in (s.alta, s.bassa)]
             mia = giocate[-1] if giocate else None
         if mia is None:
-            attesa = t is None and st.classifica.index(self.numero) < self.formato.dirette
-            return {"attesa": True} if attesa else {"fuori": True}
+            attesa = t is None and sg.ai_playoff_diretta(self.lega, self.numero)
+            scelta = st.torneo.scelte.index(self.numero) + 1 if (
+                st.torneo is not None and self.numero in st.torneo.scelte) else None
+            if attesa:
+                return {"attesa": True}
+            poi = self.lega.regole.lotteria == draft.TORNEO and st.torneo is None and not sg.playoff_finiti(self.lega)
+            return {"fuori": True, **({"scelta_vinta": scelta} if scelta else {}), **({"torneo_poi": True} if poi else {})}
         vinte = mia.vittorie(self.numero)
         return {"turno": mia.turno, "vinte": vinte, "perse": len(mia.gare) - vinte, "finita": mia.vincente is not None,
                 "fuori": mia.vincente not in (None, self.numero),
@@ -1815,6 +1901,12 @@ class Carriera:
         u = self.u
         if g.squadra == self.numero:
             azioni = []
+            if g in u.giovani:   # LEG253
+                if self.fase == "completamento" or (self.fase in FASI_STAGIONE and self.fase != "playoff"):
+                    azioni.append("promuovi")
+                if self.fase == "completamento" or sg.svincolati_aperti(self.lega):
+                    azioni.append("taglia")
+                return azioni
             if self.fase in FASI_STAGIONE:
                 azioni += ["piano", "togli_piano"] if g.id in u.piani else ["piano"]
             if g.contratto is None:   # scelto nel draft di quest'estate: firma o rinuncia a draft finito (LEG234)
@@ -1833,6 +1925,9 @@ class Carriera:
         # solo gli svincolati: un giovane del prossimo draft non ha un club, ma non si può firmare
         if vs.mercato_aperto(self) and vs.senza_club(self, g) == "svincolato":
             azioni.append("firma_minimo" if self.fase == "completamento" else "offri")
+            x = vs.posto_giovane(self, g)
+            if x is not None and x["motivo"] is None:
+                azioni.append("firma_giovane")
         return azioni
 
     def azioni_tecnico(self, t):
@@ -1896,11 +1991,15 @@ class Carriera:
         fase, stagione, st = self.fase, self.stagione, L.stagione
         prima = self.fotografia()
         conti = (len(st.infortuni), len(st.squalifiche)) if st is not None else (0, 0)
+        posto = self.u.posto_infortunio
         extra = metodo(**argomenti) or {}
+        if self.u.limiti.infortuni and self.u.posto_infortunio and not posto:   # LEG254
+            self.notizia(f"Un infortunio lungo: fino a fine stagione puoi avere {self.u.posti} giocatori in rosa.", "utente")
         nuovi = self.registra_movimenti(prima, fase, stagione)
         if st is not None:
             self.notizie_salute(st, *conti)
         self.notizie_movimenti(nuovi, fase == "svincolati")
+        mg.sistema(L, self.maglie)   # DEC110
         return extra
 
     def fotografia(self):
@@ -1910,7 +2009,7 @@ class Carriera:
 
     def registra_movimenti(self, prima, fase, stagione):
         """I movimenti dell'ultima azione, dal confronto con la fotografia di prima: draft, firma, rinnovo, scambio,
-        taglio, rinuncia, scadenza, ritiro. Restituisce i nuovi."""
+        taglio, rinuncia (LEG234, LEG251), scadenza, ritiro. Restituisce i nuovi."""
         L = self.lega
         nuovi = []
         for gid, (da, k, stipendio, durata, ritirato) in prima.items():
@@ -1926,12 +2025,16 @@ class Carriera:
             elif da is not None and a is not None and da != a and k is not None and nuovo is not k \
                     and fase in FASI_FIRME:   # tagliato da un club e firmato da un altro nella stessa azione
                 nuovi.append((stagione, fase, "taglio", gid, da, None, round(stipendio, 2), k.anni))
-                da, tipo, x = None, "firma", nuovo
+                da, tipo, x = None, "giovane" if nuovo.giovane else "firma", nuovo
             elif da is not None and a is not None and da != a:
                 tipo, x = "espansione" if fase == "espansione" else "scambio", nuovo
+            elif a is not None and nuovo is not None and nuovo.giovane and nuovo is not k:   # LEG253
+                tipo, x = "giovane", nuovo
+            elif da is not None and da == a and k is not None and k.giovane and nuovo is not None and nuovo is not k:
+                tipo, x = "promozione", nuovo
             elif da is None and a is not None:
                 tipo, x = ("draft" if fase in vs.FASI_DRAFT else "firma"), nuovo
-            elif da is not None and a is None and k is None and fase == "firme_draft":   # LEG234
+            elif da is not None and a is None and k is None and L.stagione is not None and gid in L.stagione.rinunce:
                 tipo, x = "rinuncia", None
             elif da is not None and a is None:
                 tipo, x = ("scadenza" if g.ex_squadra == da or (k is not None and k.anni <= 0) else "taglio"), k
@@ -2038,7 +2141,7 @@ class Carriera:
         if st is not None and "cessioni" not in st.__dict__:   # DEC45
             st.cessioni = []
         if st is not None:   # DEC82, DEC83: spogliatoio, promesse e media
-            for nome, vuoto in (("promesse", []), ("conferenze", []), ("storie", []), ("amici", {}), ("attriti", set()),
+            for nome, vuoto in (("avversari", {}), ("promesse", []), ("conferenze", []), ("storie", []), ("amici", {}), ("attriti", set()),
                                 ("presidenza", [])):
                 st.__dict__.setdefault(nome, vuoto)
         if st is not None:   # DEC86, DEC100
@@ -2070,11 +2173,21 @@ class Carriera:
             s.__dict__.setdefault("rotazioni", {})
             s.__dict__.setdefault("contro", {})   # DEC96
             s.__dict__.setdefault("rapporto", pd.RAPPORTO_INIZIO)   # DEC85
+            s.__dict__.setdefault("giovani", [])  # DEC111
+        lg.applica_regole(self.lega)              # DEC111: tetto e limiti dei club con le regole in vigore
         migra_scelte(self.lega)
         if sg.completa_classe(self.lega):   # DEC95: carriere già ferme, o quasi, con la riserva finita
             self.avvisa_leva()
+        for s in self.lega.squadre:   # DEC110: chi è già in rosa riceve adesso il suo numero
+            s.__dict__.setdefault("numeri", {})
+        for g in self.lega.giocatori.values():
+            g.__dict__.setdefault("maglie", {})
+        mg.sistema(self.lega, self.maglie)
 
 
+# LEG256: che cosa riceve chi vince la coppa, a parole
+PREMI_COPPA = {rg.CREDITI: "{} crediti", rg.SCELTA: "una scelta in più a fine primo giro del draft",
+               rg.POSTO: "un posto sicuro ai playoff"}
 PASSI_PRIMA = tuple(x for x in sg.NOMI_PASSI if x not in ("espansione", "riunione"))   # prima di DEC93
 
 
@@ -2201,7 +2314,7 @@ AZIONI = {
     "avvia_draft", "avanza_draft", "scegli_giocatore", "scelta_automatica", "completa_draft", "firma_scelte", "osserva",
     "proteggi", "chiudi_espansione", "estrai_lotteria", "convoca_summer", "gioca_summer", "chiudi_summer", "vota",
     "presenta", "convinci", "chiudi_riunione", "mandato", "gioca", "gioca_final_eight", "continua_meta",
-    "gioca_playoff", "priorita",
+    "gioca_playoff", "scegli_avversario", "priorita", "firma_giovane", "promuovi",
     "scegli_rotazione", "togli_rotazione", "scegli_schemi", "studia_schema", "scegli_gerarchie", "piano_avversario",
     "scegli_situazioni", "discorso", "prometti", "conferenza", "rispondi", "scegli_intensita", "assegna_piano",
     "togli_piano", "piani_automatici", "continua", "nuovo_club",

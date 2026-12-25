@@ -35,9 +35,11 @@ import formazione as fm
 import giocatori as gm
 import intesa as it
 import inventati as inv
+import maglie as mg
 import mercato as mc
 import partita as pt
 import presidente as pd
+import regolamento as rg
 import riunioni as ru
 import salute as sl
 import scambi as sc
@@ -79,7 +81,7 @@ RAPPORTO_RUMORE = 0.25        # errore della lettura (in percentile) con analisi
 COMPETIZIONI = {"regular": sg.REGULAR, "final_eight": sg.FINAL_EIGHT, "play_in": sg.PLAY_IN, "playoff": sg.PLAYOFF}
 ORDINI = ("stima", "eta", "pubblico", "nome", "stipendio")
 ORDINI_LEADER = ("media", "totale")   # DEC109
-TIPI_MOVIMENTO = ("draft", "firma", "rinnovo", "scambio", "espansione", "taglio", "rinuncia", "scadenza",
+TIPI_MOVIMENTO = ("draft", "firma", "rinnovo", "scambio", "espansione", "taglio", "rinuncia", "giovane", "promozione", "scadenza",
                   "ritiro")
 FASI_DRAFT = ("draft_iniziale", "draft")
 FASI_INIZIALI = ("tecnico_iniziale", "staff_iniziale", "draft_iniziale")   # prima del draft iniziale: il bacino
@@ -172,6 +174,8 @@ def breve(car, g, stat=None, s=None):
         d.update(stipendio=round(k.stipendio, 2), anni=k.anni, esordiente=k.esordiente)
         if k.variazione and k.anni > 1:   # LEG236: cambia ancora
             d["variazione"] = k.variazione
+        if k.giovane:                     # LEG253: occupa un posto per i giovani
+            d["giovane"] = True
     if g.cessione and g.squadra is not None:   # DEC45: le richieste di cessione si sanno
         d["cessione"] = True
     if g.squadra is not None and g.somma_dal is not None and (da := sg.somma_bloccata(car.lega, g)):
@@ -394,7 +398,7 @@ def svincolato(car, g, valore):
          "stipendio_massimo": piu_alto if math.isfinite(piu_alto) else None,   # LEG180
          "massimo": ct.durata_massima(g.eta_effettiva), "offerta": u.offerte.get(g.id),
          "anni_offerta": u.durate.get(g.id), "bird": mc.bird(g, u), "vincolo": vincolo(car, g),
-         "ex": g.ex_squadra == u.numero}
+         "medio": medio(car), "ex": g.ex_squadra == u.numero}
     if g.ex_squadra == u.numero and um.fedelta(g.umore) != 1.0:   # DEC45, LEG153
         d["scontento"] = "rifiuta" if um.rifiuta(g.umore) else "freddo"
     if car.fase == "svincolati":   # LEG207, LEG208
@@ -503,15 +507,24 @@ def offerte_oggi(car, g):
 
 # ---------------------------------------------------------------- DEC53: rinnovi più chiari
 
+def medio(car):
+    """LEG248: lo stipendio più alto che l'utente può ancora dare con l'eccezione per gli svincolati; None se non c'è."""
+    L, u = car.lega, car.u
+    if u.eccezione_usata or u.mercato_fermo or car.fase in FASI_STAGIONE:
+        return None
+    return ct.medio(L.regole.tetto, L.contesto.tetto, u.monte()) or None
+
+
 def vincolo(car, g):
     """Per rifirmare lo svincolato g (LEG085, contratti.firma_ammessa): «bird» se i diritti Bird gli fanno superare il
-    tetto (NBA leggero), «minimo» se con NBA leggero lo stipendio deve entrare nel tetto o essere il minimo, «tetto» se
-    deve entrare nel tetto (tetti rigidi), «nessuno» senza tetto."""
+    tetto (NBA leggero), «medio» se il club ha ancora l'eccezione per gli svincolati (LEG248), «minimo» se con NBA
+    leggero lo stipendio deve entrare nel tetto o essere il minimo, «tetto» se deve entrare nel tetto (tetti rigidi),
+    «nessuno» senza tetto."""
     modo = car.lega.regole.tetto
     if modo == ct.NESSUNO:
         return "nessuno"
     if modo == ct.NBA:
-        return "bird" if mc.bird(g, car.u) else "minimo"
+        return "bird" if mc.bird(g, car.u) else "medio" if medio(car) else "minimo"
     return "tetto"
 
 
@@ -594,7 +607,7 @@ def firme_draft(car):
                       "contratto": {"stipendio": k.stipendio, "anni": k.anni, "opzione": ct.opzione(k).anni,
                                     "stipendio_opzione": ct.opzione(k).stipendio}})
     tetto = L.contesto.tetto
-    return {"scelte": righe, "rosa": len(u.rosa) - len(righe), "massima": c.ROSA_MASSIMA, "monte": round(u.monte(), 2),
+    return {"scelte": righe, "rosa": len(u.rosa) - len(righe), "massima": u.posti, "monte": round(u.monte(), 2),
             "tetto": round(tetto, 2) if math.isfinite(tetto) else None}
 
 
@@ -846,6 +859,9 @@ def prossima_gara(car):
         s = car.serie_utente()
         if s == "play_in":
             return esito(sg.PLAY_IN)
+        if s == "torneo":
+            turno, casa, ospite = car.gara_torneo()
+            return None if casa is None else esito(sg.TORNEO, ospite if casa == n else casa, turno=turno)
         if s is not None:
             return esito(sg.PLAYOFF, s.bassa if s.alta == n else s.alta, turno=s.turno)
     return None
@@ -1180,6 +1196,33 @@ def intesa(car, g):
 
 # ---------------------------------------------------------------- rosa e schede
 
+def giovane(car, g, stat=None):
+    """LEG253: chi occupa un posto per i giovani, con le partite che può ancora giocare."""
+    d = breve(car, g, stat)
+    st = car.lega.stagione
+    if st is not None and st.calendario:
+        d["restano"] = max(0, sg.partite_giovane(car.lega) - d.get("partite", 0))
+    return d
+
+
+def posto_giovane(car, g):
+    """LEG253: il posto per i giovani per uno svincolato: quanto costa, quante partite può giocare e, se non si può,
+    perché. None se la lega non ha questi posti o se ha più di 23 anni."""
+    L, u = car.lega, car.u
+    if not u.limiti.due_vie or g.eta > mc.ETA_GIOVANE or not (car.fase == "completamento" or car.fase in FASI_STAGIONE):
+        return None
+    st, cx = L.stagione, L.contesto
+    return {"paga": mc.paga_giovane(cx.tetto), "motivo": mc.problema_giovane(g, u, cx.riferimento, cx.tetto),
+            "partite": sg.partite_giovane(L) if st.calendario else None}
+
+
+def costo_taglio(u, g):
+    """LEG089, LEG251: quanto resta nel monte del club se taglia il giocatore: questa stagione, in tutto e per quante
+    stagioni."""
+    pesi = cb.pesa_tagliato(u, g)
+    return {"subito": round(sum(pesi[:1]), 2), "totale": round(sum(pesi), 2), "stagioni": len(pesi),
+            "pieno": u.limiti.tagli_pieni}
+
 def rosa(car, club=None):
     """Rosa di un club (dell'utente se manca): tecnico, staff, formazione prevista per ogni livello di importanza
     della partita (DEC74), conteggi per ruolo, giocatori e
@@ -1194,9 +1237,10 @@ def rosa(car, club=None):
     esito = {"club": car.club(s), "utente": s.numero == car.numero, "tecnico": tecnico_breve(s.tecnico),
              "staff": {r: persona(p) for r, p in s.staff.items()}, "monte": round(s.monte(), 2), "tetto": tetto(L),
              "ruoli": {r: s.conta(r) for r in c.RUOLI}, "minimi": dict(c.MINIMI), "massimi": dict(c.MASSIMI),
-             "rosa_minima": c.ROSA_MINIMA, "rosa_massima": c.ROSA_MASSIMA, 
+             "rosa_minima": c.ROSA_MINIMA, "rosa_massima": s.posti,
              "formazioni": {k: formazione(car, s, k) for k in tt.IMPORTANZE},
-             "giocatori": giocatori,
+             "giocatori": giocatori, "giovani": [giovane(car, g, stat) for g in s.giovani],
+             "posti_giovani": s.limiti.due_vie,
              "scelte": scelte_club(car, s),
              "progetto": None if s.utente else sc.progetto(sg.quadro_lettura(L), s)}   # DEC80
     if st is not None and st.record:
@@ -1235,6 +1279,10 @@ def scheda(car, id):
               "andamento": andamento_giocatore(car, g), "palmares": palmares_giocatore(car, g.id)})
     if mio:
         d["umore_dettaglio"] = umore_giocatore(g)
+        if g in u.rosa and g.contratto is not None:
+            d["taglio"] = costo_taglio(u, g)
+        elif g in u.giovani:
+            d["restano"] = giovane(car, g, statistiche(car)).get("restano")
     if L.regole.motore and not g.ritirato:
         d["personalita"] = personalita(car, g)
     hall = next((x for x in car.hall if x[0] == g.id), None)   # DEC43
@@ -1243,6 +1291,7 @@ def scheda(car, id):
     maglie = [car.nome(k) for k, voci in car.maglie.items() if any(x[0] == g.id for x in voci)]
     if maglie:
         d["maglie"] = maglie
+    d["canotta"] = canotta(car, g)
     if not g.ritirato:
         d["futuro"] = futuro(car, g, valore)
         p = potenziale(car, g, errore)
@@ -1257,6 +1306,7 @@ def scheda(car, id):
         d["tendenze"] = {k: round(v) for k, v in g.tendenze_attuali().items()}
     if d["senza_club"] == "svincolato" and mercato_aperto(car):
         d["svincolato"] = svincolato(car, g, valore)
+        d["posto_giovane"] = posto_giovane(car, g)
         if car.fase == "svincolati":   # DEC68: d'estate, le offerte che avrebbe oggi
             d["offerte_oggi"] = offerte_oggi(car, g)
     if car.fase in FASI_DRAFT:
@@ -1265,6 +1315,12 @@ def scheda(car, id):
             d["draft"] = {"motivo": draft.perche_no(dr, u, g)}
     d["azioni"] = car.azioni_giocatore(g)
     return d
+
+
+def canotta(car, g):
+    """DEC110, LEG245: la canotta della scheda: numero, cognome, club (None: canotta neutra) e se è quella di oggi."""
+    numero, n, oggi = mg.canotta(car.lega, g)
+    return {"numero": n, "cognome": asg.cognome(g.nome), "club": club(car, numero), "oggi": oggi}
 
 
 def contratto_giocatore(car, g):
@@ -1395,11 +1451,11 @@ def personalita(car, g):
     d = {"carattere": nome, "testo": testo, "leader": s is not None and s.leader == g.id}
     if s is car.u:
         amici, attriti = sp.rapporti(L.seme, [x.id for x in s.rosa], L.intesa.coppie)
-        for chiave, ids in (("amici", amici[g.id]), ("attriti", attriti[g.id])):
+        for chiave, ids in (("amici", amici.get(g.id, ())), ("attriti", attriti.get(g.id, ()))):   # LEG253: i giovani no
             d[chiave] = [{"id": i, "nome": L.giocatori[i].nome} for i in sorted(ids)]
         d["promesse"] = [promessa(car, p) for p in st.promesse if p.id == g.id] if st is not None else []
         d["promettere"] = ([[t, sp.PROMESSE[t], minuti_promessi(car, g) if t == sp.MINUTI else None]
-                            for t in sg.promesse_possibili(L, s, g)] if car.fase in FASI_PROMESSE else [])
+                            for t in sg.promesse_possibili(L, s, g)] if car.fase in FASI_PROMESSE and g not in s.giovani else [])
     return d
 
 
@@ -1658,13 +1714,14 @@ def classifica(car):
     """Classifica della regular season (provvisoria durante la stagione, con gli spareggi alla fine): vinte, perse,
     percentuale, distacco, striscia, ultime 10; i risultati dell'ultima giornata, con quello dell'utente in cima; le
     zone dei playoff (le prime 6) e del play-in (fino alla decima; 2 e 6 sotto le 16 squadre, DEC35; con i playoff
-    scelti a inizio carriera, DEC51, le loro; senza play-in le due coincidono)."""
+    scelti a inizio carriera, DEC51, le loro; senza play-in le due coincidono). Con le conference (LEG259) le zone sono di
+    ognuna, e «gruppi» dice chi sta a Est e chi a Ovest."""
     L = car.lega
     st = L.stagione
     f = sg.formato(L)
     zone = {"playoff": f.dirette, "play_in": f.play_in}
     if st is None:
-        return {"righe": [], "giornata": 0, "giornate": 0, "finale": False, "ultima": [], "zone": zone}
+        return {"righe": [], "giornata": 0, "giornate": 0, "finale": False, "ultima": [], "zone": zone, "gruppi": []}
     numeri = [s.numero for s in L.squadre]
     finale = bool(st.classifica)
     ordine = list(st.classifica) if finale else sorted(numeri, key=lambda k: (st.provvisoria.get(k, len(numeri)), k))
@@ -1696,7 +1753,9 @@ def classifica(car):
     ultima = [risultato(car, r) for r in st.risultati if r.giornata == giornata]
     ultima.sort(key=lambda x: car.numero not in (x["casa"]["numero"], x["ospite"]["numero"]))
     return {"righe": righe, "giornata": giornata, "giornate": len(st.calendario), "finale": finale,
-            "meta": sg.meta(L), "ultima": ultima, "zone": zone}
+            "meta": sg.meta(L), "ultima": ultima, "zone": zone,
+            "gruppi": [{"nome": nome, "club": g} for nome, g in zip((cal.EST, cal.OVEST), f.gruppi(ordine))]
+            if f.conference else []}
 
 
 def risultato(car, r, chiave=None):
@@ -1725,7 +1784,7 @@ def calendario(car):
         fine = sg.meta(L) if andata else len(st.calendario)
         if st.giornata < fine:
             simula = {"da": st.giornata + 1, "a": fine, "data": gare[fine - 1]["data"],
-                      "ferma": "coppa" if andata else "playoff"}
+                      "ferma": "playoff" if not andata else "coppa" if L.regole.coppa else "meta"}
     return {"gare": gare, "giornata": st.giornata, "meta": sg.meta(L), "altre": gare_dopo(car),
             "eventi": eventi_calendario(car), "simula": simula}
 
@@ -1775,7 +1834,7 @@ def gare_dopo(car):
         esito.append(d)
 
     t = st.tabellone_final_eight
-    if t is None and st.classifica_meta:
+    if t is None and st.classifica_meta and car.lega.regole.coppa:
         t = cal.apri_final_eight(st.classifica_meta)   # lettura: non lo salva (il primo turno si sa già)
     if t is not None:
         for i, turno in enumerate(t.turni, start=1):
@@ -1792,7 +1851,7 @@ def gare_dopo(car):
     for k, s in enumerate(p.gare if p is not None else [], start=1):
         if n in (s.alta, s.bassa) and s.gare:
             r = s.gare[0]
-            voce("play_in", s.turno, cal.data_play_in(k), r.casa, r.ospite, False, r, f"i{k}-{s.alta}-{s.bassa}")
+            voce("play_in", s.turno, cal.data_play_in(k, p.f.quanti), r.casa, r.ospite, False, r, f"i{k}-{s.alta}-{s.bassa}")
     t = st.tabellone_playoff
     if t is not None:
         for i, turno in enumerate(t.turni, start=1):
@@ -1807,6 +1866,17 @@ def gare_dopo(car):
                     j = len(s.gare) + 1
                     casa, ospite = (s.alta, s.bassa) if cal.CAMPO_SERIE[j - 1] else (s.bassa, s.alta)
                     voce("playoff", f"{s.turno}, gara {j}", cal.data_playoff(i, j), casa, ospite, False)
+    t = st.torneo
+    if t is not None:                   # LEG261: un turno per ogni giornata dei playoff
+        for i, turno in enumerate(t.turni, start=1):
+            for s in turno:
+                if n in (s.alta, s.bassa):
+                    r = s.gare[0]
+                    voce("torneo", s.turno, cal.data_playoff(1, i), r.casa, r.ospite, False, r,
+                         f"t{i}-{r.casa}-{r.ospite}")
+        for turno, casa, ospite in t.prossime:
+            if n in (casa, ospite):
+                voce("torneo", turno, cal.data_playoff(1, len(t.turni) + 1), casa, ospite, False)
     return esito
 
 
@@ -1815,7 +1885,8 @@ def eventi_calendario(car):
     (tutte le gare possibili)."""
     f = sg.formato(car.lega)
     eventi = [{"data": cal.data_coppa(i, len(f.turni_coppa)).isoformat(), "tipo": "coppa",
-               "testo": f"{f.coppa}: {nome}"} for i, nome in enumerate(f.turni_coppa, start=1)]
+               "testo": f"{f.coppa}: {nome}"} for i, nome in enumerate(f.turni_coppa, start=1)
+              if car.lega.regole.coppa]
     if car.lega.regole.motore:
         a = car.lega.stagione.all_star
         giocato = {"chiave": CHIAVE_ALL_STAR} if a is not None and a.gara is not None else {}
@@ -1824,7 +1895,7 @@ def eventi_calendario(car):
                for k in ((1, 3) if f.con_play_in else ())]
     eventi += [{"data": cal.data_playoff(i, j).isoformat(), "tipo": "playoff",
                 "testo": f"{cal.PLAYOFF_NOME}: {nome}, gara {j}"}
-               for i, nome in enumerate(f.turni, start=1) for j in range(1, len(cal.CAMPO_SERIE) + 1)]
+               for i, nome in enumerate(f.turni, start=1) for j in range(1, 2 * f.vittorie[i - 1])]
     return eventi
 
 
@@ -1877,6 +1948,8 @@ def final_eight(car):
     """Tabellone della Final Eight (o Four): qualificate, turni con i risultati, vincitrice e MVP."""
     st = car.lega.stagione
     f = sg.formato(car.lega)
+    if not car.lega.regole.coppa and not (st is not None and st.final_eight):   # LEG256: la lega l'ha tolta
+        return {"attiva": False, "nome": f.coppa, "abolita": True}
     if st is None or not st.classifica_meta:
         return {"attiva": False, "nome": f.coppa}
     t = st.tabellone_final_eight or cal.apri_final_eight(st.classifica_meta)   # lettura: non lo salva
@@ -1910,16 +1983,58 @@ def playoff(car):
                 righe.append(vista_serie(car, s, chiave, [f"{chiave}-{i}" for i in range(1, len(s.gare) + 1)]))
             turni.append(righe)
     f = sg.formato(car.lega)
-    # le teste di serie, con None per i posti che il play-in non ha ancora dato
-    teste = list(st.classifica[:f.dirette])
-    if f.con_play_in:
-        teste += [p.settima, p.ottava] if p is not None else [None, None]
-    primi = [[(k, teste[k - 1]) for k in coppia] for coppia in f.accoppiamenti]
-    return {"attivo": True, "teste": [club(car, k) for k in st.classifica[:f.play_in]],
+    # le teste di serie, con None per i posti che il play-in non ha ancora dato; con le conference (LEG259) prima quelle
+    # dell'Est e poi quelle dell'Ovest
+    ordine = p.ordine if p is not None else sg.ordine_playoff(car.lega)
+    teste = cal.teste_di_serie(ordine, *((p.settima, p.ottava) if p is not None else (None, None)), f)
+    primi = []
+    for gruppo in teste:
+        for a, b in f.accoppiamenti:
+            alta, bassa = gruppo[a - 1], gruppo[b - 1]
+            if f.scelta:                # LEG258: di fronte c'è chi ha scelto, se si sa già
+                bassa = st.avversari.get(alta) if t is not None else None
+                b = gruppo.index(bassa) + 1 if bassa is not None else None
+            primi.append([(a, alta), (b, bassa)])
+    gruppi = f.gruppi(ordine)
+    return {"attivo": True, "teste": [club(car, k) for g in gruppi for k in g[:f.play_in]],
+            "gruppi": [{"nome": nome, "teste": [club(car, k) for k in g[:f.play_in]]}
+                       for nome, g in zip((cal.EST, cal.OVEST), gruppi)] if f.conference else [],
+            "vittorie": list(f.vittorie), "scelta": f.scelta,
+            "scegli": [avversario_possibile(car, k) for k in sg.scelta_avversario(car.lega)],
+            "torneo": torneo(car),
             "bracket": bracket(car, f.turni, t.turni if t is not None else [], primi, "p"),
             "squadre": f.squadre_playoff, "dirette": f.dirette, "con_play_in": f.con_play_in,
             "play_in": play_in, "nomi": list(f.turni), "turni": turni, "campione": club(car, st.campione),
             "mvp_finali": giocatore_premio(car, st.premi.get("mvp_finali") if st.premi else None)}
+
+
+def avversario_possibile(car, k):
+    """LEG258: un avversario che l'utente può scegliere: club, posto in classifica, vinte e perse, e le vittorie tue contro
+    di lui in regular season."""
+    st, n = car.lega.stagione, car.numero
+    vinte = st.record[k][0]
+    contro = [r.vincente == n for r in st.risultati if {r.casa, r.ospite} == {n, k}]
+    return {"club": club(car, k), "posizione": st.classifica.index(k) + 1, "vinte": vinte,
+            "perse": sg.giocate(car.lega, k) - vinte, "contro": [sum(contro), len(contro) - sum(contro)]}
+
+
+NOME_TORNEO = "Torneo per la prima scelta"
+
+
+def torneo(car):
+    """LEG261: il torneo per la prima scelta: i turni giocati, il prossimo, chi passa il turno e, alla fine, i club con le
+    prime scelte. None se la lega non l'ha votato o se i playoff non sono cominciati."""
+    st = car.lega.stagione
+    t = st.torneo if st is not None else None
+    if t is None:
+        return None
+    turni = []
+    for i, turno in enumerate(t.turni, start=1):
+        turni.append([vista_serie(car, s, f"t{i}-{s.alta}-{s.bassa}", [f"t{i}-{s.alta}-{s.bassa}"]) for s in turno])
+    return {"nome": NOME_TORNEO, "squadre": [club(car, k) for k in t.ordine], "turni": turni, "finito": t.finito,
+            "prossime": [{"turno": nome, "casa": club(car, a), "ospite": club(car, b),
+                          "utente": car.numero in (a, b)} for nome, a, b in t.prossime],
+            "riposano": [club(car, k) for k in t.riposano], "scelte": [club(car, k) for k in t.scelte]}
 
 
 def serie(car, chiave):
@@ -2031,7 +2146,8 @@ def all_star_breve(car):
             "capitani": [next(x for x in tutti if x["id"] == i) for i in capitani]}
 
 
-def titolo_gara(chiave, f):
+def titolo_gara(chiave, f, t=None):
+    """Il titolo di una gara dalla sua chiave; t: il torneo per la prima scelta, se c'è."""
     if chiave == CHIAVE_ALL_STAR:
         return "All-Star Game"
     testa = chiave.split("-")
@@ -2040,6 +2156,10 @@ def titolo_gara(chiave, f):
         return f"Giornata {k}"
     if chiave.startswith("f"):
         return f"{f.coppa} · {f.turni_coppa[k - 1]}"
+    if chiave.startswith("t"):
+        a, b = int(testa[1]), int(testa[2])
+        nome = next((s.turno for s in (t.turni[k - 1] if t is not None else ()) if {s.alta, s.bassa} == {a, b}), "")
+        return f"{NOME_TORNEO} · {nome}" if nome else NOME_TORNEO
     if chiave.startswith("i"):
         return f"{cal.PLAYIN_NOME} · {f.turni_play_in[k - 1]}"
     return f"{cal.PLAYOFF_NOME} · {f.turni[k - 1]} · gara {testa[3]}"
@@ -2090,7 +2210,7 @@ def partita(car, chiave):
     periodi = [60 * c.MINUTI_QUARTO * (i + 1) for i in range(c.QUARTI)]
     for _ in range(d["supplementari"]):
         periodi.append(periodi[-1] + 60 * c.MINUTI_SUPPLEMENTARE)
-    titolo = (titolo_gara(chiave, sg.formato(L)) if estiva is None
+    titolo = (titolo_gara(chiave, sg.formato(L), L.stagione.torneo) if estiva is None
               else f"Summer League · {nome_turno_summer(estiva['turno'], estiva['giornata'])}")
     return {"chiave": chiave, "titolo": titolo, "competizione": d.get("competizione", sm.SUMMER),
             "periodi": periodi,
@@ -2155,7 +2275,7 @@ def leader(car, statistica="punti", competizione="regular", ordine="media"):
             tutti = sorted((t for t in tutti if t[2] > 0), key=lambda t: (-t[2], -t[0], t[1]))
         else:
             tutti = sorted((t for t in tutti if t[3]["partite"]
-                            >= sts.QUOTA_PREMI * stat.squadre[t[3]["squadra"]]["giocate"]), key=lambda t: (-t[0], t[1]))
+                            >= sg.quota_premi(car.lega) * stat.squadre[t[3]["squadra"]]["giocate"]), key=lambda t: (-t[0], t[1]))
         righe = [riga(gid, v, round(totale)) for v, gid, totale, _ in tutti[:LEADER]]
     return {"statistica": statistica, "tipo": tipo, "competizione": competizione, "ordine": ordine, "righe": righe}
 
@@ -2388,7 +2508,8 @@ def albo_club(car):
     titoli, coppe, migliori = {}, {}, {}
     for voce in car.storia:
         titoli[voce["campione"]] = titoli.get(voce["campione"], 0) + 1
-        coppe[voce["final_eight"]] = coppe.get(voce["final_eight"], 0) + 1
+        if voce["final_eight"]:         # LEG256: può non esserci
+            coppe[voce["final_eight"]] = coppe.get(voce["final_eight"], 0) + 1
         for k, vinte, giocate in voce.get("classifica") or ():
             if giocate and (k not in migliori or vinte / giocate > migliori[k]["vinte"] / migliori[k]["giocate"]):
                 migliori[k] = {"stagione": voce["stagione"], "vinte": vinte, "giocate": giocate}
@@ -2427,7 +2548,10 @@ def maglie(car, chi):
                 "punti": round(t["punti"] / max(1, t["partite"]), 1)}
     candidati = [gid for gid, righe in car.carriere.items() if gid not in gia and albo.puo_avere_la_maglia(
         righe, car.numero, bool(car.lega.giocatori.get(gid) and car.lega.giocatori[gid].ritirato))]
-    return {"ritirate": [{**riga(gid), "quando": stagione} for gid, stagione in fatte],
+    def numero_(gid):                     # LEG245: il numero che portava qui
+        g = car.lega.giocatori.get(gid)
+        return mg.nel_club(g, car.numero, car.lega.dati.maglie, car.lega.seme) if g is not None else ""
+    return {"ritirate": [{**riga(gid), "quando": stagione, "numero": numero_(gid)} for gid, stagione in fatte],
             "candidati": sorted((riga(gid) for gid in candidati), key=lambda r: (-r["stagioni"], -r["punti"], r["id"]))}
 
 
@@ -2819,8 +2943,8 @@ def stipendi(car, club=None):
     totali = []
     for j in range(colonne):
         monte = sum(r["celle"][j]["s"] for r in righe if r["celle"][j] and r["celle"][j]["k"] == "c")
-        if j == 0 and morto_qui:
-            monte += s.morto
+        pesano = (s.morto, *s.morti) if morto_qui else s.morti     # LEG251: con i tagli cari anche le stagioni dopo
+        monte += pesano[j] if j < len(pesano) else 0.0
         totali.append({
             "stagione": prima + j, "monte": round(monte, 2),
             "giocatori": sum(1 for r in righe if r["celle"][j] and r["celle"][j]["k"] == "c"),
@@ -2831,7 +2955,7 @@ def stipendi(car, club=None):
                            2)})
     return {"club": car.club(s), "utente": s is car.u, "stagioni": [prima + j for j in range(colonne)],
             "in_corso": not estate, "giocatori": righe, "tecnico_e_staff": persone, "totali": totali,
-            "morto": round(s.morto, 2) if morto_qui else 0.0, "tetto": tetto(L), "soglia_tassa": soglia(L),
+            "morto": round(s.morto, 2) if morto_qui else round(sum(s.morti[:1]), 2), "tetto": tetto(L), "soglia_tassa": soglia(L),
             "modo": modo}
 
 
@@ -2945,9 +3069,9 @@ def lotteria(car):
     ordine = list(st.classifica) or sorted(numeri, key=lambda k: (st.provvisoria.get(k, len(numeri)), k))
     definitiva = bool(st.playoff)
     ai_playoff = ({s.alta for s in st.playoff[0]} | {s.bassa for s in st.playoff[0]} if definitiva
-                  else set(ordine[:sg.formato(L).qualificate]))
+                  else {k for g in sg.formato(L).gruppi(ordine) for k in g[:sg.formato(L).per_gruppo]})
     # LEG165: la 3-2-1 guarda anche il play-in (finché non si gioca, perde la peggio piazzata tra le prime due)
-    perdente = st.play_in[0].perdente if definitiva and st.play_in else None
+    perdente = cal.perdenti_play_in(st.play_in, sg.formato(L)) if definitiva else None
     lot = draft.in_lotteria(modo, ordine, ai_playoff, sg.formato(L), perdente)
     partecipanti, pesi = lot.partecipanti, lot.pesi
     riservate = {}
@@ -2977,6 +3101,7 @@ def lotteria(car):
             "partecipanti": [partecipante(i, k, w) for i, (k, w) in enumerate(zip(partecipanti, pesi))],
             "estratte": [club(car, k) for k in st.estratte],
             "ordine": [club(car, k) for k in st.ordine_draft],
+            "torneo": torneo(car) if modo == draft.TORNEO else None,
             # le squadre nuove scelgono per quinte (LEG220): le ultime della lotteria slittano di tanti posti
             "rivelazione": rivelazione(car, len(partecipanti) + len(sg.nuove_in_lega(L))) if fatta else []}
 
@@ -3013,9 +3138,9 @@ def da_presentare(car, r, decido=False):
             conviene, non_conviene = ru.ragioni(p)
             opzioni.append({"titolo": ru.titolo(p), "dopo": ru.testo_valore(tema, x, r.squadre), "conviene": conviene,
                             "non_conviene": non_conviene, "quando": ru.quando(p)})
-        esito.append({"tema": tema, "nome": ru.NOMI[tema], "oggi": ru.testo_valore(tema, prima[tema], r.squadre),
-                      "opzioni": opzioni})
-    return esito
+        esito.append({"tema": tema, "nome": ru.NOMI[tema], "gruppo": rg.GRUPPI[ru.GRUPPO[tema]],
+                      "oggi": ru.testo_valore(tema, prima[tema], r.squadre), "opzioni": opzioni})
+    return sorted(esito, key=lambda x: list(rg.GRUPPI.values()).index(x["gruppo"]))
 
 
 def colloqui(car, tema):
@@ -3049,6 +3174,15 @@ def regole_oggi(car):
     r, cx, n = L.regole, L.contesto, len(L.squadre)
     dopo = dataclasses.replace(r, **cx.riforme) if cx.riforme else r
 
+    def in_piu(k):
+        """LEG246: una regola in più, se oggi ha senso."""
+        x = rg.REGOLE[k]
+        prima, poi = getattr(r, x.campo), getattr(dopo, x.campo)
+        if not ru.ha_senso(k, dopo, n) and prima == poi:
+            return []
+        return [{"tema": k, "nome": x.nome, "gruppo": rg.GRUPPI[x.gruppo], "oggi": x.testo(prima),
+                 "dopo": x.testo(poi) if poi != prima else None}]
+
     def valori(x):
         f = cal.formato(n, x.playoff, x.play_in)
         return {ru.LOTTERIA: ru.testo_valore(ru.LOTTERIA, x.lotteria, n),
@@ -3064,8 +3198,12 @@ def regole_oggi(car):
                   "dopo": sale if con_tetto and cx.aumento else None})
     righe.append({"tema": ru.CONTI, "nome": ru.NOMI[ru.CONTI], "oggi": ru.testo_valore(ru.CONTI, r.conti, n),
                   "dopo": ru.testo_valore(ru.CONTI, dopo.conti, n) if dopo.conti != r.conti else None})
-    return righe + [{"tema": ru.ESPANSIONE, "nome": "Squadre", "oggi": f"{n} squadre",
-                     "dopo": f"{n + cx.nuove_squadre} squadre" if cx.nuove_squadre else None}]
+    righe.append({"tema": ru.ESPANSIONE, "nome": "Squadre", "oggi": f"{n} squadre",
+                  "dopo": f"{n + cx.nuove_squadre} squadre" if cx.nuove_squadre else None})
+    for x in righe:
+        x["gruppo"] = rg.GRUPPI[ru.GRUPPO[x["tema"]]]
+    righe += [x for k in rg.REGOLE for x in in_piu(k)]
+    return sorted(righe, key=lambda x: list(rg.GRUPPI.values()).index(x["gruppo"]))
 
 
 def riunioni(car):

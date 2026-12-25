@@ -1,10 +1,12 @@
 """Club della lega: rosa, tecnico, direttore, scelte del draft, rotazione e forza; come il club valuta un giocatore
 (SPECIFICA, sezione 4, «Lega, rose e calendario» e «Scelta del computer»)."""
+import itertools
 import re
 from dataclasses import dataclass, field
 
 import conoscenza as cn
 import costanti as c
+import regolamento as rg
 import tecnici as tc
 
 # LEG023: bonus per ruoli e posizioni scoperti nella valutazione del club
@@ -119,6 +121,16 @@ def leggi_scelta(testo):
     return None
 
 
+@dataclass(frozen=True)
+class Limiti:
+    """LEG246: le regole votabili su rose e tagli, uguali per tutti i club."""
+    rosa: int = c.ROSA_MASSIMA      # giocatori in rosa al massimo
+    due_vie: int = 0                # posti in più per i giovani (LEG253)
+    infortuni: bool = False         # un posto in più a chi ha un infortunato lungo (LEG254)
+    tagli_pieni: bool = False       # chi si taglia pesa per intero, per tutte le stagioni che gli restano (LEG251)
+    protetti: int = rg.PROTETTI               # quanti se ne proteggono nel draft di espansione (LEG218)
+
+
 @dataclass(eq=False)   # un club è uguale solo a sé stesso
 class Squadra:
     numero: int
@@ -160,11 +172,33 @@ class Squadra:
     conti: tuple = ()                            # i bilanci delle stagioni chiuse, dal più vecchio (LEG240)
     budget: float | None = None                  # il monte più alto per non finire in rosso (LEG243); None = non ancora
     punito: bool = False                         # ha chiuso l'ultima stagione in rosso, con il blocco del mercato (LEG242)
+    numeri: dict = field(default_factory=dict)   # id → numero di maglia di chi è in rosa (LEG245)
+    limiti: Limiti = Limiti()                    # le regole di oggi su rose e tagli (LEG246)
+    morti: tuple = ()                            # quanto peseranno i tagliati nelle prossime stagioni (LEG251)
+    eccezione_usata: bool = False                # l'eccezione per uno svincolato di quest'estate (LEG248)
+    posto_infortunio: bool = False               # il posto in più di questa stagione (LEG254)
+    giovani: list = field(default_factory=list)  # chi occupa i posti per i giovani (LEG253)
 
     @property
     def mercato_fermo(self):
         """LEG242: mercato bloccato, finché la cassa non torna sopra zero."""
         return self.punito and self.cassa < 0
+
+    @property
+    def posti(self):
+        """Quanti giocatori può avere in rosa oggi: 15, o quelli votati dalla lega (LEG246), e uno in più per un infortunato
+        lungo (LEG254)."""
+        return self.limiti.rosa + (self.limiti.infortuni and self.posto_infortunio)
+
+    @property
+    def tutti(self):
+        """La rosa e chi occupa i posti per i giovani (LEG253)."""
+        return self.rosa + self.giovani
+
+    @property
+    def obiettivo_rosa(self):
+        """LEG003, LEG026: il computer completa la rosa lasciando un posto libero; l'utente solo fino a 12."""
+        return c.ROSA_MINIMA if self.utente else self.limiti.rosa - (c.ROSA_MASSIMA - c.ROSA_COMPUTER)
 
     def conta(self, ruolo):
         return sum(1 for g in self.rosa if g.ruolo == ruolo)
@@ -193,16 +227,45 @@ class Squadra:
         return self.forza() + tc.effetto(self.tecnico)
 
     def monte(self):
-        """LEG085: monte ingaggi: stipendi della rosa più metà degli stipendi dei tagliati nella stagione."""
+        """LEG085: monte ingaggi: stipendi della rosa più quello che pesa dei tagliati (LEG089, LEG251)."""
         return sum(g.contratto.stipendio for g in self.rosa if g.contratto is not None) + self.morto
 
 
+def pesa_tagliato(s, g):
+    """LEG089, LEG251: quanto resta nel monte del club se taglia g, stagione per stagione: metà dello stipendio di questa, o
+    tutto e per tutte quelle che gli restano se la lega ha votato i tagli cari."""
+    k = g.contratto
+    if k is None:
+        return ()
+    if not s.limiti.tagli_pieni:
+        return (k.stipendio / 2,)
+    return tuple(k.fra(i) for i in range(max(1, k.anni)))
+
+
+def risparmio(s, g):
+    """Quanto si libera nel monte di quest'anno tagliando g."""
+    return g.contratto.stipendio - pesa_tagliato(s, g)[0]
+
+
+def costo_taglio(s, g):
+    """LEG251: quello che un taglio costa in tutto."""
+    return sum(pesa_tagliato(s, g))
+
+
+def taglio_caro(s, g):
+    """LEG251: con i tagli cari un club del computer non taglia, se può, chi ha ancora più stagioni di contratto."""
+    k = g.contratto
+    return s.limiti.tagli_pieni and k is not None and k.anni > 1 and not k.minimo
+
+
 def taglia(s, g):
-    """LEG089: il giocatore diventa svincolato; metà dello stipendio resta nel monte del club per la stagione. Il
-    piano di allenamento si libera."""
+    """LEG089: il giocatore diventa svincolato; metà dello stipendio resta nel monte del club per la stagione (o tutto, per
+    tutte quelle che gli restano: LEG251). Il piano di allenamento si libera."""
     s.rosa.remove(g)
-    if g.contratto is not None:
-        s.morto += g.contratto.stipendio / 2
+    pesi = pesa_tagliato(s, g)
+    s.morto += sum(pesi[:1])
+    if len(pesi) > 1:
+        s.morti = tuple(round(a + b, 2) for a, b in itertools.zip_longest(s.morti, pesi[1:], fillvalue=0.0))
     g.squadra, g.contratto, g.ex_squadra = None, None, None
     s.piani.pop(g.id, None)
     return g

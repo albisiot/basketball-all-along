@@ -12,6 +12,18 @@ CITTA = (
     "San Diego", "San Francisco", "San Jose", "Savannah", "Seattle", "Spokane", "St. Louis", "Tampa", "Toronto",
     "Tucson", "Tulsa", "Vancouver", "Washington", "Wichita", "Winnipeg",
 )
+# LEG259: longitudine ovest di ogni città, in gradi: dice chi sta a Est e chi a Ovest
+LONGITUDINE = dict(zip(CITTA, (
+    107, 150, 84, 98, 77, 87, 116, 71, 74, 79,
+    114, 80, 81, 88, 85, 82, 83, 97, 105,
+    94, 83, 114, 106, 120, 64, 73, 158, 95,
+    86, 82, 95, 115, 92, 118, 86, 90,
+    80, 88, 93, 74, 87, 90, 74, 74, 76,
+    122, 98, 96, 81, 76, 75, 112, 80, 123,
+    71, 71, 79, 120, 77, 78, 121, 112, 99,
+    117, 122, 122, 81, 122, 117, 90, 82, 79,
+    111, 96, 123, 77, 97, 97,
+)))
 # soprannome → i due colori dello stemma. Nessuno è di una squadra NBA di oggi e le prime tre lettere sono tutte diverse:
 # sono la sigla del club
 COLORI = {
@@ -62,6 +74,25 @@ def soprannome(nome):
     parole = nome.split()
     ultima = parole[-1].casefold() if parole else ""
     return next((x for x in SOPRANNOMI if x.casefold() == ultima), None)
+
+
+def longitudine(nome):
+    """La longitudine della città con cui comincia un nome, o None se non è una di quelle del gioco."""
+    x = nome.casefold()
+    return next((v for k, v in LONGITUDINE.items() if x == k.casefold() or x.startswith(k.casefold() + " ")), None)
+
+
+def a_est(nomi):
+    """LEG259: chi sta nella conference dell'Est, dai nomi {numero: nome}: metà dei club, i più a est secondo la città
+    (con un numero dispari l'Est ne ha uno in più). Chi ha una città che il gioco non conosce va dove c'è posto."""
+    posti = (len(nomi) + 1) // 2
+    note = {k: longitudine(n) for k, n in nomi.items()}
+    citta = sorted((k for k in nomi if note[k] is not None), key=lambda k: (note[k], k))
+    altri = [k for k in sorted(nomi) if note[k] is None]
+    meta = (len(citta) + 1) // 2
+    est = citta[:meta]
+    est += altri[:posti - len(est)]
+    return tuple(sorted(est[:posti]))
 
 
 def somiglia(nome, altri):

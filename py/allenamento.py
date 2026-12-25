@@ -184,7 +184,7 @@ def fine_stagione(squadre, registro, giornate, tecnici, per_id, pesi):
     fattori, eventi, club = {}, [], {}
     for s in squadre:
         cr, de = tecnici[s.numero]
-        for g in s.rosa:
+        for g in s.tutti:
             fattori[g.id] = [cr, de]
             club[g.id] = s.numero
     for (gid, k), peso in sorted(registro.items()):

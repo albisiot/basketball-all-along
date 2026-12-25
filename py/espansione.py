@@ -1,7 +1,8 @@
 """Dopo la fase 13: le squadre nuove e il draft di espansione (DEC94; LEG217-LEG220), l'estate dopo il voto della lega
 (riunioni.py), quando i contratti scaduti sono già usciti e prima del draft annuale.
 
-- Protetti (LEG218): ogni club ne protegge 8 tra chi ha un contratto; almeno uno resta scoperto.
+- Protetti (LEG218): ogni club ne protegge 8 (o quanti ha votato la lega) tra chi ha un contratto; almeno uno resta
+  scoperto.
 - Scelte (LEG218): le squadre nuove scelgono a turno tra gli scoperti, al massimo 9 a testa, uno per club, dentro il
   tetto; i contratti passano come sono.
 - Crediti (LEG219): ogni club riceve una quota per ogni squadra nuova, e di più se perde un giocatore.
@@ -17,9 +18,10 @@ import club
 import contratti as ct
 import draft
 import mercato as mc
+import regolamento as rg
 import umore as um
 
-PROTETTI = 8                       # LEG218
+PROTETTI = rg.PROTETTI             # LEG218; LEG246: la lega può votarne altri
 SCELTE_MASSIME = 9                 # il resto viene da draft annuale e mercato: con 12 la rosa era già piena
 PESO_CONTRATTO = 0.3               # quanto conta un contratto caro o a buon mercato, in punti di valore...
 CONTRATTO_MASSIMO = 10.0           # ...su al massimo tanti punti di differenza dal mercato
@@ -40,8 +42,8 @@ class Espansione:
 
 
 def quanti_protetti(s):
-    """LEG218: 8, ma almeno uno resta sempre scoperto."""
-    return max(0, min(PROTETTI, len(s.rosa) - 1))
+    """LEG218: 8, o quelli votati dalla lega (LEG246), ma almeno uno resta sempre scoperto."""
+    return max(0, min(s.limiti.protetti, len(s.rosa) - 1))
 
 
 def affare(g, rif, valore_tetto):
