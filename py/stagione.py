@@ -15,6 +15,7 @@ rinnovi e offerte: le funzioni dell'utente stanno nelle sezioni di ogni sistema.
 Le funzioni che riassumono la stagione (riassunto) non applicano regole. In una carriera con l'utente ogni gara lascia
 il suo dettaglio per l'app (registra_gara, DEC32); la simulazione senza utente non ne tiene.
 """
+import collections
 import dataclasses
 import math
 import random
@@ -26,6 +27,7 @@ import all_star as asg
 import summer as sm
 import allenamento as al
 import calendario as cal
+import bilancio as bl
 import cassa as cs
 import club
 import conoscenza as cn
@@ -41,6 +43,7 @@ import intesa as it
 import lega as lg
 import mercato as mc
 import nomi
+import nomi_club as nc
 import partita as pt
 import presidente as pd
 import riunioni as ru
@@ -1474,6 +1477,8 @@ def offri(lega, s, gid, stipendio, anni=None, variazione=0.0):
     if not 1 <= anni <= massimo:
         raise ValueError(f"alla sua età il contratto dura da 1 a {massimo} stagioni")
     variazione = mc.controlla_variazione(g, s, stipendio, anni, variazione, lega.contesto.tetto)
+    if s.mercato_fermo and stipendio > ct.minimo(lega.contesto.tetto) + 1e-9:   # LEG242
+        raise ValueError("Hai i conti in rosso e il mercato bloccato: puoi offrire solo il minimo")
     s.offerte[gid] = round(stipendio, 2)
     s.durate[gid] = anni
     s.forme[gid] = variazione
@@ -1848,7 +1853,7 @@ def rispondi(lega, s, risposta):
         raise ValueError("Questa risposta ora non si può dare")
     fiducia, quale = s.direttore.fiducia, carattere_presidente(lega, s)
     prova = lambda voce, p: sp.impronta(lega.seme, voce, st.numero, r.da, r.posto) < p    # noqa: E731
-    crediti = round(pd.CREDITI_OFFERTI * cs.VOLTE.get(lega.regole.tetto, 1.0), 2)
+    crediti = round(pd.CREDITI_OFFERTI * lega.regole.cassa.entrata / cs.ENTRATA, 2)
     if r.da == pd.TECNICO:
         if risposta == "porta":
             r.parere = prova("appoggio", pd.p_appoggio(r.tipo, fiducia, quale))
@@ -1977,10 +1982,10 @@ def prendi_tecnico(lega, s, tid, anni=None):
     t = tecnico_libero(lega, tid)
     vecchio = s.tecnico
     k = in_corso(vecchio)
-    controlla_cassa(s, k, vecchio.nome if vecchio is not None else "", tc.stipendio(t, lega.contesto.media_tecnici))
+    controlla_cassa(s, k, vecchio.nome if vecchio is not None else "", tc.stipendio(t, lega.contesto.media_tecnici, lega.regole.cassa))
     if vecchio is not None:
         tc.libera(s, esonero=k is not None)
-    tc.firma(s, t, lega.contesto.media_tecnici, anni)
+    tc.firma(s, t, lega.contesto.media_tecnici, lega.regole.cassa, anni)
     cambia_rapporto(lega, s)
     if lega.stagione is not None:
         estate = lega.contesto.passo > NOMI_PASSI.index("playoff")
@@ -2004,10 +2009,10 @@ def prendi_staff(lega, s, pid, anni=None):
     p = persona_libera(lega, pid)
     attuale = s.staff.get(p.ruolo)
     k = in_corso(attuale)
-    controlla_cassa(s, k, attuale.nome if attuale is not None else "", sf.stipendio(p))
+    controlla_cassa(s, k, attuale.nome if attuale is not None else "", sf.stipendio(p, lega.regole.cassa))
     if k is not None:
         cs.esci(s, k, f"Uscita anticipata di {attuale.nome}")
-    sf.prendi(s, p, anni)
+    sf.prendi(s, p, lega.regole.cassa, anni)
     return p
 
 
@@ -2020,14 +2025,15 @@ def rinnova_scaduto(lega, s, chi, anni=None):
         raise ValueError("Il contratto non è scaduto")
     if chi == "tecnico" and rifiuta_rinnovo(s):
         raise ValueError(f"{x.nome} non vuole rinnovare: il rapporto con te si è rotto")
-    stipendio = tc.stipendio(x, lega.contesto.media_tecnici) if chi == "tecnico" else sf.stipendio(x)
+    par = lega.regole.cassa
+    stipendio = tc.stipendio(x, lega.contesto.media_tecnici, par) if chi == "tecnico" else sf.stipendio(x, par)
     if not cs.accessibile(s, stipendio):
         raise ValueError(f"Cassa insufficiente: il rinnovo costa {cifra(cs.costo_firma(s, stipendio))} crediti, "
                          f"disponibili {cifra(cs.disponibile(s))}")
     if chi == "tecnico":
         x.contratto = ct.firma_tecnico(stipendio, anni)
     else:
-        sf.prendi(s, x, anni)
+        sf.prendi(s, x, par, anni)
     return x
 
 
@@ -2109,7 +2115,8 @@ def inizio(lega):
         if dovuta > 0:
             st.tasse[s.numero] = (dovuta, mancano)
         if mancano > 0:
-            dr.premia(s.direttore, -ct.MALUS_TASSA * mancano)
+            dr.premia(s.direttore, -ct.MALUS_TASSA * mancano / lega.regole.cassa.livello)
+        s.monte_inizio, s.monte_fine = s.monte(), None   # LEG240
     leva = lg.rifornisci(lega)               # LEG221: prima che la riserva finisca
     if leva:
         st.conteggi["leva"] = leva
@@ -2238,7 +2245,7 @@ def meta_stagione(lega):
     for posizione, k in enumerate(st.classifica_meta, start=1):
         s = lega.per_numero[k]
         if (not s.utente and s.tecnico is not None and dr.cambia_tecnico_meta(s.direttore, posizione)
-                and tc.puo_esonerare(s, lega.tecnici, media)):
+                and tc.puo_esonerare(s, lega.tecnici, media, lega.regole.cassa)):
             tc.libera(s, esonero=True)
             tc.assumi([s], lega.tecnici, lega.rnd, lega.regole.cassa, media)
             cambiate.append(k)
@@ -2328,6 +2335,9 @@ def salute_e_premi(lega):
         for serie in turno:
             dr.premia(lega.per_numero[serie.vincente].direttore, dr.PREMIO_SERIE)
     dr.premia(lega.per_numero[st.campione].direttore, dr.PREMIO_TITOLO)
+    for s in lega.squadre:   # LEG239, LEG240: i conti si fanno con la rosa che ha finito la stagione
+        s.monte_fine = s.monte()
+    st.annate = annate(lega)
     if lega.regole.motore:
         st.premi = sts.premi(st.statistiche[REGULAR], lega.giocatori, st.matricole, st.valutazioni_prima)
         st.premi["mvp_final_eight"] = sts.mvp_squadra(st.statistiche[FINAL_EIGHT], finale.vincente)
@@ -2406,10 +2416,149 @@ def invecchiamento(lega):
     lega.liberi = [g for g in lega.liberi if not g.ritirato]
 
 
+def stelle(lega, s):
+    """LEG239: gli stipendi di mercato delle prime stelle del club, al livello della prima stagione."""
+    migliori = sorted((g.valore for g in s.rosa), reverse=True)[:bl.STELLE]
+    return sum(ct.stipendio_mercato(v, lega.contesto.riferimento) for v in migliori)
+
+
+def annate(lega, prudenza=0):
+    """LEG239: numero → la stagione di ogni club che la gioca, per i suoi guadagni, fin qui. prudenza: partite in parità
+    da aggiungere ai risultati di una stagione in corso."""
+    st = lega.stagione
+    giocate = collections.Counter(k for r in st.risultati for k in (r.casa, r.ospite))
+    turni, casa = collections.Counter(), collections.Counter()
+    for turno in st.playoff:
+        for x in turno:
+            turni.update((x.alta, x.bassa))
+            casa.update(r.casa for r in x.gare)
+    esito = {}
+    for k, (vinte, _) in st.record.items():
+        s, gare = lega.per_numero[k], giocate[k] + prudenza
+        esito[k] = bl.Annata((vinte + prudenza / 2) / gare if gare else 0.5, s.tifo, stelle(lega, s), casa[k], turni[k],
+                             st.campione == k)
+    return esito
+
+
+def conti_stagione(lega, stagioni):
+    """LEG239, LEG240: numero → le voci del bilancio della stagione, prima di tecnico, staff, tassa e scambi, che la
+    cassa paga durante l'anno. stagioni: numero → bilancio.Annata dei club che la giocano."""
+    par = lega.regole.cassa
+    incassi, monti = {}, {}
+    for k, a in stagioni.items():
+        s = lega.per_numero[k]
+        inizio_ = s.monte() if s.monte_inizio is None else s.monte_inizio
+        monti[k] = (inizio_ + (s.monte() if s.monte_fine is None else s.monte_fine)) / 2
+        incassi[k] = bl.incassi(a, par.livello)
+    tv = bl.diritti_tv(list(incassi.values()), list(monti.values()), par.entrata, par.livello)
+    return {k: {**incassi[k], "tv": tv, "stipendi": monti[k], "palazzetto": par.livello * bl.PALAZZETTO}
+            for k in stagioni}
+
+
+GUADAGNI = ("tv", "biglietti", "sponsor", "maglie", "playoff")
+VOCI_CASSA = ("staff", "tassa", "altro")
+
+
+def voci_cassa(s):
+    """LEG240: quello che la cassa del club ha già mosso nella stagione: tecnico e staff, tassa, il resto (crediti degli
+    scambi, uscite anticipate, quote delle espansioni, premi del presidente)."""
+    esito = dict.fromkeys(VOCI_CASSA, 0.0)
+    for voce, importo in s.movimenti:
+        if voce in (cs.SALDO, cs.INTERESSI, cs.ENTRATA_INIZIALE):
+            continue
+        dove = {cs.STIPENDI: "staff", cs.TASSA: "tassa"}.get(voce, "staff" if voce.startswith("Metà stipendio") else "altro")
+        esito[dove] += importo
+    return esito
+
+
+def saldo(voci):
+    """Guadagni meno stipendi dei giocatori e palazzetto."""
+    return sum(voci[k] for k in GUADAGNI) - voci["stipendi"] - voci["palazzetto"]
+
+
+def chiudi_bilanci(lega):
+    """LEG239-LEG243: la chiusura della stagione: saldo in cassa, interessi e fiducia di chi è in rosso, tifosi, budget."""
+    st, regole = lega.stagione, lega.regole
+    par = regole.cassa
+    finite = getattr(st, "annate", None) or annate(lega)
+    voci = conti_stagione(lega, finite)
+    for k, v in voci.items():
+        s = lega.per_numero[k]
+        gia = voci_cassa(s)
+        fuori = cs.chiudi(s, saldo(v), par)
+        dovuti = round(bl.interessi(s.cassa), 2)
+        if dovuti:
+            cs.muovi(s, -dovuti, cs.INTERESSI)
+        s.punito = s.cassa < 0 and regole.conti != bl.LEGGERE
+        if s.cassa < 0:
+            dr.premia(s.direttore, -bl.sfiducia(s.cassa, par.livello))
+        conto = {**v, **gia, "interessi": -dovuti, "proprieta": -fuori}
+        s.conti = (*s.conti, {"stagione": st.numero, "cassa": s.cassa, "tifo": round(s.tifo), "livello": par.livello,
+                              **{x: round(y, 2) for x, y in conto.items()}})[-CONTI_TENUTI:]
+        s.tifo = bl.nuovo_tifo(finite[k])
+        s.budget = budget(lega, s, finite[k], v["tv"], 1 + ct.AUMENTO)
+    st.conteggi["in_rosso"] = sum(s.cassa < 0 for s in lega.squadre)
+
+
+CONTI_TENUTI = 10   # bilanci che ogni club ricorda
+
+
+def prossima_annata(lega, s, a):
+    """LEG243: che cosa aspettarsi dopo la stagione a: risultati a metà strada tra quelli e la parità, i tifosi e le
+    stelle di oggi."""
+    peso = bl.PESO_RISULTATI
+    vittorie, gare = (a.vittorie, a.playoff_casa) if a is not None else (0.5, 0)
+    return bl.Annata(0.5 + peso * (vittorie - 0.5), s.tifo, stelle(lega, s), round(peso * gare))
+
+
+def budget(lega, s, a, tv, volte=1.0):
+    """LEG243: il monte ingaggi più alto per non chiudere in rosso la prossima stagione. volte: di quanto salgono i
+    prezzi."""
+    par = lega.regole.cassa
+    margine = (tv + sum(bl.incassi(prossima_annata(lega, s, a), par.livello).values()) - par.livello * bl.PALAZZETTO
+               - cs.stipendi_annui(s))
+    return round(bl.budget(s.cassa, volte * margine, volte * ct.soglia_tassa(lega.regole.tetto, lega.contesto.tetto),
+                           ct.TASSA), 2)
+
+
+def previsione(lega, s):
+    """LEG240: il bilancio atteso del club s: quello della stagione aperta, con i risultati fin qui, o d'estate quello
+    della prossima con la rosa di oggi. Restituisce le voci (le spese già mosse dalla cassa hanno il segno meno), la cassa
+    attesa alla chiusura e quanti stipendi si possono ancora aggiungere senza chiudere in rosso; None prima che la lega
+    cominci. È una lettura: non cambia niente."""
+    st, par, modo = lega.stagione, lega.regole.cassa, lega.regole.tetto
+    if st is None:
+        return None
+    aperta = s.numero in st.record and not (s.conti and s.conti[-1]["stagione"] == st.numero)
+    if aperta:
+        v = {**conti_stagione(lega, annate(lega, bl.GARE_PRUDENZA))[s.numero], **voci_cassa(s)}
+        da_pagare, peso = cs.impegni(s), 0.5   # uno stipendio aggiunto adesso pesa per metà: conta la media con l'inizio
+    else:
+        ultimo = s.conti[-1] if s.conti else None
+        a = prossima_annata(lega, s, getattr(st, "annate", {}).get(s.numero))
+        if ultimo is None:   # una squadra appena entrata: i diritti TV sono quelli degli altri
+            ultimo = next((x.conti[-1] for x in lega.squadre if x.conti), None)
+        tv = ultimo["tv"] * par.livello / ultimo["livello"] if ultimo is not None else par.entrata
+        tassa = round(ct.tassa(modo, lega.contesto.tetto, s.monte()), 2)
+        v = {**bl.incassi(a, par.livello), "tv": tv, "stipendi": s.monte(), "palazzetto": par.livello * bl.PALAZZETTO,
+             "staff": -cs.impegni(s), "tassa": -tassa, "altro": 0.0}
+        da_pagare, peso = cs.impegni(s) + tassa, 1.0
+    attesa = s.cassa - da_pagare + saldo(v)
+    if aperta:
+        v["staff"] -= da_pagare
+        spazio = attesa / peso
+    else:   # oltre la soglia ogni unità di stipendio costa anche la tassa
+        soglia, monte = ct.soglia_tassa(modo, lega.contesto.tetto), s.monte()
+        limite = monte + attesa + tassa
+        spazio = (limite if limite <= soglia else soglia + (limite - soglia) / (1 + ct.TASSA)) - monte
+    return {**{k: round(x, 2) for k, x in v.items()}, "aperta": aperta, "attesa": round(min(attesa, max(par.massimo, s.cassa)), 2),
+            "spazio": round(spazio, 2)}
+
+
 def cassa(lega):
-    """12. Entrata della cassa fino al massimo, stagione nuova da pagare (LEG090); contratti di tecnici e staff con una
-    stagione in meno."""
-    cs.entrata(lega.squadre, lega.regole.cassa)
+    """12. Bilancio della stagione (LEG239-LEG243), stagione nuova da pagare (LEG090); contratti di tecnici e staff con
+    una stagione in meno."""
+    chiudi_bilanci(lega)
     tc.passa_stagione(lega.squadre)
     sf.passa_stagione(lega.squadre)
 
@@ -2424,7 +2573,7 @@ def tecnici(lega):
     tc.ingressi(lega.tecnici, lega.rnd)
     classifica = [lega.per_numero[k] for k in st.classifica]
     media, par = lega.contesto.media_tecnici, lega.regole.cassa
-    esoneri, cambiati, lasciato = tc.giudizi(classifica, lega.tecnici, lega.regole.livello, lega.rnd, media,
+    esoneri, cambiati, lasciato = tc.giudizi(classifica, lega.tecnici, lega.regole.livello, lega.rnd, media, par,
                                              lega.regole.esonero)
     if lasciato is not None:
         lascia_utente(lasciato)
@@ -2453,6 +2602,7 @@ def contratti(lega):
     Ogni passo estivo che sposta giocatori riallinea l'intesa alle rose (LEG062)."""
     st, cx, modo = lega.stagione, lega.contesto, lega.regole.tetto
     cx.tetto, cx.aumento = prossimo_tetto(lega), 0.0
+    lega.regole = dataclasses.replace(lega.regole, soldi=ct.livello(cx.tetto))   # DEC107
     cx.riferimento = mc.riferimento(lega.squadre)
     st.conteggi["monte_finito"] = statistics.fmean(s.monte() for s in lega.squadre)
     q = clima_rinnovi(lega)
@@ -2477,8 +2627,7 @@ def apri_espansione(lega):
     st, cx, par = lega.stagione, lega.contesto, lega.regole.cassa
     if st.espansione is None and cx.nuove_squadre:
         rnd = caso_estate(lega, "espansione")
-        nomi_club = es.nomi_liberi(lega.squadre)
-        rnd.shuffle(nomi_club)
+        nomi_club = nc.componi(rnd, cx.nuove_squadre, [s.nome for s in lega.squadre])   # LEG238
         primo = max(s.numero for s in lega.squadre) + 1
         nuove = [club.Squadra(numero=primo + i, nome=nomi_club[i], direttore=dr.nuovo(rnd, lega.regole.livello))
                  for i in range(cx.nuove_squadre)]
@@ -2542,6 +2691,7 @@ def apri_draft(lega):
         o = draft.ordine_annuale(classifica, ai_playoff, lega.regole.lotteria, lega.rnd, formato(lega), perdente,
                                  precedenti)
         primo, secondo, base = (es.in_ordine(x, nuove_in_lega(lega)) for x in (o.primo, o.secondo, o.base))
+        primo = penalizza(lega, primo)
         giri = [primo, secondo][:lega.regole.giri_annuali]
         st.ordine_draft = [s.numero for s in primo]
         st.ordine_base = [s.numero for s in base]
@@ -2550,6 +2700,20 @@ def apri_draft(lega):
         possessori, st.esiti_scelte = draft.risolvi_scelte(lega.squadre, st.anno_draft, *giri)
         st.draft = draft.apri_annuale(giri, possessori, st.classe)
     return st.draft
+
+
+def penalizza(lega, primo):
+    """LEG242: con le penalità severe la prima scelta di chi ha chiuso in rosso va in fondo al giro, se è ancora sua e
+    non è impegnata in uno scambio. Restituisce il giro nuovo."""
+    anno = draft.prossimo_draft(lega.squadre)
+    if lega.regole.conti != bl.SEVERE:
+        return primo
+    ferme = draft.impegnate(lega.squadre)
+    sue = {s.numero for s in lega.squadre for x in s.scelte
+           if x.semplice and x.chiave == (s.numero, 1, anno) and x.chiave not in ferme}
+    giu = [s for s in primo if s.punito and s.numero in sue]
+    lega.stagione.retrocesse = [s.numero for s in giu]
+    return [s for s in primo if s not in giu] + giu
 
 
 def scelta_draft(lega, gid=None):
@@ -2768,21 +2932,22 @@ def riunione_aperta(lega):
     return r
 
 
-def presentabili(lega):
-    """LEG230: tema → i valori che l'utente può proporre quest'estate; nessuno se ha già presentato la sua."""
+def presentabili(lega, decido=False):
+    """LEG230: tema → i valori che l'utente può proporre quest'estate; nessuno se ha già presentato la sua. Con decido
+    (LEG237) sempre, su ogni tema che non è già sul tavolo."""
     r = apri_riunione(lega)
-    if any(p.utente for p in r.proposte):
+    if not decido and any(p.utente for p in r.proposte):
         return {}
-    return ru.presentabili(lega.regole, r.squadre, r.stagione, lega.riunioni, r)
+    return ru.presentabili(lega.regole, r.squadre, r.stagione, lega.riunioni, r, decido)
 
 
-def presenta_proposta(lega, tema, opzione):
+def presenta_proposta(lega, tema, opzione, decido=False):
     """LEG230: la proposta dell'utente (opzione: il posto del valore tra quelli possibili per il tema). Il caso viene dal
-    seme, dal tema e dal valore: riprovare non cambia i voti."""
+    seme, dal tema e dal valore: riprovare non cambia i voti. Con decido (LEG237) se ne aggiungono quante si vuole."""
     r = riunione_aperta(lega)
-    if any(p.utente for p in r.proposte):
+    if not decido and any(p.utente for p in r.proposte):
         raise ValueError("Hai già presentato la tua proposta")
-    valori = presentabili(lega).get(tema, [])
+    valori = presentabili(lega, decido).get(tema, [])
     if isinstance(opzione, bool) or not isinstance(opzione, int) or not 0 <= opzione < len(valori):
         raise ValueError("Questa proposta non si può presentare")
     dopo = valori[opzione]
@@ -2805,9 +2970,10 @@ def convinci_club(lega, tema, numero, verso, voto=False, amici=()):
     return ru.convinci(r, p, numero, verso, caso_estate(lega, f"colloquio|{numero}"), numero in amici, voto)
 
 
-def vota_riunione(lega, voti=None):
+def vota_riunione(lega, voti=None, decido=False):
     """LEG215, LEG216: il voto dell'utente (tema → vero o falso, uno per ogni proposta), poi si contano i voti. Quello
-    che passa vale dalla prossima stagione; squadre nuove e aumento del tetto dalla prossima estate."""
+    che passa vale dalla prossima stagione; squadre nuove e aumento del tetto dalla prossima estate. Con decido (LEG237)
+    il voto dell'utente è la decisione, e i voti promessi non lo legano."""
     st, cx, u = lega.stagione, lega.contesto, lega.utente
     r = riunione_aperta(lega)
     if u is not None:
@@ -2815,13 +2981,13 @@ def vota_riunione(lega, voti=None):
         if set(voti) != {p.tema for p in r.proposte} or not all(isinstance(x, bool) for x in voti.values()):
             raise ValueError("Devi votare sì o no a ogni proposta")
         for tema, voto in r.impegni.items():   # LEG230, LEG231
-            if voti[tema] is not voto:
+            if voti[tema] is not voto and not decido:
                 raise ValueError(f"Su «{ru.titolo(r.su(tema))}» devi votare {'sì' if voto else 'no'}: "
                                  + ("è la tua proposta" if r.su(tema).utente else "l'hai promesso"))
         for p in r.proposte:
             p.voti[u.numero] = voti[p.tema]
     for p in r.proposte:
-        if ru.conta(p, r.squadre):
+        if ru.decidi(p, voti[p.tema]) if decido and u is not None else ru.conta(p, r.squadre):
             cx.riforme.update(ru.riforma(p))
             cx.aumento = max(cx.aumento, ru.aumento(p), key=abs)
             if p.tema == ru.ESPANSIONE:
@@ -2889,7 +3055,7 @@ def risposte_mercato(lega, m):
         vicino = altre[0]["squadra"].numero if altre and altre[0]["utilita"] >= soglia and not basta else None
         risposte[gid] = {"giorno": m.giorno, "vicino": vicino, "chiede": chiede,
                          "ostacolo": ostacolo, "basta": basta, "troppo": chiede is not None
-                         and mc.ostacolo_offerta(g, u, chiede, modo, cx.tetto) == "tetto"}
+                         and mc.ostacolo_offerta(g, u, chiede, modo, cx.tetto) in ("tetto", "conti")}
     return risposte
 
 

@@ -176,7 +176,7 @@ body:not(:has(#schede:not([hidden]))) main { padding-bottom: 28px; }
 .cifre { display: grid; grid-template-columns: repeat(auto-fit, minmax(72px, 1fr)); gap: 8px; margin: 10px 0; }
 .cifra { background: var(--carta2); border-radius: var(--raggio-piccolo); padding: 8px; text-align: center; min-width: 0; }
 .cifra b { display: block; font-size: 17px; font-weight: 700; }
-.cifra span { display: block; font-size: 11px; color: var(--tenue); }
+.cifra > span { display: block; font-size: 11px; color: var(--tenue); }
 /* DEC66: le cifre della stagione in cima alla scheda del giocatore, tre per riga */
 .cifre.tre { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .carta.in-alto h3 { margin: 0; }
@@ -305,7 +305,7 @@ button.voce {
 .con-bottoni .voce { padding-bottom: 2px; }
 .etichette { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .etichetta {
-  font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 999px;
+  display: inline-block; font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 999px;
   background: var(--carta2); color: var(--tenue); border: 1px solid var(--bordo);
 }
 .etichetta.rossa { background: #fdecec; color: #b91c1c; border-color: #f5c2c2; }
@@ -623,7 +623,7 @@ button.voce[disabled] { opacity: 0.5; cursor: default; }
 .con-bottoni > .scadenza { margin: 0 0 6px; }
 
 /* classifica, calendario, statistiche */
-.classifica .club-riga span { max-width: 112px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.classifica .club-riga > span:last-child { max-width: 118px; white-space: normal; line-height: 1.15; text-align: left; }
 .classifica .club-riga .num { min-width: 18px; text-align: right; }
 .classifica td, .classifica th { white-space: nowrap; }
 .classifica tr.z-playoff td:first-child { box-shadow: inset 3px 0 0 var(--verde); }
@@ -787,6 +787,8 @@ button.gg { cursor: pointer; }
 .st-nome { display: flex; align-items: center; gap: 6px; font-weight: 600; font-size: 13px; line-height: 1.2; }
 .st-nome .pos { width: 26px; height: 22px; font-size: 10px; }
 .st-nome span:last-child { overflow-wrap: anywhere; }
+.conti-club .st-nome span:last-child { overflow-wrap: normal; }
+.tabella.conti-club td, .tabella.conti-club th { padding-left: 2px; padding-right: 2px; }
 .st {
   display: inline-block; min-width: 42px; padding: 3px 4px; border-radius: 6px; font-size: 12px; font-weight: 700;
   font-variant-numeric: tabular-nums; background: var(--accento-tenue); color: var(--testo); border: 1px solid var(--accento-tenue);
@@ -805,3 +807,13 @@ button.gg { cursor: pointer; }
 .st-sopra { color: #92400e; }
 .st-tassa { color: var(--rosso); }
 .chips + p { margin-top: 8px; }
+
+/* DEC107: il bilancio */
+.tabella.conti td, .tabella.conti th { padding: 5px 0; }
+.tabella.conti td:last-child, .tabella.conti th:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+.conti-testa th { padding-top: 10px !important; color: var(--testo); }
+.conti-saldo th { border-top: 2px solid var(--bordo-forte); color: var(--testo); font-size: 14px; }
+.conto-chiuso { border-top: 1px solid var(--bordo); padding: 8px 0; }
+.conto-chiuso summary { cursor: pointer; font-size: 14px; font-weight: 600; line-height: 1.5; }
+.penalita { margin: 8px 0 0; padding-left: 18px; font-size: 14px; line-height: 1.45; }
+.penalita li + li { margin-top: 6px; }

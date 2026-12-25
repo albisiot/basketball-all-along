@@ -67,6 +67,7 @@ TURNI_TETTO = 50            # LEG180: ricalcoli del tetto iniziale (ne bastano p
 ETA_SALE = 26               # fino a qui lo stipendio sale ogni stagione
 ETA_SCENDE = 30             # da qui scende; in mezzo sale solo se il club resta con poco spazio
 SPAZIO_STRETTO = 0.05       # «poco»: meno di questa quota del tetto
+QUOTA_CREDITI = 0.5    # LEG243: metà dei crediti che entrano con uno scambio allargano il budget, come la cassa
 EPS = 1e-9
 
 
@@ -229,12 +230,16 @@ def nei_piani(g, s):
 def regge_tassa(s, modo, valore_tetto, prima, dopo, crediti=0.0):
     """LEG086: un club del computer passa da un monte «prima» a «dopo» solo se la tassa non sale o se la cassa la
     copre in questa stagione e nella prossima: tassa ≤ disponibile e 2·tassa ≤ disponibile + entrata − stipendi di
-    tecnico e staff (i contratti durano più di una stagione). crediti: quanti ne entrano (o escono) con l'operazione."""
+    tecnico e staff (i contratti durano più di una stagione). crediti: quanti ne entrano (o escono) con l'operazione.
+    LEG243: un aumento più alto dello stipendio minimo deve anche stare nel budget del club."""
+    if (s.budget is not None and dopo - prima > ct.minimo(valore_tetto) + EPS
+            and dopo > s.budget + QUOTA_CREDITI * crediti + EPS):
+        return False
     tassa = ct.tassa(modo, valore_tetto, dopo)
     if tassa <= ct.tassa(modo, valore_tetto, prima) + EPS:
         return True
     disponibile = cs.disponibile(s) + crediti
-    margine = cs.parametri(modo).entrata - cs.stipendi_annui(s)
+    margine = cs.parametri(modo, ct.livello(valore_tetto)).entrata - cs.stipendi_annui(s)
     return tassa <= disponibile + EPS and 2 * tassa <= disponibile + margine + EPS
 
 
@@ -657,7 +662,7 @@ def offerta_computer(stato, g, rich, modo, valore_tetto, tagli):
         if taglio is None:
             return None
         monte -= taglio.contratto.stipendio / 2
-    spazio, ecc = valore_tetto - monte, None
+    spazio, ecc = min(valore_tetto, math.inf if s.budget is None else s.budget) - monte, None   # LEG243
     if rich <= spazio + EPS:
         offerta = offerta_con_spazio(rich, spazio, massimo, basso)
     elif modo == ct.NBA:
@@ -678,16 +683,21 @@ def offerta_computer(stato, g, rich, modo, valore_tetto, tagli):
         else:
             return None
     offerta = max(basso, round(offerta, 2))
+    if s.mercato_fermo and offerta > basso + EPS:   # LEG242
+        ecc, offerta = ct.AL_MINIMO if modo == ct.NBA else None, basso
     if not regge_tassa(s, modo, valore_tetto, monte, monte + offerta):
         return None
     return offerta, titolare, margine, taglio, ecc
 
 
 def ostacolo_offerta(g, s, offerta, modo, valore_tetto):
-    """Che cosa impedisce adesso all'offerta dell'utente di valere: «rosa» piena, «tetto» o None."""
+    """Che cosa impedisce adesso all'offerta dell'utente di valere: «rosa» piena, «conti» in rosso con il mercato
+    bloccato (LEG242), «tetto» o None."""
     if len(s.rosa) >= c.ROSA_MASSIMA:
         return "rosa"
     offerta = min(offerta, ct.massimo(g.eta, valore_tetto))   # LEG180: vale anche per le offerte già salvate
+    if s.mercato_fermo and offerta > ct.minimo(valore_tetto) + EPS:
+        return "conti"
     return None if ct.firma_ammessa(modo, valore_tetto, s.monte(), offerta, eccezione(g, s)) else "tetto"
 
 
@@ -919,6 +929,7 @@ def pareggia(g, offerte, scelta, modo, valore_tetto):
         return None
     monte = s.monte() - (sua.taglio.contratto.stipendio / 2 if sua.taglio is not None else 0.0)
     if not (ct.firma_ammessa(modo, valore_tetto, monte, scelta.stipendio, sua.eccezione)
+            and not (s.mercato_fermo and scelta.stipendio > ct.minimo(valore_tetto) + EPS)
             and regge_tassa(s, modo, valore_tetto, monte, monte + scelta.stipendio)):
         return None
     return sua._replace(stipendio=scelta.stipendio)
@@ -1010,6 +1021,8 @@ def firma_in_stagione(g, s, stipendio, anni, modo, valore_tetto, rif, rifiuti, v
     if len(s.rosa) >= c.ROSA_MASSIMA:
         raise ValueError(f"La rosa è già di {c.ROSA_MASSIMA} giocatori: taglia qualcuno per fargli posto")
     ecc = eccezione(g, s)
+    if s.mercato_fermo and stipendio > ct.minimo(valore_tetto) + EPS:
+        raise ValueError("Hai i conti in rosso e il mercato bloccato: puoi offrire solo il minimo")
     if not ct.firma_ammessa(modo, valore_tetto, s.monte(), stipendio, ecc):
         raise ValueError("Lo stipendio non entra nelle regole del tetto ingaggi" +
                          (": sopra il tetto puoi offrire solo il minimo" if modo == ct.NBA and ecc is None else ""))

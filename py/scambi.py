@@ -662,6 +662,8 @@ def ostacoli(q, a, b, cede_a, cede_b, nome=None):
     if problemi:
         return problemi
     for s, cede, riceve in ((a, cede_a, cede_b), (b, cede_b, cede_a)):
+        if s.mercato_fermo and stipendi(riceve) > stipendi(cede) + EPS:   # LEG242
+            problemi.append(f"{nome(s)} ha i conti in rosso: non può prendere più stipendi di quanti ne cede")
         if not ct.scambio_ammesso(q.modo, q.tetto, s.monte(), stipendi(cede), stipendi(riceve)):
             problemi.append(f"{nome(s)} non rispetta le regole del tetto ingaggi")
         else:
@@ -870,8 +872,8 @@ def pareggia(q, s, o, cede, riceve, valori):
     se una rosa supererebbe i 15, quel club dà anche il suo meno prezioso. Se l'offerta va già bene resta com'è."""
     def ammessi(a, b):
         ca, cb = stipendi(a), stipendi(b)
-        return (ct.scambio_ammesso(q.modo, q.tetto, monte_s, ca, cb),
-                ct.scambio_ammesso(q.modo, q.tetto, monte_o, cb, ca))
+        return (ct.scambio_ammesso(q.modo, q.tetto, monte_s, ca, cb) and not (s.mercato_fermo and cb > ca + EPS),
+                ct.scambio_ammesso(q.modo, q.tetto, monte_o, cb, ca) and not (o.mercato_fermo and ca > cb + EPS))
 
     def altri_di(x, presi):
         return sorted((g for g in x.rosa if g.contratto is not None and g not in presi),

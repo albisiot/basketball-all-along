@@ -77,14 +77,6 @@ SQUADRE_BASE = 24
 SQUADRE_MINIME = 10
 SQUADRE_MASSIME = 30
 SQUADRE_ESPANSIONE = 40
-NOMI_CLUB = (
-    "Albatros", "Aquiloni", "Bisonti", "Bufali", "Castori", "Comete", "Condor", "Corsari", "Delfini", "Draghi",
-    "Falchi", "Fenici", "Folgori", "Gabbiani", "Giaguari", "Grifoni", "Lampi", "Leoni Marini", "Lupi", "Mustang",
-    "Narvali", "Orsi", "Pellicani", "Pirati", "Puma", "Razzi", "Squali", "Stambecchi", "Tifoni", "Vichinghi",
-    # solo per le squadre nuove (DEC101): all'inizio della carriera si usano i primi 30
-    "Camosci", "Centauri", "Cicloni", "Cobra", "Ghepardi", "Linci", "Lontre", "Meteore", "Pantere", "Titani",
-)
-assert len(NOMI_CLUB) == SQUADRE_ESPANSIONE
 
 # Rose (LEG002) e obiettivi del computer (LEG003)
 ROSA_MINIMA = 12

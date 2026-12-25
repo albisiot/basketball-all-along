@@ -215,11 +215,10 @@ def soglia_tassa(modo, valore_tetto):
 
 
 def tassa(modo, valore_tetto, monte):
-    """LEG086: crediti di tassa di lusso per una stagione con questo monte. La cassa non cresce con gli stipendi: conta
-    quanto si supera la soglia al livello della prima stagione (LEG235)."""
+    """LEG086: crediti di tassa di lusso per una stagione con questo monte."""
     if modo != NBA:
         return 0.0
-    return TASSA * max(0.0, monte - soglia_tassa(modo, valore_tetto)) / livello(valore_tetto)
+    return TASSA * max(0.0, monte - soglia_tassa(modo, valore_tetto))
 
 
 def firma_ammessa(modo, valore_tetto, monte, stipendio, eccezione=None):

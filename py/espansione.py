@@ -15,7 +15,6 @@ from dataclasses import dataclass, field
 import cassa as cs
 import club
 import contratti as ct
-import costanti as c
 import draft
 import mercato as mc
 import umore as um
@@ -117,12 +116,6 @@ def paga(e, squadre, par):
         persi = sum(1 for _, _, da in e.scelte if da == s.numero)
         e.crediti[s.numero] = round(volte * (QUOTA * len(e.nuove) + COMPENSO * persi), 2)
         cs.muovi(s, e.crediti[s.numero], "Quota delle squadre nuove")
-
-
-def nomi_liberi(squadre):
-    """LEG217: i nomi del gioco che nessun club ha."""
-    usati = {s.nome.casefold() for s in squadre}
-    return [x for x in c.NOMI_CLUB if x.casefold() not in usati]
 
 
 def in_ordine(ordine, nuove):

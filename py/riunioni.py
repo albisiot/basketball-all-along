@@ -8,21 +8,25 @@ proposte per cambiare le regole della carriera: lotteria, incontri, playoff, un 
   squadre nuove entrano l'estate dopo, con il draft di espansione (espansione.py).
 - L'utente (DEC98) può presentare una proposta sua (LEG230) e parlare con qualche club per fargli cambiare voto, anche
   promettendo il suo su un'altra proposta (LEG231).
+- Con «Decido io» (DEC105, LEG237) l'utente passa sopra al voto: ogni proposta è approvata o respinta come dice lui, e può
+  aggiungerne quante ne vuole, con ogni valore possibile.
 
 Il modulo lavora su numeri: i dati dei club li raccoglie stagione.py, che applica anche quello che è stato approvato."""
 import math
 from dataclasses import dataclass, field
 from typing import NamedTuple
 
+import bilancio as bl
 import calendario as cal
 import contratti as ct
 import costanti as c
 import draft
 
 LOTTERIA, INCONTRI, PLAYOFF, AUMENTO, ESPANSIONE = "lotteria", "incontri", "playoff", "aumento", "espansione"
+CONTI = "conti"                        # DEC108: le penalità per chi chiude in rosso
 TETTO = "tetto"                        # fino a DEC102 si votava il margine del tetto: resta nelle riunioni già fatte
 NOMI = {LOTTERIA: "Lotteria del draft", INCONTRI: "Numero di partite", PLAYOFF: "Playoff", TETTO: "Tetto ingaggi",
-        AUMENTO: "Tetto ingaggi", ESPANSIONE: "Espansione"}
+        AUMENTO: "Tetto ingaggi", CONTI: "Conti in rosso", ESPANSIONE: "Espansione"}
 TEMI = tuple(NOMI)
 # LEG214: quante proposte, e quanto spesso torna un tema
 QUANTE = (2, 3)
@@ -44,6 +48,7 @@ PESO_INCONTRI = (1.2, 0.15)            # chi è forte vuole più partite; chi ha
 PESO_PLAYOFF, COSTO_PLAYOFF = 2.0, 0.5   # posti in più: chi ci guadagna poco preferisce lasciare com'è
 SIGMA_POSTO = 0.2                      # quanto può cambiare la classifica da un anno all'altro, in quota della lega
 PESO_TETTO, TETTO_MASSIMO = 2.5, 0.8
+PESO_CONTI, CONTI_MASSIMO = 2.5, 0.8   # LEG244: chi ha poco in cassa vuole regole leggere, chi ne ha tanta severe
 PESO_ESPANSIONE = (1.0, 0.12, 0.3)     # cassa vuota, panchina lunga (per giocatore), posto in classifica
 VENTO = {ESPANSIONE: 0.3, AUMENTO: -0.1}   # che aria tira, in media (gli altri −0,3: di solito le regole restano)
 VENTO_BASE, VENTO_DEVIAZIONE = -0.3, 0.45
@@ -64,8 +69,9 @@ GIA_CON_TE, CONVINTO, FERMO = "già con te", "convinto", "fermo"
 @dataclass
 class Proposta:
     """prima e dopo: la regola di oggi e quella proposta (lotteria: il formato; incontri: 2, 3 o 4; playoff: (squadre,
-    play-in); aumento: 0 e di quanto sale in più; espansione: 0 e quante squadre nuove). voti: numero del club → vero o
-    falso; giudizi: quanto ne è convinto (sopra zero sì), finché non si vota. utente: l'ha presentata lui (LEG230)."""
+    play-in); aumento: 0 e di quanto sale in più; conti: leggere, normali o severe; espansione: 0 e quante squadre nuove). voti: numero del club → vero o
+    falso; giudizi: quanto ne è convinto (sopra zero sì), finché non si vota. utente: l'ha presentata lui (LEG230);
+    forzata: ha deciso lui, senza contare i voti (LEG237)."""
     tema: str
     prima: object
     dopo: object
@@ -74,6 +80,7 @@ class Proposta:
     approvata: bool | None = None
     giudizi: dict = field(default_factory=dict)
     utente: bool = False
+    forzata: bool = False
 
     @property
     def favorevoli(self):
@@ -129,23 +136,29 @@ def servono(squadre):
 
 # ---------------------------------------------------------------- proposte (LEG214)
 
-def possibili(regole, squadre, stagione, riunioni):
-    """Tema → i valori che oggi si possono proporre (senza quelli che non ne hanno)."""
+def possibili(regole, squadre, stagione, riunioni, libero=False):
+    """Tema → i valori che oggi si possono proporre (senza quelli che non ne hanno). libero (LEG237): anche più passi in
+    una volta, e l'espansione senza aspettare 5 stagioni."""
     esito = {LOTTERIA: [k for k in draft.NOMI_LOTTERIE if k != regole.lotteria]}
-    esito[INCONTRI] = [n for n in cal.GIRONI if abs(n - regole.gironi) == 1
+    esito[INCONTRI] = [n for n in cal.GIRONI if n != regole.gironi and (libero or abs(n - regole.gironi) == 1)
                        and (n < regole.gironi or n * (squadre - 1) <= PARTITE_MASSIME)]
     f = cal.formato(squadre, regole.playoff, regole.play_in)
-    scala = cal.SQUADRE_PLAYOFF
-    i = scala.index(f.squadre_playoff)
-    vicini = [(n, f.con_play_in) for n in scala[max(0, i - 1):i + 2] if n != f.squadre_playoff
-              and QUOTA_PLAYOFF[0] * squadre <= n <= QUOTA_PLAYOFF[1] * squadre]
-    vicini.append((f.squadre_playoff, not f.con_play_in))
+    scala, oggi = cal.SQUADRE_PLAYOFF, (f.squadre_playoff, f.con_play_in)
+    if libero:
+        vicini = [(n, p) for n in scala for p in (True, False) if (n, p) != oggi]
+    else:
+        i = scala.index(f.squadre_playoff)
+        vicini = [(n, f.con_play_in) for n in scala[max(0, i - 1):i + 2] if n != f.squadre_playoff
+                  and QUOTA_PLAYOFF[0] * squadre <= n <= QUOTA_PLAYOFF[1] * squadre]
+        vicini.append((f.squadre_playoff, not f.con_play_in))
     esito[PLAYOFF] = [(n, p) for n, p in vicini if n in cal.playoff_possibili(squadre, p)]
     if regole.tetto != ct.NESSUNO:
         esito[AUMENTO] = list(AUMENTI)
+    quanto = bl.REGOLE.index(regole.conti)
+    esito[CONTI] = [x for i, x in enumerate(bl.REGOLE) if i != quanto and (libero or abs(i - quanto) == 1)]
     ultimo = max((r.stagione for r in riunioni for p in r.proposte if p.tema == ESPANSIONE), default=None)
     posti = c.SQUADRE_ESPANSIONE - squadre   # DEC101
-    if posti > 0 and (ultimo is None or stagione - ultimo >= OGNI_ESPANSIONE):
+    if posti > 0 and (libero or ultimo is None or stagione - ultimo >= OGNI_ESPANSIONE):
         esito[ESPANSIONE] = [1] if posti == 1 or squadre % 2 else [1, 2]   # con i dispari una sola: nessuno riposa più
     return {k: v for k, v in esito.items() if v}
 
@@ -194,6 +207,11 @@ def probabilita_playoff(posto, squadre, f):
     return dentro / sum(pesi)
 
 
+def piu_severe(p):
+    """LEG244: vero se la proposta rende più dure le penalità sui conti."""
+    return bl.REGOLE.index(p.dopo) > bl.REGOLE.index(p.prima)
+
+
 def interesse(p, v, squadre):
     """LEG215: quanto conviene la proposta al club v, più o meno da −1 a 1."""
     if p.tema == LOTTERIA:
@@ -208,6 +226,8 @@ def interesse(p, v, squadre):
     if p.tema in (AUMENTO, TETTO):
         verso = 1 if p.dopo > p.prima else -1
         return verso * max(-TETTO_MASSIMO, min(TETTO_MASSIMO, PESO_TETTO * v.monte))
+    if p.tema == CONTI:
+        return (1 if piu_severe(p) else -1) * max(-CONTI_MASSIMO, min(CONTI_MASSIMO, PESO_CONTI * v.cassa))
     cassa, panchina, posto = PESO_ESPANSIONE
     return -cassa * v.cassa - panchina * v.panchina + posto * (2 * v.posto - 1)
 
@@ -228,6 +248,13 @@ def conta(p, squadre):
     return p.approvata
 
 
+def decidi(p, approvata):
+    """LEG237: l'utente decide da solo: i voti restano scritti ma non contano."""
+    p.approvata, p.forzata = approvata, True
+    p.giudizi = {}
+    return approvata
+
+
 def orientamento(p, squadre):
     """Quello che si dice prima del voto dell'utente: «si», «no» o «bilico»."""
     margine = p.favorevoli - servono(squadre)
@@ -236,9 +263,12 @@ def orientamento(p, squadre):
 
 # ---------------------------------------------------------------- l'utente propone e convince (DEC98)
 
-def presentabili(regole, squadre, stagione, riunioni, oggi):
+def presentabili(regole, squadre, stagione, riunioni, oggi, libero=False):
     """LEG230: tema → i valori che l'utente può proporre, con i limiti di LEG214: niente su cui la lega vota già, che ha
-    cambiato l'estate prima o che lui ha già proposto l'estate prima."""
+    cambiato l'estate prima o che lui ha già proposto l'estate prima. libero (LEG237): ogni tema non ancora sul tavolo."""
+    if libero:
+        sul_tavolo = {p.tema for p in oggi.proposte}
+        return {k: v for k, v in possibili(regole, squadre, stagione, riunioni, True).items() if k not in sul_tavolo}
     scorse = [p for r in riunioni if r.stagione == stagione - 1 for p in r.proposte]
     fermi = {p.tema for p in oggi.proposte} | {p.tema for p in scorse if p.approvata or p.utente}
     return {k: v for k, v in possibili(regole, squadre, stagione, riunioni).items() if k not in fermi}
@@ -248,7 +278,7 @@ def di_oggi(regole, squadre):
     """Tema → la regola di oggi, come «prima» di una proposta."""
     f = cal.formato(squadre, regole.playoff, regole.play_in)
     return {LOTTERIA: regole.lotteria, INCONTRI: regole.gironi, PLAYOFF: (f.squadre_playoff, f.con_play_in),
-            AUMENTO: 0.0, ESPANSIONE: 0}
+            AUMENTO: 0.0, CONTI: regole.conti, ESPANSIONE: 0}
 
 
 def presenta(r, tema, prima, dopo, votanti, rnd, utente):
@@ -327,7 +357,7 @@ def riforma(p):
     """LEG216: i campi di lega.Regole che la proposta cambia (espansione e aumento del tetto nessuno: valgono una volta)."""
     if p.tema == PLAYOFF:
         return {"playoff": p.dopo[0], "play_in": p.dopo[1]}
-    campo = {LOTTERIA: "lotteria", INCONTRI: "gironi"}.get(p.tema)
+    campo = {LOTTERIA: "lotteria", INCONTRI: "gironi", CONTI: "conti"}.get(p.tema)
     return {campo: p.dopo} if campo else {}
 
 
@@ -341,6 +371,10 @@ def aumento(p):
 
 # ---------------------------------------------------------------- a parole
 
+PENALITA = {bl.LEGGERE: "penalità leggere: interessi e fiducia in calo",
+            bl.NORMALI: "penalità normali: anche il mercato bloccato",
+            bl.SEVERE: "penalità severe: anche la prima scelta in fondo al giro"}   # LEG242
+
 def testo_valore(tema, x, squadre):
     """La regola a parole."""
     if tema == LOTTERIA:
@@ -353,6 +387,8 @@ def testo_valore(tema, x, squadre):
         if x:
             return f"circa {ct.AUMENTO + x:.0%} l'estate prossima, poi di nuovo {ct.AUMENTO:.0%}"
         return f"circa {ct.AUMENTO:.0%} ogni estate"
+    if tema == CONTI:
+        return PENALITA[x]
     if tema == TETTO:
         punti = round(100 * (x - 1))
         if not punti:
@@ -374,6 +410,8 @@ def titolo(p):
         return f"Alzare il tetto ingaggi del {p.dopo:.0%} in più"
     if p.tema == TETTO:
         return f"{'Alzare' if p.dopo > p.prima else 'Abbassare'} il tetto ingaggi"
+    if p.tema == CONTI:
+        return f"Penalità più {'dure' if piu_severe(p) else 'leggere'} per chi è in rosso"
     return "Far entrare una squadra nuova" if p.dopo == 1 else f"Far entrare {p.dopo} squadre nuove"
 
 
@@ -403,6 +441,9 @@ def ragioni(p):
     if p.tema == TETTO:
         sopra, sotto = "chi ha già un monte ingaggi alto", "chi spende poco"
         return (sopra, sotto) if p.dopo > p.prima else (sotto, sopra)
+    if p.tema == CONTI:
+        ricchi, poveri = "chi ha la cassa piena", "chi ha poco in cassa o è già in rosso"
+        return (ricchi, poveri) if piu_severe(p) else (poveri, ricchi)
     return ("chi ha poco in cassa: ogni club riceve crediti",
             "chi ha una panchina lunga e rischia di perdere un giocatore")
 

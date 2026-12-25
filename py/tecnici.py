@@ -231,16 +231,17 @@ def valuta(s, t, rnd):
     return t.indice + rnd.gauss(0, errore)
 
 
-def stipendio(t, media):
-    """LEG091: stipendio di mercato del tecnico; media: indice medio dei tecnici del catalogo."""
+def stipendio(t, media, par):
+    """LEG091: stipendio di mercato del tecnico; media: indice medio dei tecnici del catalogo; par: i parametri della
+    cassa, con il livello degli stipendi (DEC107)."""
     base, scala = STIPENDIO
-    return round(base * 2 ** ((t.indice - media) / scala), 2)
+    return round(par.livello * base * 2 ** ((t.indice - media) / scala), 2)
 
 
 def utilita(s, t, stima, par, media):
     """LEG091: come il club del computer confronta i tecnici: indice stimato meno 2 punti per credito di stipendio,
     pesati con il peso del credito (più alto con poca cassa)."""
-    return stima - cs.PREZZO_TECNICO * cs.peso_credito(s, par) * stipendio(t, media)
+    return stima - cs.PREZZO_TECNICO * cs.peso_credito(s, par) * stipendio(t, media, par)
 
 
 def liberi(tecnici):
@@ -257,11 +258,11 @@ def assumi(squadre, tecnici, rnd, par, media):
         disponibili = liberi(tecnici)
         if not disponibili:
             break
-        pagabili = [t for t in disponibili if cs.accessibile(s, stipendio(t, media))]
+        pagabili = [t for t in disponibili if cs.accessibile(s, stipendio(t, media, par))]
         if not pagabili:
             continue
         t = max(pagabili, key=lambda t: utilita(s, t, valuta(s, t, rnd), par, media))
-        firma(s, t, media)
+        firma(s, t, media, par)
         assunti += 1
     return assunti
 
@@ -271,10 +272,10 @@ def durata_ia(t):
     return DURATE_IA.get(t.fascia, DURATA_IA_MINIMA)
 
 
-def firma(s, t, media, anni=None):
+def firma(s, t, media, par, anni=None):
     """Il tecnico t entra nel club s con un contratto allo stipendio di mercato; anni None = la durata del computer."""
     anni = durata_ia(t) if anni is None else anni
-    t.stato, t.squadra, t.contratto = SQUADRA, s.numero, contratti.firma_tecnico(stipendio(t, media), anni)
+    t.stato, t.squadra, t.contratto = SQUADRA, s.numero, contratti.firma_tecnico(stipendio(t, media, par), anni)
     s.tecnico = t
     cs.firma(s, t.contratto.stipendio, f"Metà stipendio di {t.nome}")
 
@@ -288,10 +289,10 @@ def libera(s, esonero=False):
     s.tecnico = None
 
 
-def puo_esonerare(s, tecnici, media):
+def puo_esonerare(s, tecnici, media, par):
     """LEG033, LEG090: il club esonera solo se può pagare l'uscita e almeno un tecnico libero al suo posto."""
     vecchio = s.tecnico.contratto if s.tecnico is not None else None
-    return any(cs.puo_sostituire(s, vecchio, stipendio(t, media)) for t in liberi(tecnici))
+    return any(cs.puo_sostituire(s, vecchio, stipendio(t, media, par)) for t in liberi(tecnici))
 
 
 def ex_giocatori(ritirati, tecnici, soglie, regole, medie, compiti, rnd):
@@ -345,7 +346,7 @@ def ingressi(tecnici, rnd):
     return riserva[:INGRESSI]
 
 
-def giudizi(classifica, tecnici, livello, rnd, media, esonero_utente=True):
+def giudizi(classifica, tecnici, livello, rnd, media, par, esonero_utente=True):
     """LEG033, LEG042: la proprietà giudica il direttore sulla posizione in regular season (a zero di fiducia ne
     arriva uno nuovo); il direttore che resta esonera il tecnico dopo tante stagioni sotto l'obiettivo quanta è la
     sua pazienza, se può pagare l'uscita e un libero al suo posto. L'utente lo giudica la proprietà come gli altri:
@@ -362,7 +363,7 @@ def giudizi(classifica, tecnici, livello, rnd, media, esonero_utente=True):
             s.direttore = dr.nuovo(rnd, livello)
             nuovi.append(s)
         elif (not s.utente and dr.cambia_tecnico_fine(s.direttore) and s.tecnico is not None
-              and puo_esonerare(s, tecnici, media)):
+              and puo_esonerare(s, tecnici, media, par)):
             libera(s, esonero=True)
             s.direttore.stagioni_sotto = 0
             esoneri += 1
@@ -377,11 +378,11 @@ def contratti_scaduti(squadre, tecnici, rnd, par, media):
         t = s.tecnico
         if t is None or not t.contratto.scaduto:
             continue
-        if cs.accessibile(s, stipendio(t, media)):
-            pagabili = [x for x in liberi(tecnici) if cs.accessibile(s, stipendio(x, media))]
+        if cs.accessibile(s, stipendio(t, media, par)):
+            pagabili = [x for x in liberi(tecnici) if cs.accessibile(s, stipendio(x, media, par))]
             migliore = max((utilita(s, x, valuta(s, x, rnd), par, media) for x in pagabili), default=float("-inf"))
             if migliore <= utilita(s, t, t.indice, par, media) + CAMBIO_TECNICO:
-                t.contratto = contratti.firma_tecnico(stipendio(t, media), durata_ia(t))
+                t.contratto = contratti.firma_tecnico(stipendio(t, media, par), durata_ia(t))
                 rinnovi += 1
                 continue
         libera(s)

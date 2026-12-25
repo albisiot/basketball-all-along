@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 
 import allenamento as al
 import calendario as cal
+import bilancio as bl
 import cassa as cs
 import club
 import contratti as ct
@@ -22,6 +23,7 @@ import intesa as it
 import inventati as inv
 import mercato as mc
 import nomi as nm
+import nomi_club as nc
 import staff as sf
 import tattica as tt
 import tecnici as tc
@@ -31,6 +33,8 @@ import tecnici as tc
 CLASSI_MINIME = 2
 STAGIONI_LEVA = 10
 
+
+DEBITO_ANOMALO = 4   # entrate: un debito così alto di un club del computer è un problema della simulazione
 
 @dataclass(frozen=True)
 class Regole:
@@ -48,6 +52,8 @@ class Regole:
     play_in: bool = True         # gli ultimi due posti dei playoff si giocano nel play-in (LEG008, DEC51)
     gironi: int = 2              # incontri tra due club in regular season: 2, 3 (il terzo in campo neutro) o 4 (DEC60)
     oggi: bool = False           # giocatori veri della stagione 2026-27, giovani del draft inventati (LEG166, DEC62)
+    conti: str = bl.NORMALI      # penalità per chi chiude in rosso: leggere, normali o severe (LEG242, LEG244)
+    soldi: float = 1.0           # livello degli stipendi, che muove anche cassa, tecnici e staff (LEG235, DEC107)
 
     def __post_init__(self):
         object.__setattr__(self, "lotteria", draft.modo_lotteria(self.lotteria))
@@ -66,7 +72,7 @@ class Regole:
     @property
     def cassa(self):
         """Entrata, massimo e scala della cassa per il modo del tetto (LEG090)."""
-        return cs.parametri(self.tetto)
+        return cs.parametri(self.tetto, self.soldi)
 
 
 @dataclass
@@ -176,7 +182,9 @@ class Stagione:
     intensita: list = field(default_factory=list)     # (competizione, squadra, intensità) di ogni gara (LEG077)
     fattori: dict = field(default_factory=dict)       # id → (crescita, declino) dell'allenamento (LEG075-LEG076)
     imparate: list = field(default_factory=list)      # (squadra, id, tipo, posizione o punti di TR3) (LEG076)
-    tasse: dict = field(default_factory=dict)         # numero → (tassa dovuta, crediti mancanti) a inizio stagione
+    tasse: dict = field(default_factory=dict)         # numero → (tassa dovuta, quanta la cassa non copriva) all'inizio
+    annate: dict = field(default_factory=dict)        # numero → bilancio.Annata a fine playoff (LEG239)
+    retrocesse: list = field(default_factory=list)    # club con la prima scelta in fondo al giro per i debiti (LEG242)
     finestra: object = None                           # scambi.Finestra aperta (della stagione o d'estate), o None
     quadro: object = None                             # scambi.Quadro della finestra aperta
     scambi: list = field(default_factory=list)        # (momento, scambio tra club del computer) (LEG095)
@@ -269,9 +277,8 @@ def crea(regole, dati, seme, utente=None):
     giocatori = {i: gm.crea(i, dati.giocatori[i], rnd, dati.pesi_aree, profili, copia=inventati is None) for i in ids}
     for i in ids:
         giocatori[i].z_pubblico = rnd.gauss(0, 1)
-    nomi = list(c.NOMI_CLUB[:c.SQUADRE_MASSIME])
-    rnd.shuffle(nomi)
-    nomi += c.NOMI_CLUB[c.SQUADRE_MASSIME:]
+    rnd.shuffle(list(range(c.SQUADRE_MASSIME)))   # qui si mescolavano i nomi: il caso del resto della lega resta lo stesso
+    nomi = nc.componi(random.Random(f"{seme}|nomi"), regole.squadre)   # LEG238
     squadre = [club.Squadra(numero=k, nome=nomi[k - 1], direttore=dr.nuovo(rnd, regole.livello))
                for k in range(1, regole.squadre + 1)]
     if regole.oggi:
@@ -480,8 +487,8 @@ def controlla(lega):
         senza = [g.id for g in s.rosa if g.contratto is None or g.contratto.anni <= 0]
         if senza:
             problemi.append(f"{s.nome}: {len(senza)} giocatori senza contratto")
-        if s.cassa < -1e-9:
-            problemi.append(f"{s.nome}: cassa sotto zero")
+        if not s.utente and s.cassa < -DEBITO_ANOMALO * lega.regole.cassa.entrata:
+            problemi.append(f"{s.nome}: debiti troppo alti ({s.cassa:.1f})")
         if any(x.contratto is None for x in cs.persone(s)):
             problemi.append(f"{s.nome}: tecnico o staff senza contratto")
     for nome, elenco in (("svincolati", lega.liberi), ("riserva", lega.riserva)):

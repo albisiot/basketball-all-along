@@ -33,6 +33,7 @@ import all_star as asg
 import summer as sm
 import allenamento as al
 import calendario as cal
+import bilancio as bl
 import cassa as cs
 import club as cb
 import conoscenza as cn
@@ -45,6 +46,7 @@ import espansione as es
 import inventati as inv
 import lega as lg
 import mercato as mc
+import nomi_club as nc
 import presidente as pd
 import riunioni as ru
 import scambi as sc
@@ -87,26 +89,6 @@ FASI_DISCORSO = ("prestagione", "stagione", "meta", "playoff")
 GIOCA = ("giornata", "meta", "fine_regular", "tutto")
 GIOCA_PLAYOFF = ("gara", "serie", "turno", "tutto")
 GIOCA_SUMMER = ("giornata", "tutto")
-
-# colori dei club (primo e secondo), per lo stemma; il club dell'utente sceglie i suoi
-COLORI_CLUB = {
-    "Albatros": ("#1d4ed8", "#f8fafc"), "Aquiloni": ("#0ea5e9", "#1e293b"), "Bisonti": ("#7c2d12", "#fbbf24"),
-    "Bufali": ("#57534e", "#f97316"), "Castori": ("#92400e", "#fef3c7"), "Comete": ("#4338ca", "#facc15"),
-    "Condor": ("#111827", "#dc2626"), "Corsari": ("#0f172a", "#e2e8f0"), "Delfini": ("#0891b2", "#fde68a"),
-    "Draghi": ("#b91c1c", "#facc15"), "Falchi": ("#78350f", "#e5e7eb"), "Fenici": ("#ea580c", "#7f1d1d"),
-    "Folgori": ("#fde047", "#1e3a8a"), "Gabbiani": ("#e2e8f0", "#0369a1"), "Giaguari": ("#15803d", "#111827"),
-    "Grifoni": ("#6d28d9", "#fbbf24"), "Lampi": ("#facc15", "#111827"), "Leoni Marini": ("#0e7490", "#f1f5f9"),
-    "Lupi": ("#475569", "#f8fafc"), "Mustang": ("#9a3412", "#1e293b"), "Narvali": ("#1e3a8a", "#a5f3fc"),
-    "Orsi": ("#422006", "#f59e0b"), "Pellicani": ("#f472b6", "#1e293b"), "Pirati": ("#18181b", "#f4f4f5"),
-    "Puma": ("#a16207", "#1c1917"), "Razzi": ("#dc2626", "#f8fafc"), "Squali": ("#334155", "#38bdf8"),
-    "Stambecchi": ("#166534", "#fef9c3"), "Tifoni": ("#7e22ce", "#e9d5ff"), "Vichinghi": ("#991b1b", "#fde68a"),
-    "Camosci": ("#a8a29e", "#7c2d12"), "Centauri": ("#0f766e", "#fbbf24"), "Cicloni": ("#64748b", "#a3e635"),
-    "Cobra": ("#4d7c0f", "#1c1917"), "Ghepardi": ("#f59e0b", "#1c1917"), "Linci": ("#9f1239", "#e7e5e4"),
-    "Lontre": ("#155e75", "#d6d3d1"), "Meteore": ("#312e81", "#fb923c"), "Pantere": ("#1c1917", "#c084fc"),
-    "Titani": ("#0c4a6e", "#fb7185"),
-}
-assert set(COLORI_CLUB) == set(c.NOMI_CLUB)
-COLORI_ALTRI = ("#334155", "#f8fafc")   # di un club con un nome che non è tra quelli del gioco
 
 
 class Sessione:
@@ -167,19 +149,17 @@ def nomi_scelti(nome, nomi, squadre):
 
 def rinomina(lega, u, nome, nomi):
     """DEC39: i club prendono i nomi scelti (l'utente il suo, gli altri nell'ordine dei numeri); un club rimasto con un
-    nome a caso uguale a uno scelto prende il primo dei 30 nomi del gioco che nessuno ha."""
+    nome a caso che ha la città o il soprannome di uno scelto ne prende un altro (LEG238)."""
     altri = [s for s in lega.squadre if s is not u]
     scelti = {s.numero: x for s, x in zip(altri, nomi) if x}
     if nome:
         scelti[u.numero] = nome
     for s in lega.squadre:
         s.nome = scelti.get(s.numero, s.nome)
-    presi = {x.casefold() for x in scelti.values()}
-    usati = {s.nome.casefold() for s in lega.squadre}
-    liberi = [x for x in c.NOMI_CLUB if x.casefold() not in usati]
+    rnd = random.Random(f"{lega.seme}|nomi|altri")
     for s in lega.squadre:
-        if s.numero not in scelti and s.nome.casefold() in presi:
-            s.nome = liberi.pop(0)
+        if s.numero not in scelti and nc.somiglia(s.nome, scelti.values()):
+            s.nome = nc.componi(rnd, 1, [x.nome for x in lega.squadre])[0]
 
 
 class Carriera:
@@ -253,9 +233,10 @@ class Carriera:
             raise ValueError("Posizione nel draft non valida") from None
         lega = lg.crea(regole, dati, seme, utente=posizione)
         u = lega.utente
-        # i colori vanno con il club: quelli del nome estratto, anche se l'utente lo cambia
-        tavolozza = {s.numero: list(COLORI_CLUB.get(s.nome, COLORI_ALTRI)) for s in lega.squadre}
+        # i colori vanno con il soprannome; a un nome scritto dall'utente restano quelli del nome estratto
+        estratti = [s.nome for s in lega.squadre]
         rinomina(lega, u, nome, nomi)
+        tavolozza = dict(zip([s.numero for s in lega.squadre], nc.colori([s.nome for s in lega.squadre], estratti)))
         if colori is not None:
             tavolozza[u.numero] = list(colori)
         carriera = cls(lega, u.numero, tavolozza)
@@ -360,10 +341,11 @@ class Carriera:
         """Fine delle scelte estive di tecnico e staff: chi ha il contratto scaduto e non rinnovato se ne va."""
         self.in_fase("tecnico")
         L, u = self.lega, self.u
-        media = L.contesto.media_tecnici
+        media, par = L.contesto.media_tecnici, L.regole.cassa
         if sg.in_corso(u.tecnico) is None:
-            puo = [t for t in tc.liberi(L.tecnici) if cs.accessibile(u, tc.stipendio(t, media))]
-            if u.tecnico is not None and not sg.rifiuta_rinnovo(u) and cs.accessibile(u, tc.stipendio(u.tecnico, media)):
+            puo = [t for t in tc.liberi(L.tecnici) if cs.accessibile(u, tc.stipendio(t, media, par))]
+            if (u.tecnico is not None and not sg.rifiuta_rinnovo(u)
+                    and cs.accessibile(u, tc.stipendio(u.tecnico, media, par))):
                 puo.append(u.tecnico)
             if puo:
                 raise ValueError("Rinnova il tecnico o scegline un altro")
@@ -545,10 +527,11 @@ class Carriera:
         sg.apri_riunione(self.lega)
         self.fase = "riunione"
 
-    def presenta(self, tema, opzione):
-        """LEG230: la proposta dell'utente (opzione: il posto tra quelle elencate per il tema)."""
+    def presenta(self, tema, opzione, decido=False):
+        """LEG230: la proposta dell'utente (opzione: il posto tra quelle elencate per il tema); decido (LEG237): una in
+        più, tra tutte quelle possibili."""
         self.in_fase("riunione")
-        p = sg.presenta_proposta(self.lega, tema, opzione)
+        p = sg.presenta_proposta(self.lega, tema, opzione, decido is True)
         self.notizia(f"Riunione di lega: presenti la proposta «{ru.titolo(p)}».", "utente")
 
     def convinci(self, tema, club, verso, voto=False):
@@ -570,12 +553,17 @@ class Carriera:
         return {x for m in self.movimenti if m[0] == self.stagione and m[2] == "scambio" and self.numero in m[4:6]
                 for x in m[4:6]} - {self.numero, None}
 
-    def vota(self, voti=None):
-        """LEG215: il voto del club su ogni proposta (tema → vero o falso); poi si sa che cosa è passato."""
+    def vota(self, voti=None, decido=False):
+        """LEG215: il voto del club su ogni proposta (tema → vero o falso); poi si sa che cosa è passato. decido
+        (LEG237): non è un voto, è la decisione."""
         self.in_fase("riunione")
-        r = sg.vota_riunione(self.lega, voti)
+        r = sg.vota_riunione(self.lega, voti, decido is True)
         for p in r.proposte:
             nome = f"{'la tua proposta ' if p.utente else ''}«{ru.titolo(p)}»"
+            if p.forzata:
+                self.notizia(f"Riunione di lega: decidi tu, {'passa' if p.approvata else 'non passa'} {nome}."
+                             + (f" {ru.quando(p)}" if p.approvata else ""), "lega")
+                continue
             esito = (f"passa {nome} con {p.favorevoli} sì su {r.squadre}. {ru.quando(p)}" if p.approvata else
                      f"non passa {nome}: {p.favorevoli} sì, ne servivano {ru.servono(r.squadre)}.")
             self.notizia(f"Riunione di lega: {esito}", "lega")
@@ -676,9 +664,9 @@ class Carriera:
         tassa = L.stagione.tasse.get(u.numero)
         if tassa is not None:
             dovuta, mancano = tassa
-            self.notizia(f"Tassa di lusso: {cifra(dovuta)} crediti" + (f", {cifra(mancano)} non pagati per cassa "
-                                                                       "insufficiente: la proprietà se ne ricorda"
-                                                                       if mancano > 0 else "") + ".", "utente")
+            self.notizia(f"Tassa di lusso: {cifra(dovuta)} crediti" + (
+                f", {cifra(mancano)} più di quanto avevi in cassa: sei in debito e la proprietà se ne ricorda"
+                if mancano > 0 else "") + ".", "utente")
         self.fase = "prestagione"
 
     def avvisa_leva(self):
@@ -1164,6 +1152,7 @@ class Carriera:
         posizione = st.classifica.index(self.numero) + 1
         premi = vs.premi_stagione(self)
         self.archivia_stagione()
+        self.notizia_conti()
         if premi:
             self.notizia("Premi della stagione: " + "; ".join(
                 f"{vs.nome_premio(k, self.formato)} {v['nome']} ({v['club']}{vs.cifra_notizia(k, v)})"
@@ -1371,7 +1360,7 @@ class Carriera:
                              + ": puoi fargli un'offerta sul mercato.", "utente")
         e = sg.apri_espansione(L)
         if e is not None:
-            self.colori.update({s.numero: list(COLORI_CLUB.get(s.nome, COLORI_ALTRI)) for s in e.nuove})
+            self.colori.update({s.numero: list(nc.COLORI[nc.soprannome(s.nome)]) for s in e.nuove})
             self.fase = "espansione"
         else:
             self.verso_draft()
@@ -1384,6 +1373,10 @@ class Carriera:
         if estratte:
             self.notizia("Lotteria del draft: " + ", ".join(f"{i}ª scelta a {self.nome(k)}"
                                                            for i, k in enumerate(estratte, start=1)) + ".", "lega")
+        giu = getattr(L.stagione, "retrocesse", [])   # LEG242
+        if giu:
+            self.notizia("Conti in rosso: la prima scelta va in fondo al giro per " + ", ".join(map(self.nome, giu)) + ".",
+                         "utente" if self.numero in giu else "lega")
         self.fase = "draft"
 
     def taglia(self, id):
@@ -1673,6 +1666,34 @@ class Carriera:
     def club(self, s):
         return {"numero": s.numero, "nome": s.nome, "colori": self.colori[s.numero], "sigla": sigla(s.nome)}
 
+    def stato_conti(self):
+        """DEC107: per l'Ufficio: la cassa attesa alla chiusura, se i conti sono in rosso e se il mercato è bloccato."""
+        p = sg.previsione(self.lega, self.u)
+        return {"attesa": p["attesa"] if p is not None else None, "aperta": p is not None and p["aperta"],
+                "rosso": self.u.cassa < 0, "mercato_fermo": self.u.mercato_fermo}
+
+    def notizia_conti(self):
+        """LEG240, LEG242: il bilancio appena chiuso, e chi altro è finito in rosso."""
+        L, u = self.lega, self.u
+        if not u.conti or u.conti[-1]["stagione"] != L.stagione.numero:
+            return
+        x = vs.righe_conti(u.conti[-1])
+        self.notizia(f"Bilancio della stagione {L.stagione.numero}: guadagni {cifra(sum(y for _, y in x['guadagni']))}, spese "
+                     f"{cifra(sum(y for _, y in x['spese']))}, in cassa {cifra(u.cassa)}."
+                     + (f" Sei in rosso: {self.testo_penalita()}." if u.cassa < 0 else ""), "utente")
+        altri = [s.nome for s in L.squadre if s.cassa < 0 and s is not u]
+        if altri:
+            self.notizia(f"Conti in rosso: {', '.join(altri)}.", "lega")
+
+    def testo_penalita(self):
+        """LEG242: che cosa succede a chi chiude in rosso, con la regola di oggi."""
+        testi = {bl.LEGGERE: "paghi gli interessi e la proprietà si fida meno di te",
+                 bl.NORMALI: "paghi gli interessi, la proprietà si fida meno di te e il mercato è bloccato finché la cassa "
+                             "non torna sopra zero",
+                 bl.SEVERE: "paghi gli interessi, la proprietà si fida meno di te, il mercato è bloccato e la tua prima scelta "
+                            "di quest'estate va in fondo al giro, se è ancora tua"}
+        return testi[self.lega.regole.conti]
+
     def stato(self):
         """Lo stato per l'Ufficio e la testata: sempre fase, stagione, club (e tutti i club della lega), fiducia,
         obiettivo, tetto e tassa, monte, cassa, tecnico, staff, allenamento, ultime notizie; il resto dipende dalla
@@ -1692,15 +1713,15 @@ class Carriera:
                              if ct.soglia_tassa(modo, L.contesto.tetto) != float("inf") else None),
             "stipendio_minimo": ct.minimo(L.contesto.tetto),   # LEG235: quello di quest'anno
             "monte": round(u.monte(), 2), "cassa": round(u.cassa, 2), "disponibile": round(cs.disponibile(u), 2),
-            "tecnico": (self.persona(u.tecnico, tc.stipendio(u.tecnico, L.contesto.media_tecnici))
+            "tecnico": (self.persona(u.tecnico, tc.stipendio(u.tecnico, L.contesto.media_tecnici, L.regole.cassa))
                         if u.tecnico is not None else None),
-            "staff": {r: self.persona(p, sf.stipendio(p)) for r, p in u.staff.items()},
+            "staff": {r: self.persona(p, sf.stipendio(p, L.regole.cassa)) for r, p in u.staff.items()},
             "allenamento": {"intensita": u.intensita, "piani": [{"id": gid, "nome": L.giocatori[gid].nome,
                                                                  "tipo": p.tipo} for gid, p in u.piani.items()]},
             "incarichi": list(u.incarichi), "rosa": len(u.rosa), "ruoli": {r: u.conta(r) for r in c.RUOLI},
             "notizie": self.notizie[-NOTIZIE_STATO:][::-1],
             "umore": vs.umore_squadra(self), "spogliatoio": vs.spogliatoio(self),
-            "presidenza": vs.presidenza(self),
+            "presidenza": vs.presidenza(self), "conti": self.stato_conti(),
         }
         if st is not None and self.fase in FASI_STAGIONE:
             esito.update({"giornata": st.giornata, "giornate": len(st.calendario), "morale": round(u.morale, 1),
@@ -1847,16 +1868,18 @@ class Carriera:
     def tecnici_liberi(self):
         """I tecnici liberi con lo stipendio e se la cassa li paga (per scegliere)."""
         L, u = self.lega, self.u
-        media = L.contesto.media_tecnici
+        media, par = L.contesto.media_tecnici, L.regole.cassa
         vecchio = sg.in_corso(u.tecnico)
         return [{"id": t.id, "nome": t.nome, "indice": t.indice, "fascia": t.fascia,
-                 "stipendio": tc.stipendio(t, media), "pagabile": cs.puo_sostituire(u, vecchio, tc.stipendio(t, media))}
+                 "stipendio": tc.stipendio(t, media, par),
+                 "pagabile": cs.puo_sostituire(u, vecchio, tc.stipendio(t, media, par))}
                 for t in sorted(tc.liberi(L.tecnici), key=lambda t: (-t.indice, t.id))]
 
     def staff_liberi(self):
         L, u = self.lega, self.u
-        return [{**vs.persona(p), "stipendio": sf.stipendio(p),
-                 "pagabile": cs.puo_sostituire(u, sg.in_corso(u.staff.get(p.ruolo)), sf.stipendio(p))}
+        par = L.regole.cassa
+        return [{**vs.persona(p), "stipendio": sf.stipendio(p, par),
+                 "pagabile": cs.puo_sostituire(u, sg.in_corso(u.staff.get(p.ruolo)), sf.stipendio(p, par))}
                 for ruolo in sf.RUOLI for p in sorted(L.staff.liberi(ruolo), key=lambda p: (-p.indice, p.id))]
 
     def info(self):
@@ -2111,6 +2134,11 @@ def gioca_ancora(turno, numero):
     return any(s.vincente is None and numero in (s.alta, s.bassa) for s in turno)
 
 
+def nomi_a_caso():
+    """LEG238: i nomi per una carriera nuova, uno per club fino a 30: il primo è per quello dell'utente."""
+    return nc.componi(random.SystemRandom(), c.SQUADRE_MASSIME)
+
+
 def opzioni():
     """Per la pagina, anche senza una carriera aperta: le scelte della nuova carriera con i valori predefiniti, i nomi
     delle fasi, posizioni e ruoli, i nomi dei codici del catalogo (aree, capacità, tendenze, compiti…)."""
@@ -2125,6 +2153,7 @@ def opzioni():
                    "senza": cal.playoff_possibili(n, False)} for n in squadre}
     return {"squadre": list(squadre), "playoff": playoff,
             "livelli": dict(dr.LIVELLI), "tetti": list(ct.TETTI), "nome_massimo": NOME_MASSIMO,
+            "soprannomi": list(nc.SOPRANNOMI),
             "lotterie": dict(draft.NOMI_LOTTERIE), "gironi": list(cal.GIRONI),
             "predefiniti": predefiniti, "fasi": dict(FASI), "posizioni": list(c.POSIZIONI),
             "oggi": bool(dati is not None and dati.oggi.get("giocatori")),
@@ -2193,6 +2222,9 @@ def api(comando, argomenti="{}", avanzamento=None):
         if comando == "opzioni":
             controlla_argomenti(opzioni, comando, a)
             return risposta(opzioni(), False)
+        if comando == "nomi_club":   # DEC106: i nomi a caso della nuova carriera, prima di crearla
+            controlla_argomenti(nomi_a_caso, comando, a)
+            return risposta(nomi_a_caso(), False)
         if comando == "nuova":
             controlla_argomenti(Carriera.nuova, comando, a, SESSIONE.dati)
             SESSIONE.carriera = Carriera.nuova(SESSIONE.dati, **a)

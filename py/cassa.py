@@ -1,13 +1,15 @@
 """Cassa dei club (SPECIFICA, sezione 4, «Contratti, tetto ingaggi e cassa»; LEG090). Ripreso da cassa.py del calcio,
 senza variabili globali (DEC10): entrata, massimo e scala dipendono dal modo del tetto e arrivano come Parametri.
 
-- Ogni estate tutti i club ricevono la stessa entrata; quello che non si spende resta fino al massimo. La cassa non
-  va sotto zero ed è separata dal tetto ingaggi: paga tecnico e staff, la tassa di lusso e i crediti degli scambi.
+- Ogni estate entra il saldo del bilancio (bilancio.py, LEG239-LEG240), in media uguale all'entrata; quello che non si
+  spende resta fino al massimo. La cassa paga tecnico e staff, la tassa di lusso e i crediti degli scambi, e può andare
+  sotto zero: è un debito (DEC107, LEG242).
 - Gli stipendi della stagione di tecnico e staff si pagano tutti insieme a inizio stagione; chi arriva a stagione
   iniziata paga metà stipendio. Uscita prima della scadenza: metà delle stagioni non ancora pagate.
 - disponibile(s): quello che il club può spendere senza mancare gli stipendi della stagione in arrivo.
 - I prezzi in crediti sono tarati su un'entrata di 6,5: con una cassa più grande (tetto Largo o nessun tetto) ogni
   credito vale SCALA volte meno.
+- Entrata, massimo e stipendi di tecnici e staff salgono con il livello degli stipendi dei giocatori (LEG235, DEC107).
 
 Modulo foglia: non importa nessun altro modulo del progetto. Un club ha cassa, pagata e movimenti; tecnico e staff
 hanno un contratto (contratti.Contratto) con stipendio e anni.
@@ -21,6 +23,9 @@ VOLTE = {"Largo": 3.0, "Nessuno": 4.0}   # entrata e massimo più grandi con que
 PREZZO_TECNICO = 2.0     # LEG091: punti di indice del tecnico che il computer vuole per ogni credito di stipendio
 PREZZO_STAFF = 6.0       # lo stesso per lo staff
 VALORE_CREDITO = 0.3     # LEG093: punti di forza per credito negli scambi, con la cassa a metà del massimo
+SALDO, INTERESSI, STIPENDI, TASSA = ("Saldo della stagione", "Interessi sul debito", "Stipendi di tecnico e staff",
+                                     "Tassa di lusso")   # voci dei movimenti
+ENTRATA_INIZIALE = "Entrata"
 EPS = 1e-9
 
 
@@ -29,11 +34,13 @@ class Parametri:
     entrata: float
     massimo: float
     scala: float
+    livello: float = 1.0
 
 
-def parametri(modo):
-    volte = VOLTE.get(modo, 1.0)
-    return Parametri(entrata=ENTRATA * volte, massimo=MASSIMO * volte, scala=ENTRATA * volte / ENTRATA_PREZZI)
+def parametri(modo, livello=1.0):
+    volte = VOLTE.get(modo, 1.0) * livello
+    return Parametri(entrata=ENTRATA * volte, massimo=MASSIMO * volte, scala=ENTRATA * volte / ENTRATA_PREZZI,
+                     livello=livello)
 
 
 def persone(s):
@@ -69,34 +76,34 @@ def inizia(squadre, par):
     """A inizio carriera: un'entrata a ogni club, stagione ancora da pagare."""
     for s in squadre:
         s.cassa, s.pagata, s.movimenti = 0.0, False, []
-        muovi(s, par.entrata, "Entrata")
+        muovi(s, par.entrata, ENTRATA_INIZIALE)
 
 
-def entrata(squadre, par):
-    """Estate (passo 12): entrata fino al massimo, stagione nuova da pagare. Chi è sopra il massimo per i crediti
-    ricevuti negli scambi non riceve niente, ma non perde niente."""
-    for s in squadre:
-        s.movimenti = []
-        nuova = max(s.cassa, min(par.massimo, s.cassa + par.entrata))
-        muovi(s, nuova - s.cassa, "Entrata" if nuova - s.cassa >= par.entrata - EPS else "Entrata (fino al massimo)")
-        s.pagata = False
+def chiudi(s, saldo, par):
+    """Estate (passo 12): il saldo del bilancio entra in cassa fino al massimo, o ne esce; stagione nuova da pagare. Chi è
+    sopra il massimo per i crediti ricevuti negli scambi non riceve niente, ma non perde niente. Restituisce quello che
+    il massimo non fa entrare, che resta alla proprietà."""
+    s.movimenti, s.pagata = [], False
+    entra = saldo if saldo <= 0 else max(0.0, min(saldo, par.massimo - s.cassa))
+    muovi(s, entra, SALDO)
+    return round(saldo - entra, 2)
 
 
 def paga(s):
-    """Inizio stagione: il club paga gli stipendi della stagione di tecnico e staff."""
+    """Inizio stagione: il club paga gli stipendi della stagione di tecnico e staff, anche andando sotto zero."""
     if not s.pagata:
         totale = impegni(s)
         if totale:
-            muovi(s, -min(totale, s.cassa), "Stipendi di tecnico e staff")
+            muovi(s, -totale, STIPENDI)
         s.pagata = True
 
 
 def paga_tassa(s, importo):
-    """LEG086: la tassa di lusso; se la cassa non basta va a zero. Restituisce i crediti che mancano."""
-    pagati = min(importo, s.cassa)
+    """LEG086: la tassa di lusso, anche andando sotto zero. Restituisce quanta la cassa non copriva."""
+    scoperto = round(max(0.0, importo - max(0.0, s.cassa)), 2)
     if importo > 0:
-        muovi(s, -pagati, "Tassa di lusso")
-    return round(importo - pagati, 2)
+        muovi(s, -importo, TASSA)
+    return scoperto
 
 
 def costo_firma(s, stipendio):

@@ -154,6 +154,17 @@ class Squadra:
     gerarchie: object = None                     # schemi.Gerarchie decise dall'utente (LEG212)
     contro: dict = field(default_factory=dict)   # numero di un avversario → contromosse.Piano dell'utente (LEG226)
     situazioni: object = None                    # contromosse.Situazioni decise dall'utente (LEG227-LEG229)
+    tifo: float = 50.0                           # tifosi, da 0 a 100 (LEG241)
+    monte_inizio: float | None = None            # monte ingaggi a inizio e a fine stagione: in mezzo c'è quello che il
+    monte_fine: float | None = None              #  club paga (LEG240)
+    conti: tuple = ()                            # i bilanci delle stagioni chiuse, dal più vecchio (LEG240)
+    budget: float | None = None                  # il monte più alto per non finire in rosso (LEG243); None = non ancora
+    punito: bool = False                         # ha chiuso l'ultima stagione in rosso, con il blocco del mercato (LEG242)
+
+    @property
+    def mercato_fermo(self):
+        """LEG242: mercato bloccato, finché la cassa non torna sopra zero."""
+        return self.punito and self.cassa < 0
 
     def conta(self, ruolo):
         return sum(1 for g in self.rosa if g.ruolo == ruolo)

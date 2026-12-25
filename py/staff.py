@@ -103,10 +103,10 @@ def crea(n_club, seme, vietati=frozenset()):
     return m
 
 
-def stipendio(p):
-    """LEG051: stipendio di mercato di una persona dello staff."""
+def stipendio(p, par):
+    """LEG051: stipendio di mercato di una persona dello staff; par: i parametri della cassa, con il livello (DEC107)."""
     base, centro, scala = STIPENDIO
-    return round(base * 2 ** ((p.indice - centro) / scala), 2)
+    return round(par.livello * base * 2 ** ((p.indice - centro) / scala), 2)
 
 
 def stimato(s, p, rnd):
@@ -118,7 +118,7 @@ def stimato(s, p, rnd):
 
 def utilita(s, p, stima, par):
     """LEG091: valore stimato meno 6 punti per credito di stipendio, pesati con il peso del credito."""
-    return stima - cs.PREZZO_STAFF * cs.peso_credito(s, par) * stipendio(p)
+    return stima - cs.PREZZO_STAFF * cs.peso_credito(s, par) * stipendio(p, par)
 
 
 def durata_ia(p):
@@ -126,13 +126,13 @@ def durata_ia(p):
     return next((anni for minimo, anni in DURATE_IA if p.indice >= minimo), DURATA_IA)
 
 
-def prendi(s, p, anni=None):
+def prendi(s, p, par, anni=None):
     """La persona p entra nel club s con un contratto (anni None = la durata del computer); chi c'era nel ruolo torna
     libero (senza costo d'uscita: chi lo sostituisce a contratto in corso lo paga prima con cassa.esci)."""
     anni = durata_ia(p) if anni is None else anni
     lascia(s, p.ruolo)
     p.stato, p.squadra = SQUADRA, s.numero
-    p.contratto = contratti.Contratto(stipendio=stipendio(p), durata=anni, anni=anni)
+    p.contratto = contratti.Contratto(stipendio=stipendio(p, par), durata=anni, anni=anni)
     s.staff[p.ruolo] = p
     cs.firma(s, p.contratto.stipendio, f"Metà stipendio di {p.nome}")
 
@@ -148,7 +148,7 @@ def migliore(s, m, ruolo, par, gia=0.0):
     """(persona, utilità) del libero migliore che il club può pagare, o (None, None). gia: stipendio di chi lascia il
     posto, già contato negli impegni."""
     stime = [(utilita(s, p, stimato(s, p, m.rnd), par), p.id, p) for p in m.liberi(ruolo)
-             if cs.accessibile(s, stipendio(p), gia)]
+             if cs.accessibile(s, stipendio(p, par), gia)]
     if not stime:
         return None, None
     v, _, p = max(stime, key=lambda x: (x[0], x[1]))
@@ -162,7 +162,7 @@ def iniziali(squadre, m, par):
         for ruolo in RUOLI:
             p, _ = migliore(s, m, ruolo, par)
             if p is not None:
-                prendi(s, p)
+                prendi(s, p, par)
 
 
 def passa_stagione(squadre):
@@ -204,21 +204,21 @@ def fine_stagione(classifica, m, par):
                 uscita = cs.costo_uscita(s, attuale.contratto)
                 soglia = (utilita(s, attuale, stimato(s, attuale, m.rnd), par) + CAMBIO
                           + cs.PREZZO_STAFF * cs.peso_credito(s, par) * uscita)
-                if v > soglia and cs.puo_sostituire(s, attuale.contratto, stipendio(p)):
+                if v > soglia and cs.puo_sostituire(s, attuale.contratto, stipendio(p, par)):
                     cs.esci(s, attuale.contratto, f"Uscita anticipata di {attuale.nome}")
-                    prendi(s, p)
+                    prendi(s, p, par)
                     conteggi["uscite_staff"] += 1
                 continue
             p, v = migliore(s, m, ruolo, par)
             if attuale is not None:
-                if cs.accessibile(s, stipendio(attuale)) and (
+                if cs.accessibile(s, stipendio(attuale, par)) and (
                         p is None or v <= utilita(s, attuale, stimato(s, attuale, m.rnd), par) + CAMBIO):
-                    prendi(s, attuale)
+                    prendi(s, attuale, par)
                     conteggi["rinnovi_staff"] += 1
                     continue
                 conteggi["cambi_staff"] += 1
             if p is not None:
-                prendi(s, p)
+                prendi(s, p, par)
                 conteggi["assunti_staff"] += attuale is None
             elif attuale is not None:
                 lascia(s, ruolo)

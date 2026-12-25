@@ -86,7 +86,7 @@ async function azione(cmd, args = {}, messaggio = "Un momento…") {
     if (nuova) nuovaFase();
     chiudiFoglio();
     disegna();
-    if (nuova) window.scrollTo(0, 0);
+    if (nuova) inCima();
     return s;
   } catch (e) {
     avviso(e.message);
@@ -168,6 +168,12 @@ const LOGO = `<svg viewBox="0 0 96 96" aria-hidden="true"><circle cx="48" cy="48
 function stemma(colori, sigla, classe = "") {
   const [a, b] = colori || ["#334155", "#f8fafc"];
   return `<div class="stemma ${classe}" style="background:linear-gradient(135deg, ${esc(a)} 0 50%, ${esc(b)} 50% 100%)"><span>${esc(sigla)}</span></div>`;
+}
+// DEC106: dove lo spazio è poco, di «Seattle Comets» basta «Comets»; un nome scelto dall'utente resta intero
+function nomeBreve(nome) {
+  const ultima = String(nome).split(" ").pop();
+  const altri = ((stato && stato.club_lega) || []).filter((c) => c.nome !== nome && c.nome.split(" ").pop() === ultima);
+  return ((opzioni && opzioni.soprannomi) || []).includes(ultima) && !altri.length ? ultima : nome;
 }
 const mini = (club) => (club ? stemma(club.colori, club.sigla, "mini") : "");
 const posB = (pos) => `<span class="pos r-${esc(String((opzioni.ruoli || {})[pos] || "").toLowerCase())}">${esc(pos)}</span>`;
@@ -268,22 +274,24 @@ function disegna() {
   testata();
   if (!stato) {
     strada = [];
-    pagina = null;
+    luoghi.clear();
+    pagina = disegnata = punto = null;
     aggiornaIndietro();
     return vistaIniziale();
   }
   const mio = ++giro;
-  const alto = segnaPagina();
+  segnaPagina();
   const vista = { ufficio: vistaUfficio, rosa: vistaRosa, mercato: vistaMercato, lega: vistaLega, notizie: vistaNotizie }[scheda];
   Promise.resolve(vista($("#vista"), mio))
-    .then(() => { if (alto != null && mio === giro) window.scrollTo(0, alto); })
+    .then(() => { if (mio === giro) finePagina(); })   // gli elenchi che arrivano dopo la pagina ora ci sono
     .catch((e) => avviso(e.message));
 }
 
 document.querySelectorAll("#schede button").forEach((b) => b.addEventListener("click", () => {
+  daScheda = scheda !== b.dataset.scheda;   // DEC104: una scheda si ritrova dov'era; toccata di nuovo, torna in cima
   scheda = b.dataset.scheda;
   if (scheda === "rosa") rosaClub = null;
-  window.scrollTo(0, 0);
+  inCima();
   disegna();
 }));
 
@@ -292,36 +300,121 @@ document.querySelectorAll("#schede button").forEach((b) => b.addEventListener("c
 // uno sopra l'altro. La freccia ‹ (nella testata per le pagine, nel foglio per i fogli) e il tasto Indietro del
 // telefono o del browser tornano alla schermata di prima: prima i fogli, dal più recente, poi le pagine, ognuna
 // scorsa dov'era. La croce chiude tutti i fogli. Il browser tiene una sola voce in più finché c'è dove tornare.
+// DEC104: una pagina si ritrova com'era: l'altezza, gli elenchi aperti con «Mostra altri», le parti aperte, le tabelle
+// scorse di lato, i filtri e, se ci si era andati da un foglio, il foglio. Vale tornando indietro, cambiando scheda in
+// basso e quando la stessa pagina si ridisegna dopo un'azione.
 const PAGINE_RICORDATE = 30;
-let strada = [];        // le pagine lasciate, dalla più vecchia: {pos, alto}
+let strada = [];        // le pagine lasciate, dalla più vecchia: {pos, alto, quadro, scelte, fase, fogli}
+const luoghi = new Map();   // posizione → l'ultima volta che si è lasciata, per le schede in basso
 let fogliSotto = [];    // i fogli coperti da quello aperto, dal più vecchio: {nodi, alto, contesto}
 let pagina = null;      // la posizione della pagina disegnata
-let altoPagina = 0;     // quanto è scorsa la pagina disegnata
-let ritorno = null;     // {alto}: il prossimo disegno torna a una pagina lasciata
+let disegnata = null;   // la posizione della pagina che si vede: finché il motore risponde è ancora quella di prima
+let altoPagina = 0;     // quanto era scorsa la pagina, e con quali scelte, all'ultimo tocco
+let sceltePagina = "";
+let altoVisto = 0;      // quanto è scorsa adesso
+let mossa = false;      // l'utente l'ha scorsa da quando è comparsa
+let punto = null;       // {alto, quadro, fogli, torna}: dove riportare la pagina che si disegna; alto null = dov'è adesso
+let ritorno = null;     // la pagina lasciata a cui torna il prossimo disegno
+let daScheda = false;   // il prossimo disegno arriva da una scheda in basso
+let fogliLasciati = null;   // {stato, elenco}: i fogli aperti quando si è andati a un'altra pagina
 let saltaPop = false;   // il prossimo popstate l'ha chiesto la pagina, non l'utente
 
-const posizione = () => JSON.stringify({ scheda, rosaClub, sezioneLega, sezioneMercato, vistaStoria });
-// Ogni cambio di pagina parte da un tocco: lo scorrimento si legge lì, prima che il tocco riporti la pagina in cima
-document.addEventListener("click", () => { altoPagina = window.scrollY; }, true);
+const posizione = () => JSON.stringify({ scheda, rosaClub, sezioneLega, sezioneMercato, vistaStoria,
+  dentro: scheda !== "lega" ? null : sezioneLega === "albo" ? sezioneAlbo : sezioneLega === "calendario" ? calVista : null });
+function vaiA(pos) {
+  let dentro;
+  ({ scheda, rosaClub, sezioneLega, sezioneMercato, vistaStoria, dentro } = JSON.parse(pos));
+  if (dentro && sezioneLega === "albo") sezioneAlbo = dentro;
+  if (dentro && sezioneLega === "calendario") calVista = dentro;
+}
+// Filtri e scelte dentro le pagine: non sono pagine a sé, ma tornando si ritrovano
+const leggiScelte = () => JSON.stringify({ filtro, filtroMercato, filtroMovimenti, clubStipendi, sceltaAlbo, sceltaLeader, sceltaSquadre, stagionePremi, calMese, livelloRosa });
+function rimettiScelte(testo) {
+  ({ filtro, filtroMercato, filtroMovimenti, clubStipendi, sceltaAlbo, sceltaLeader, sceltaSquadre, stagionePremi, calMese, livelloRosa } = JSON.parse(testo));
+}
+// Ogni cambio di pagina parte da un tocco: scorrimento e scelte si leggono lì, prima che il tocco li cambi
+for (const tipo of ["click", "change"]) {
+  document.addEventListener(tipo, () => { altoPagina = window.scrollY; sceltePagina = leggiScelte(); }, true);
+}
+window.addEventListener("scroll", () => { altoVisto = window.scrollY; }, { passive: true });
+for (const tipo of ["touchmove", "wheel"]) window.addEventListener(tipo, () => { mossa = true; }, { passive: true });
 if ("scrollRestoration" in history) history.scrollRestoration = "manual";   // lo scorrimento lo rimette la pagina
 
-// Ricorda la pagina lasciata; se si sta tornando indietro, dice dove riportare lo scorrimento
+// Gli elementi della pagina con un nome che resta lo stesso quando si ridisegna: il titolo della carta e il posto lì dentro
+function conNome(selettore) {
+  const visti = {};
+  return [...$("#vista").querySelectorAll(selettore)].map((x) => {
+    const carta = x.closest(".carta"), titolo = carta && carta.querySelector("h2, h3");
+    const t = titolo ? titolo.textContent : "";
+    visti[t] = (visti[t] || 0) + 1;
+    return [`${t}|${visti[t]}`, x];
+  });
+}
+// Che cosa è aperto nella pagina e quanto sono scorse di lato le tabelle
+function leggiQuadro() {
+  return { altri: conNome(".altri").filter(([, x]) => !x.hidden).map(([k]) => k),
+    aperti: conNome("details").map(([k, x]) => [k, x.open]),
+    lati: conNome(".scorre, .tabellone").filter(([, x]) => x.scrollLeft).map(([k, x]) => [k, x.scrollLeft]) };
+}
+function mostraAltri(x) {
+  const b = (x.closest("table") || x).nextElementSibling;
+  x.hidden = false;
+  if (b && b.classList.contains("mostra-altri")) b.remove();
+}
+function rimettiQuadro(q, torna) {
+  for (const [k, x] of conNome(".altri")) if (q.altri.includes(k)) mostraAltri(x);
+  const aperti = Object.fromEntries(q.aperti), lati = Object.fromEntries(q.lati);
+  for (const [k, x] of conNome("details")) if (k in aperti) x.open = aperti[k];
+  // un tabellone ridisegnato dopo una gara si centra da solo: si rimette com'era solo tornando indietro
+  for (const [k, x] of conNome(".scorre, .tabellone")) if (k in lati && (torna || !x.classList.contains("tabellone"))) x.scrollLeft = lati[k];
+}
+
+// La pagina nuova prende il posto di quella di prima, subito riportata dov'era (per quanto è già lunga)
+function posa(v, html) {
+  v.innerHTML = html;
+  disegnata = pagina;
+  mossa = false;
+  if (!punto) return;
+  if (punto.alto == null) punto.alto = altoVisto;
+  rimettiPunto();
+}
+function rimettiPunto() {
+  if (punto.quadro) rimettiQuadro(punto.quadro, punto.torna);
+  if (Math.abs(window.scrollY - punto.alto) > 1) window.scrollTo(0, punto.alto);
+}
+// Quando ci sono anche gli elenchi che arrivano dopo; se intanto l'utente ha scorso, si resta dov'è
+function finePagina() {
+  if (!punto) return;
+  if (!mossa) rimettiPunto();
+  const { fogli } = punto;
+  punto = null;
+  if (fogli && fogli.stato === stato && !fogliAperti()) riapriFogli(fogli.elenco);   // se intanto non è cambiato niente
+}
+// Una pagina che cambia (una fase nuova, il mercato del giorno dopo) si guarda dall'inizio
+function inCima() {
+  punto = null;
+  altoVisto = 0;
+  window.scrollTo(0, 0);
+}
+
+// Ricorda la pagina lasciata e dice dove riportare quella che si disegna: dov'era, se la si ritrova
 function segnaPagina() {
   const p = posizione();
-  if (ritorno) {
-    const { alto } = ritorno;
-    ritorno = null;
-    pagina = p;
-    aggiornaIndietro();
-    return alto;
-  }
-  if (pagina && p !== pagina) {
-    strada.push({ pos: pagina, alto: altoPagina });
+  const lasciata = { pos: pagina, alto: ritorno ? window.scrollY : altoPagina, quadro: disegnata === pagina ? leggiQuadro() : null, scelte: sceltePagina, fase: stato.fase, fogli: fogliLasciati };
+  // l'Ufficio di un'altra fase è un'altra pagina
+  const comEra = (l) => (scheda === "ufficio" && l.fase !== stato.fase ? { alto: 0, torna: true } : { alto: l.alto, quadro: l.quadro, fogli: l.fogli, torna: true });
+  if (pagina && p !== pagina) luoghi.set(pagina, { ...lasciata, fogli: null });
+  if (ritorno) punto = comEra(ritorno);
+  else if (p === pagina) punto = { alto: null, quadro: lasciata.quadro };
+  else {
+    if (pagina) strada.push(lasciata);
     if (strada.length > PAGINE_RICORDATE) strada.shift();
+    punto = daScheda && luoghi.has(p) ? comEra(luoghi.get(p)) : null;
   }
+  ritorno = fogliLasciati = null;
+  daScheda = false;
   pagina = p;
   aggiornaIndietro();
-  return null;
 }
 
 const fogliAperti = () => !$("#foglio").hidden;
@@ -335,9 +428,10 @@ function indietro() {
     else if (rotazioneCambiata()) abbandonaRotazione().then((si) => si && chiudiFoglio());
     else chiudiFoglio();
   } else if (strada.length) {
-    const { pos, alto } = strada.pop();
-    ({ scheda, rosaClub, sezioneLega, sezioneMercato, vistaStoria } = JSON.parse(pos));
-    ritorno = { alto };
+    const lasciata = strada.pop();
+    vaiA(lasciata.pos);
+    if (lasciata.scelte) rimettiScelte(lasciata.scelte);
+    ritorno = lasciata;
     disegna();
   }
   aggiornaIndietro();
@@ -366,13 +460,15 @@ window.addEventListener("popstate", () => {
 
 // ------------------------------------------------------------ foglio che sale dal basso
 // Un foglio aperto sopra un altro lo copre: quello sotto resta com'era (anche le scelte fatte) e la freccia ci torna
+function copriFoglio() {
+  const c = $("#foglio-contenuto"), nodi = document.createDocumentFragment(), alto = $(".foglio-corpo").scrollTop;
+  const lati = [...c.querySelectorAll(".scorre, .tabellone")].map((x) => x.scrollLeft);   // staccati li perdono
+  while (c.firstChild) nodi.appendChild(c.firstChild);
+  fogliSotto.push({ nodi, alto, lati, contesto: { graficati, partitaAperta, confrontoDa } });
+}
 function apriFoglio(html) {
   const c = $("#foglio-contenuto");
-  if (fogliAperti() && c.firstChild) {
-    const nodi = document.createDocumentFragment();
-    while (c.firstChild) nodi.appendChild(c.firstChild);
-    fogliSotto.push({ nodi, alto: $(".foglio-corpo").scrollTop, contesto: { graficati, partitaAperta, confrontoDa } });
-  }
+  if (fogliAperti() && c.firstChild) copriFoglio();
   c.innerHTML = html;
   $("#foglio").hidden = false;
   document.body.classList.add("foglio-aperto");
@@ -382,7 +478,24 @@ function apriFoglio(html) {
 function rimettiFoglio(f) {
   $("#foglio-contenuto").replaceChildren(f.nodi);
   ({ graficati, partitaAperta, confrontoDa } = f.contesto);
+  $("#foglio-contenuto").querySelectorAll(".scorre, .tabellone").forEach((x, i) => { x.scrollLeft = f.lati[i] || 0; });
+  $("#foglio-indietro").hidden = !fogliSotto.length;   // sta sopra il testo: se sparisce dopo, lo sposta
   $(".foglio-corpo").scrollTop = f.alto;
+}
+// Da un foglio si va a un'altra pagina: tornando indietro si ritrova il foglio (la rotazione no: si chiude con chiudiFoglio)
+function lasciaFogli() {
+  if (fogliAperti() && !rot) {
+    copriFoglio();
+    fogliLasciati = { stato, elenco: fogliSotto };
+  }
+  chiudiFoglio();
+}
+function riapriFogli(elenco) {
+  fogliSotto = elenco.slice();
+  $("#foglio").hidden = false;
+  document.body.classList.add("foglio-aperto");
+  rimettiFoglio(fogliSotto.pop());
+  aggiornaIndietro();
 }
 function chiudiFoglio() {
   rot = null;   // DEC75: la rotazione non salvata si lascia solo dopo la conferma
@@ -542,7 +655,7 @@ async function menuIniziale() {
   stato = null;
   chiudiFoglio();
   disegna();
-  window.scrollTo(0, 0);
+  inCima();
 }
 
 // ------------------------------------------------------------ copertina e nuova carriera
@@ -607,8 +720,19 @@ function opzioniPosizione(squadre, scelta) {
 function campiNomi(squadre, valori = []) {
   return Array.from({ length: squadre - 1 }, (_, i) =>
     `<input class="n-altro" maxlength="${opzioni.nome_massimo}" autocomplete="off" aria-label="Nome dell'altro club ${i + 1}"
-      placeholder="${i + 1}° club: a caso" value="${esc(valori[i] || "")}">`).join("");
+      placeholder="${esc(nomiCaso[i + 1] || `${i + 1}° club: a caso`)}" value="${esc(valori[i] || "")}">`).join("");
 }
+// DEC106: città e soprannome a caso, nuovi a ogni carriera: si vedono in grigio nei campi, e valgono dove l'utente non scrive
+let nomiCaso = [];
+async function mescolaNomi() {
+  try {
+    nomiCaso = await chiama("nomi_club");
+  } catch (e) { return avviso(e.message); }
+  if (!$("#n-nome")) return;
+  $("#n-nome").placeholder = nomiCaso[0];
+  document.querySelectorAll(".n-altro").forEach((x, i) => { x.placeholder = nomiCaso[i + 1]; });
+}
+const nomeScelto = (x) => x.value.trim() || (nomiCaso.length ? x.placeholder : "");
 
 function moduloNuova() {
   const o = opzioni, p = o.predefiniti;
@@ -616,7 +740,9 @@ function moduloNuova() {
     `<option value="${esc(nome)}" ${nome === p.livello ? "selected" : ""}>${esc(nome)} · direttori del computer con competenza ${comp}</option>`).join("");
   return `<div class="carta"><h2>Nuova carriera</h2>
     <div class="campo"><label for="n-nome">Nome del tuo club</label>
-      <input id="n-nome" maxlength="${o.nome_massimo}" autocomplete="off" placeholder="Vuoto: un nome a caso"></div>
+      <input id="n-nome" maxlength="${o.nome_massimo}" autocomplete="off" placeholder="${esc(nomiCaso[0] || "Vuoto: un nome a caso")}">
+      <div class="tenue piccolo aiuto">Città e soprannome in grigio sono a caso: scrivi il tuo, oppure lasciali.</div>
+      <button class="bottone secondario piccolo" data-azione="mescola-nomi">Altri nomi a caso</button></div>
     <div class="due">
       <div class="campo"><label for="n-c1">Primo colore</label><input id="n-c1" type="color" value="#1d4ed8"></div>
       <div class="campo"><label for="n-c2">Secondo colore</label><input id="n-c2" type="color" value="#d4ff3a"></div>
@@ -639,7 +765,7 @@ function moduloNuova() {
       .map((k) => `<option value="${k}" ${k === (p.gironi || 2) ? "selected" : ""}>${esc(NOMI_GIRONI[k] || `${k} volte`)}</option>`).join("")}</select>
       <div id="n-gironi-testo" class="tenue piccolo aiuto">${testoGironi(p.squadre, p.gironi || 2)}</div></div>
     <details class="nomi-altri"><summary>Nomi degli altri club</summary>
-      <p class="tenue piccolo">Scrivi solo quelli che vuoi: gli altri prendono un nome a caso tra i 30 del gioco. I colori di ogni club restano i suoi.</p>
+      <p class="tenue piccolo">Scrivi solo quelli che vuoi cambiare: gli altri restano quelli in grigio.</p>
       <div id="n-nomi" class="campo nomi-griglia">${campiNomi(p.squadre)}</div></details>
     <div class="campo"><label for="n-inventati">Giocatori e tecnici</label><select id="n-inventati">
         <option value="veri" ${p.inventati || p.oggi ? "" : "selected"}>Veri: i grandi di tutte le epoche</option>
@@ -702,18 +828,19 @@ function vistaIniziale() {
     ${carriere.length ? cartaCarriere() : ""}
     ${moduloNuova()}
     ${cartaSalvataggio()}`;
+  mescolaNomi();
 }
 
 async function nuovaCarriera() {
   const posizione = $("#n-posizione").value;
   const args = {
-    nome: $("#n-nome").value.trim(), colori: [$("#n-c1").value, $("#n-c2").value], squadre: Number($("#n-squadre").value),
+    nome: nomeScelto($("#n-nome")), colori: [$("#n-c1").value, $("#n-c2").value], squadre: Number($("#n-squadre").value),
     livello: $("#n-livello").value, posizione: posizione ? Number(posizione) : null, tetto: $("#n-tetto").value,
     lotteria: $("#n-lotteria").value, esonero: $("#n-esonero").checked,
     inventati: $("#n-inventati").value === "inventati", oggi: $("#n-inventati").value === "oggi",
     playoff: Number($("#n-playoff").value), play_in: $("#n-playin").value === "si",
     gironi: Number($("#n-gironi").value),
-    nomi: [...document.querySelectorAll(".n-altro")].map((x) => x.value.trim()),
+    nomi: [...document.querySelectorAll(".n-altro")].map(nomeScelto),
   };
   scheda = "ufficio";
   durata = null;
@@ -786,14 +913,20 @@ function sceltaAnni(el) {
 
 function cartaCassa() {
   const s = stato;
+  const cassa = importo(s.cassa);
   if (FASI_INIZIALI.includes(s.fase)) {
-    return `<div class="carta"><h3>Cassa</h3><div class="cifre">${cifra("in cassa", cr(s.cassa))}${cifra("da spendere", cr(s.disponibile))}</div>
+    return `<div class="carta"><h3>Cassa</h3><div class="cifre">${cifra("in cassa", cassa)}${cifra("da spendere", cr(s.disponibile))}</div>
       <p class="tenue piccolo">Tecnico e staff si pagano dalla cassa del club a inizio stagione: «da spendere» è quello che resta.</p></div>`;
   }
-  return `<div class="carta"><h3>Cassa e tetto</h3><div class="cifre">${cifra("in cassa", cr(s.cassa))}${cifra("da spendere", cr(s.disponibile))}
-      ${cifra("monte ingaggi", cr(s.monte))}${cifra("tetto", tettoT(s.tetto))}${s.soglia_tassa != null ? cifra("soglia tassa", cr(s.soglia_tassa)) : ""}</div>
-    <p class="tenue piccolo">Dalla cassa si pagano tecnico e staff, a inizio stagione, la tassa di lusso e i crediti degli scambi.
-      Gli stipendi dei giocatori stanno nel monte ingaggi, che conta per il tetto.</p></div>`;
+  const k = s.conti || {};
+  const avviso = k.rosso ? `<p class="piccolo t-rossa">Il club è in debito${k.mercato_fermo ? ": il mercato è bloccato finché la cassa non torna sopra zero" : ""}.</p>`
+    : k.attesa != null && k.attesa < 0 ? `<p class="piccolo t-rossa">Attento: così ${k.aperta ? "chiudi la stagione" : "chiuderai la prossima stagione"} in rosso.</p>` : "";
+  return `<div class="carta ${avviso ? "in-evidenza" : ""}"><h3>Cassa e tetto</h3><div class="cifre">${cifra("in cassa", cassa)}${cifra("da spendere", cr(s.disponibile))}
+      ${k.attesa != null ? cifra(k.aperta ? "previsti a fine stagione" : "previsti tra un anno", importo(k.attesa)) : ""}
+      ${cifra("monte ingaggi", cr(s.monte))}${cifra("tetto", tettoT(s.tetto))}${s.soglia_tassa != null ? cifra("soglia tassa", cr(s.soglia_tassa)) : ""}</div>${avviso}
+    <p class="tenue piccolo">Durante l'anno la cassa paga tecnico, staff, tassa di lusso e crediti degli scambi. In estate entrano i guadagni ed escono
+      gli stipendi dei giocatori.</p>
+    <div class="bottoni"><button class="bottone secondario piccolo" data-azione="apri-bilancio">Apri il bilancio</button></div></div>`;
 }
 
 function cartaStaff() {
@@ -967,9 +1100,9 @@ const VISTE_UFFICIO = {
 async function vistaUfficio(v, mio) {
   const html = await VISTE_UFFICIO[stato.fase]();
   if (mio !== giro) return;
-  v.innerHTML = html;
+  posa(v, html);
   centraBracket(v);
-  if ($("#elenco", v)) caricaElenco();
+  if ($("#elenco", v)) await caricaElenco();
 }
 
 // Posizione dell'utente nel primo giro del draft iniziale (dall'ordine del tabellone)
@@ -1118,7 +1251,7 @@ async function avanzaConCalma() {
       const prima = stato.fase;
       const s = await chiama("avanza_draft", { modo: "una" });
       if (s && s.fase) stato = s;
-      if (stato.fase !== prima) { nuovaFase(); window.scrollTo(0, 0); break; }
+      if (stato.fase !== prima) { nuovaFase(); inCima(); break; }
       if (scheda === "ufficio") disegna(); else testata();
       await pausa(900);
     }
@@ -1243,8 +1376,8 @@ function rigaImportanza() {
 function rigaRisultato(r) {
   const mia = [r.casa.numero, r.ospite.numero].includes(stato.club.numero);
   const ts = r.supplementari ? ` <small>${r.supplementari > 1 ? `${r.supplementari} t.s.` : "d.t.s."}</small>` : "";
-  const dentro = `<span class="squadra">${mini(r.casa)}<span>${esc(r.casa.nome)}</span></span><b class="punteggio">${r.punti[0]}–${r.punti[1]}${ts}</b>`
-    + `<span class="squadra destra"><span>${esc(r.ospite.nome)}</span>${mini(r.ospite)}</span>`;
+  const dentro = `<span class="squadra">${mini(r.casa)}<span>${esc(nomeBreve(r.casa.nome))}</span></span><b class="punteggio">${r.punti[0]}–${r.punti[1]}${ts}</b>`
+    + `<span class="squadra destra"><span>${esc(nomeBreve(r.ospite.nome))}</span>${mini(r.ospite)}</span>`;
   const classe = mia ? "mio" : r.casa.numero == null ? "stelle" : "";   // DEC76: «Squadra Jokić» va intero, anche su due righe
   return r.dettaglio ? `<button class="risultato ${classe}" data-partita="${esc(r.chiave)}">${dentro}</button>`
     : `<div class="risultato ${classe}">${dentro}</div>`;
@@ -1389,9 +1522,9 @@ function rigaSerie(s) {
   const g = s.gare[0];
   const [a, b] = serie ? s.vittorie : g ? puntiAltaBassa(s, g) : ["", ""];
   const v = s.vincente && s.vincente.numero;
-  const dentro = `<span class="squadra ${v === s.alta.numero ? "vince" : ""}">${mini(s.alta)}<span>${esc(s.alta.nome)}</span></span>`
+  const dentro = `<span class="squadra ${v === s.alta.numero ? "vince" : ""}">${mini(s.alta)}<span>${esc(nomeBreve(s.alta.nome))}</span></span>`
     + `<b class="punteggio">${g || serie ? `${a}–${b}` : "–"}</b>`
-    + `<span class="squadra destra ${v === s.bassa.numero ? "vince" : ""}"><span>${esc(s.bassa.nome)}</span>${mini(s.bassa)}</span>`;
+    + `<span class="squadra destra ${v === s.bassa.numero ? "vince" : ""}"><span>${esc(nomeBreve(s.bassa.nome))}</span>${mini(s.bassa)}</span>`;
   const classe = `risultato ${s.utente ? "mio" : ""}`;
   if (serie && s.gare.length) return `<button class="${classe}" data-serie="${esc(s.chiave)}">${dentro}</button>`;
   if (!serie && g && g.dettaglio) return `<button class="${classe}" data-partita="${esc(g.chiave)}">${dentro}</button>`;
@@ -1404,7 +1537,7 @@ function rigaSerie(s) {
 function incontroBracket(x, turno) {
   const mio = (p) => p.club && p.club.numero === stato.club.numero;
   const posti = x.posti.map((p) => `<span class="posto ${p.vince ? "vince" : x.finito ? "perde" : ""} ${mio(p) ? "mio" : ""}">
-    <small>${p.testa ?? ""}</small>${p.club ? mini(p.club) : ""}<span class="nome">${p.club ? esc(p.club.nome) : turno ? "" : "dal play-in"}</span><b>${p.punti ?? ""}</b></span>`).join("");
+    <small>${p.testa ?? ""}</small>${p.club ? mini(p.club) : ""}<span class="nome">${p.club ? esc(nomeBreve(p.club.nome)) : turno ? "" : "dal play-in"}</span><b>${p.punti ?? ""}</b></span>`).join("");
   const segui = x.utente && !(x.finito && !x.posti.some((p) => p.vince && mio(p)));
   const attributi = `class="incontro ${segui ? "segui" : ""}" data-turno="${turno}"`;
   return `<div class="nodo">${x.chiave ? `<button ${attributi} data-${x.chiave[0] === "p" ? "serie" : "partita"}="${esc(x.chiave)}">${posti}</button>` : `<div ${attributi}>${posti}</div>`}</div>`;
@@ -1476,7 +1609,7 @@ function cartaFinestra() {
   const fino = !f.stagione ? "" : ["prestagione", "stagione"].includes(stato.fase) ? ` · fino alla giornata ${f.fino_giornata}` : " · fino a metà stagione";
   return `<div class="carta"><h3>Finestra degli scambi${fino}</h3>
     <p class="tenue piccolo">Scegli chi dai e chi chiedi: il club risponde secondo le sue stime. Proponi quanto vuoi, ma ogni no rende quel club un po' più esigente.
-      Puoi partire anche dalla rosa di un club o da un giocatore cercato nel Mercato. Con «Cerca offerte» scegli chi metti sul mercato e i club interessati ti fanno un'offerta.</p>
+      Puoi partire anche dalla rosa di un club o da un giocatore cercato nel Mercato. Con «Cerca offerte» scegli chi metti sul mercato e i club interessati ti fanno un'offerta.</p>${avvisoBloccato("scambi")}
     <div class="bottoni"><button class="bottone secondario piccolo" data-azione="scambio">Proponi uno scambio</button>
       <button class="bottone secondario piccolo" data-azione="cerca-offerte">Cerca offerte</button></div>
     ${ricevute || contro ? '<p class="piccolo nota-proposte">Con «Controproposta» parti da quello che ti chiedono e lo cambi: giocatori, scelte e crediti.</p>' + ricevute + contro : '<p class="tenue piccolo">Nessuna proposta da valutare.</p>'}</div>`;
@@ -1585,6 +1718,7 @@ function ufficioTecnico() {
   return `<div class="carta in-evidenza"><h2>Tecnico e staff</h2>
       <p class="tenue piccolo">Chi ha il contratto scaduto si rinnova allo stipendio di oggi o si sostituisce; se la cassa paga un tecnico, il tecnico serve.
         Chi non rinnovi se ne va quando confermi.</p>
+      ${s.cassa < 0 ? '<p class="piccolo t-rossa">Sei in debito: non puoi rinnovare né assumere nessuno. Chi ha ancora un contratto resta; senza tecnico allena un traghettatore.</p>' : ""}
       ${sceltaDurata()}<div class="lista">${righe}</div>
       <div class="bottoni"><button class="bottone" data-azione="tieni-tecnico">Conferma e passa ai rinnovi</button></div></div>${cartaCassa()}`;
 }
@@ -1844,7 +1978,7 @@ const CLIMA = { si: ["verde", "verso il sì"], no: ["rossa", "verso il no"], bil
 
 const bottoneVoto = (tema, voto) => {
   const scelto = sceltaVoti.voti[tema] === voto;
-  return `<button class="bottone voto ${scelto ? "" : "secondario"}" data-azione="riunione-scegli" data-tema="${esc(tema)}" data-voto="${voto ? "si" : "no"}" aria-pressed="${scelto}">${voto ? "Sì" : "No"}</button>`;
+  return `<button class="bottone voto ${scelto ? "" : "secondario"}" data-azione="riunione-scegli" data-tema="${esc(tema)}" data-voto="${voto ? "si" : "no"}" aria-pressed="${scelto}">${sceltaVoti.decido ? (voto ? "Approva" : "Respingi") : voto ? "Sì" : "No"}</button>`;
 };
 
 const cambioRegola = (p) => `<p class="cambio-regola"><span><small>Oggi</small>${esc(p.oggi)}</span><span class="freccia" aria-hidden="true">→</span><span><small>Proposta</small><b>${esc(p.dopo)}</b></span></p>`;
@@ -1872,7 +2006,7 @@ function esitoProposta(p, aperta = false) {
   const club = (xs) => (xs.length ? xs.map((c) => `<span class="club-riga">${mini(c)}<span>${esc(c.nome)}</span></span>`).join("") : '<span class="tenue">nessuno</span>');
   return `<div class="esito-proposta"><p><b>${esc(p.titolo)}</b> <span class="etichetta ${p.approvata ? "verde" : "rossa"}">${p.approvata ? "approvata" : "respinta"}</span>${p.tua ? ' <span class="etichetta">la tua proposta</span>' : ""}</p>
     <p class="piccolo">${esc(p.oggi)} → ${esc(p.dopo)}</p>
-    <p class="piccolo">${p.favorevoli} sì e ${p.contrari} no${p.tuo == null ? "" : ` · tu hai votato ${p.tuo ? "sì" : "no"}`}.${p.approvata && aperta ? ` ${esc(p.quando)}` : ""}</p>
+    <p class="piccolo">${p.decisa_da_te ? `Hai deciso tu. La lega era ${p.favorevoli} sì e ${p.contrari} no` : `${p.favorevoli} sì e ${p.contrari} no${p.tuo == null ? "" : ` · tu hai votato ${p.tuo ? "sì" : "no"}`}`}.${p.approvata && aperta ? ` ${esc(p.quando)}` : ""}</p>
     <details><summary>Chi ha votato sì e chi no</summary><p class="piccolo"><b>Sì</b></p><div class="club-voti">${club(p.si)}</div>
       <p class="piccolo"><b>No</b></p><div class="club-voti">${club(p.no)}</div></details></div>`;
 }
@@ -1884,17 +2018,21 @@ const cartaRegoleLega = (d) => `<div class="carta"><h3>Le regole di oggi</h3>
 async function ufficioRiunione() {
   const d = await chiama("riunioni"), r = d.oggi;
   if (r.votata) {
-    return `<div class="carta in-evidenza"><h2>La lega ha votato</h2>
+    return `<div class="carta in-evidenza"><h2>${r.proposte.some((p) => p.decisa_da_te) ? "Hai deciso tu" : "La lega ha votato"}</h2>
         ${r.proposte.map((p) => esitoProposta(p, true)).join("")}
         <div class="bottoni"><button class="bottone" data-azione="riunione-chiudi">Vai agli scambi</button></div></div>${cartaRegoleLega(d)}`;
   }
   const chiave = `${attiva}|${stato.stagione}`;
-  if (!sceltaVoti || sceltaVoti.chiave !== chiave) sceltaVoti = { chiave, voti: {} };
+  if (!sceltaVoti || sceltaVoti.chiave !== chiave) sceltaVoti = { chiave, voti: {}, decido: false };
+  for (const p of r.proposte) if (p.impegno != null && sceltaVoti.voti[p.tema] == null) sceltaVoti.voti[p.tema] = p.impegno;
+  if (sceltaVoti.decido) return riunioneDecisa(d);
   for (const p of r.proposte) if (p.impegno != null) sceltaVoti.voti[p.tema] = p.impegno;
   return `<div class="carta in-evidenza"><h2>Riunione di lega</h2>
       <p>I club votano ${r.proposte.length} proposte per cambiare le regole. Ogni club ha un voto: per approvarne una servono ${r.servono} sì su ${r.squadre}.</p>
       <p class="tenue piccolo">Gli altri hanno già deciso, guardando al loro interesse: l'etichetta dice che aria tira. Quando il voto è in bilico il tuo può bastare.</p>
-      <p class="piccolo">${testoColloqui(r.colloqui.massimi - r.colloqui.fatti)}</p></div>
+      <p class="piccolo">${testoColloqui(r.colloqui.massimi - r.colloqui.fatti)}</p>
+      <div class="bottoni"><button class="bottone secondario" data-azione="riunione-decido">Decido io</button></div>
+      <p class="tenue piccolo">Con «Decido io» salti il voto: approvi o respingi ogni proposta e puoi aggiungerne altre.</p></div>
     ${r.proposte.map(cartaRiforma).join("")}
     ${r.presentata ? "" : `<div class="carta"><h3>La tua proposta</h3>${r.da_presentare.length ? `<p class="piccolo">Puoi presentarne una a estate, su un tema che la lega non sta già votando.</p>
       <div class="bottoni"><button class="bottone secondario" data-azione="riunione-presenta">Presenta una proposta</button></div>`
@@ -1908,21 +2046,37 @@ function scegliVoto(el) {
   document.querySelector(`[data-voti="${CSS.escape(tema)}"]`).innerHTML = bottoneVoto(tema, true) + bottoneVoto(tema, false);
 }
 
+// DEC105: l'utente decide al posto della lega; i voti degli altri si vedono ma non contano
+function riunioneDecisa(d) {
+  const r = d.oggi;
+  const carta = (p) => `<div class="carta proposta-lega"><h3>${esc(p.titolo)}</h3>${cambioRegola(p)}
+    <p class="tenue piccolo">${esc(p.quando)} ${testoPosizioni(p)}</p>
+    <div class="bottoni" data-voti="${esc(p.tema)}">${bottoneVoto(p.tema, true)}${bottoneVoto(p.tema, false)}</div></div>`;
+  return `<div class="carta in-evidenza"><h2>Riunione di lega: decidi tu</h2>
+      <p>Ogni proposta passa o non passa come dici tu: il voto degli altri club non conta, e nemmeno i voti che hai promesso.</p>
+      <div class="bottoni"><button class="bottone secondario" data-azione="riunione-decido">Torna al voto della lega</button></div></div>
+    ${r.proposte.map(carta).join("")}
+    ${r.da_decidere.length ? `<div class="carta"><h3>Altre regole</h3><p class="piccolo">Puoi aggiungere tutte le proposte che vuoi.</p>
+      <div class="bottoni"><button class="bottone secondario" data-azione="riunione-presenta">Aggiungi una proposta</button></div></div>` : ""}
+    <div class="carta"><div class="bottoni"><button class="bottone" data-azione="riunione-vota">Conferma le decisioni</button></div></div>${cartaRegoleLega(d)}`;
+}
+
 // La proposta tua: ogni tema con i valori possibili e a chi convengono
 async function apriPresenta() {
   try {
-    const { oggi: r } = await chiama("riunioni");
-    apriFoglio(`<h2>Presenta una proposta</h2>
-      <p class="tenue piccolo">Una sola a estate, e dopo non si ritira. Gli altri club decidono subito, guardando al loro interesse; il tuo voto è sì.</p>
-      ${r.da_presentare.map((t) => `<div class="carta"><h3>${esc(t.nome)}</h3><p class="tenue piccolo">Oggi: ${esc(t.oggi)}.</p>
+    const { oggi: r } = await chiama("riunioni"), { decido } = sceltaVoti;
+    apriFoglio(`<h2>${decido ? "Aggiungi" : "Presenta"} una proposta</h2>
+      <p class="tenue piccolo">${decido ? "Quante ne vuoi, una per tema: poi le approvi tu." : "Una sola a estate, e dopo non si ritira. Gli altri club decidono subito, guardando al loro interesse; il tuo voto è sì."}</p>
+      ${(decido ? r.da_decidere : r.da_presentare).map((t) => `<div class="carta"><h3>${esc(t.nome)}</h3><p class="tenue piccolo">Oggi: ${esc(t.oggi)}.</p>
         ${t.opzioni.map((o, i) => `<div class="opzione-lega"><p><b>${esc(maiuscola(o.dopo))}</b></p>
           <p class="piccolo"><b>Chi ci guadagna:</b> ${esc(o.conviene)}.</p><p class="piccolo"><b>Chi ci perde:</b> ${esc(o.non_conviene)}.</p>
-          <div class="bottoni"><button class="bottone secondario piccolo" data-azione="riunione-proponi" data-tema="${esc(t.tema)}" data-opzione="${i}" data-titolo="${esc(o.titolo)}" data-dopo="${esc(o.dopo)}">Presentala</button></div></div>`).join("")}</div>`).join("")}`);
+          <div class="bottoni"><button class="bottone secondario piccolo" data-azione="riunione-proponi" data-tema="${esc(t.tema)}" data-opzione="${i}" data-titolo="${esc(o.titolo)}" data-dopo="${esc(o.dopo)}">${decido ? "Aggiungila" : "Presentala"}</button></div></div>`).join("")}</div>`).join("")}`);
   } catch (e) { avviso(e.message); }
 }
 
 async function presentaProposta(el) {
   const { tema, opzione, titolo, dopo } = el.dataset;
+  if (sceltaVoti.decido) return azione("presenta", { tema, opzione: Number(opzione), decido: true }, "Aggiungo la proposta…");
   if (!(await conferma({ titolo: "Presentare questa proposta?", testo: `${titolo}: ${dopo}. È una sola a estate e non si ritira.`, si: "Presentala" }))) return;
   if (await azione("presenta", { tema, opzione: Number(opzione) }, "I club la leggono…")) avviso("Proposta presentata: guarda che aria tira", true);
 }
@@ -1986,9 +2140,12 @@ async function parlaClub(el) {
 }
 
 async function votaRiunione() {
+  const { decido } = sceltaVoti;
   const mancano = [...document.querySelectorAll("[data-voti]")].filter((x) => sceltaVoti.voti[x.dataset.voti] == null).length;
-  if (mancano) return avviso(mancano === 1 ? "Manca il voto a una proposta" : `Mancano i voti a ${mancano} proposte`);
-  if (await azione("vota", { voti: sceltaVoti.voti }, "La lega conta i voti…")) window.scrollTo(0, 0);
+  const che = decido ? ["la decisione su", "le decisioni su"] : ["il voto a", "i voti a"];
+  if (mancano) return avviso(mancano === 1 ? `Manca ${che[0]} una proposta` : `Mancano ${che[1]} ${mancano} proposte`);
+  if (decido && !(await conferma({ titolo: "Confermare le decisioni?", testo: "Valgono al posto del voto della lega: dopo non si cambiano più.", si: "Conferma" }))) return;
+  if (await azione("vota", decido ? { voti: sceltaVoti.voti, decido } : { voti: sceltaVoti.voti }, "La lega conta i voti…")) inCima();
 }
 
 // ---------------- DEC94: draft di espansione
@@ -2043,7 +2200,14 @@ async function confermaProtetti() {
   const x = sceltaProtetti, mancano = x.quanti - x.ids.length;
   if (mancano) return avviso(`Puoi proteggerne ${mancano === 1 ? "ancora uno" : `ancora ${mancano}`}`);
   if (!(await conferma({ titolo: "Confermare i protetti?", testo: "Le squadre nuove scelgono subito: dopo non si cambia più.", si: "Conferma" }))) return;
-  if (await azione("proteggi", { ids: x.ids }, "Le squadre nuove scelgono…")) window.scrollTo(0, 0);
+  if (await azione("proteggi", { ids: x.ids }, "Le squadre nuove scelgono…")) inCima();
+}
+
+// DEC107: con i conti in rosso e il mercato bloccato, che cosa si può fare ancora
+function avvisoBloccato(che) {
+  if (!stato.conti || !stato.conti.mercato_fermo) return "";
+  const testo = { offerte: `puoi offrire solo il minimo, ${cr(stato.stipendio_minimo)}`, scambi: "negli scambi non puoi prendere più stipendi di quanti ne cedi" }[che];
+  return `<p class="piccolo t-rossa">Sei in debito e il mercato è bloccato: ${testo}.</p>`;
 }
 
 function ufficioScambi() {
@@ -2054,7 +2218,7 @@ function ufficioScambi() {
 // DEC90: il mercato dura 6 giornate; dopo ognuna chi ha una tua offerta firma, sceglie un altro club o ti risponde
 const quantiClub = (n) => (n == null ? "" : n === 0 ? "nessun club lo cerca" : n === 1 ? "lo cerca un club" : `lo cercano ${n} club`);
 
-const OSTACOLI = { rosa: "hai la rosa piena", tetto: "lo stipendio non entra nelle regole del tetto" };
+const OSTACOLI = { rosa: "hai la rosa piena", tetto: "lo stipendio non entra nelle regole del tetto", conti: "con i conti in rosso puoi offrire solo il minimo" };
 
 function testoOfferta(v) {
   if (v.offerta == null) return "";
@@ -2098,7 +2262,7 @@ function ufficioSvincolati() {
       <p class="tenue piccolo">Alla fine di ogni giornata chi ha un'offerta che gli piace firma; gli altri aspettano e chiedono un po' meno il giorno dopo, ma intanto i club finiscono
         soldi e posti. Contano lo stipendio, il posto da titolare, il club di prima e la forza della squadra. Le tue offerte restano valide finché non le ritiri.</p>
       <div class="cifre">${cifra("monte ingaggi", cr(s.monte))}${cifra("tetto", tettoT(s.tetto))}${cifra("stipendio minimo", cr(s.stipendio_minimo))}${cifra("giocatori", s.rosa)}</div>
-      <h3>Le tue offerte</h3>${listaOfferte() || '<p class="tenue piccolo">Nessuna offerta.</p>'}
+      ${avvisoBloccato("offerte")}<h3>Le tue offerte</h3>${listaOfferte() || '<p class="tenue piccolo">Nessuna offerta.</p>'}
       <div class="bottoni"><button class="bottone" data-azione="giornata-mercato">${ultima ? "Gioca l'ultima giornata" : "Fine della giornata"}</button>
         ${ultima ? "" : '<button class="bottone secondario" data-azione="chiudi-mercato">Simula tutto</button>'}</div></div>
     ${cartaFirmeGiornata()}${cartaInvitatiSummer()}${cartaTuoiScaduti()}${cartaAnticipati()}${filtriElenco("Svincolati")}${cartaNotizie()}`;
@@ -2201,13 +2365,14 @@ function azioniGiocatore(g) {
     const v = g.svincolato;
     // DEC41: la durata la scegli tu, fino al massimo per la sua età
     const anniOfferta = v.anni_offerta ?? v.durata;
-    parti.push(`<div class="due"><div class="campo"><label for="offerta">Stipendio della prima stagione</label>
-        <input id="offerta" inputmode="decimal" autocomplete="off" value="${cr(v.offerta ?? v.richiesta)}"></div>
+    const pronta = v.offerta ?? (stato.conti && stato.conti.mercato_fermo ? v.stipendio_minimo : v.richiesta);
+    parti.push(`${avvisoBloccato("offerte")}<div class="due"><div class="campo"><label for="offerta">Stipendio della prima stagione</label>
+        <input id="offerta" inputmode="decimal" autocomplete="off" value="${cr(pronta)}"></div>
       <div class="campo"><label for="offerta-anni">Durata</label><select id="offerta-anni">${Array.from({ length: v.massimo }, (_, i) => i + 1)
         .map((n) => `<option value="${n}" ${n === anniOfferta ? "selected" : ""}>${stagioni(n)}</option>`).join("")}</select></div></div>
       <div class="campo"><label for="offerta-variazione">Poi, ogni stagione, lo stipendio</label><select id="offerta-variazione">${variazioniPossibili(v.variazione_massima)
         .map((x) => `<option value="${x}" ${x === (v.variazione_offerta || 0) ? "selected" : ""}>${nomeVariazione(x)}</option>`).join("")}</select></div>
-      <p class="piccolo" id="offerta-riassunto" data-minimo="${v.stipendio_minimo}">${riassuntoOfferta(v.offerta ?? v.richiesta, anniOfferta, v.variazione_offerta || 0, v.stipendio_minimo)}</p>
+      <p class="piccolo" id="offerta-riassunto" data-minimo="${v.stipendio_minimo}">${riassuntoOfferta(pronta, anniOfferta, v.variazione_offerta || 0, v.stipendio_minimo)}</p>
       ${v.offerta != null && !v.stagione ? `<p class="piccolo">${testoOfferta(v)}</p>` : ""}
       <p class="tenue piccolo">Secondo te chiede circa ${cr(v.richiesta)} a stagione per ${stagioni(v.durata)}${v.interesse != null ? ` (${quantiClub(v.interesse)})` : ""}: guarda la media delle stagioni.
         <b>Stipendio minimo di quest'anno: ${cr(v.stipendio_minimo)}</b>; alla sua età puoi offrire fino a ${v.stipendio_massimo != null ? `${cr(v.stipendio_massimo)} e ` : ""}${stagioni(v.massimo)}. Lo stipendio può cambiare ogni anno al massimo ${v.variazione_massima > 0.06 ? "dell'8%, perché era già tuo" : "del 5%: l'8% vale solo con chi era già tuo"}.
@@ -2985,8 +3150,8 @@ let rosaClub = null;   // il club mostrato nella scheda Rosa: null è il tuo
 function apriClub(n) {
   rosaClub = n == null || n === stato.club.numero ? null : n;
   scheda = "rosa";
-  chiudiFoglio();
-  window.scrollTo(0, 0);
+  lasciaFogli();
+  inCima();
   disegna();
 }
 
@@ -3488,7 +3653,7 @@ async function vistaRosa(v, mio) {
     .filter((x) => x.anno === a).map((x) => esc(x.corto || x.nome) + (x.impegnata ? " <span class=\"tenue\">(impegnata)</span>" : "")).join(", ")}</p>`).join("")}</div>` : "";
   const nota = (g) => [g.stipendio != null ? `${cr(g.stipendio)} × ${g.anni}${freccia(g)}` : "", g.partite ? `${g.partite} partite, ${num(g.punti)} punti` : ""]
     .filter(Boolean).map((t) => ` · ${t}`).join("");
-  v.innerHTML = `<div class="carta ${tuo ? "in-evidenza" : ""}"><div class="voce">${stemma(k.colori, k.sigla)}
+  posa(v, `<div class="carta ${tuo ? "in-evidenza" : ""}"><div class="voce">${stemma(k.colori, k.sigla)}
       <div class="corpo"><div class="nome">${esc(k.nome)}</div><div class="dett">${giocatori(r.giocatori.length)}${record} · monte ${cr(r.monte)}${r.tetto != null ? ` su ${cr(r.tetto)}` : ""}</div></div></div>
       <select id="rosa-club" aria-label="Guarda la rosa di un club">${opzioniSelect(club, k.numero)}</select>
       ${testoProgetto(r.progetto)}
@@ -3498,7 +3663,7 @@ async function vistaRosa(v, mio) {
     ${contaRuoli(r.ruoli, r.giocatori.length, tuo ? "La tua rosa" : "La rosa")}
     <div class="carta"><h3>Giocatori</h3><p class="tenue piccolo">Tocca un giocatore per la sua scheda.</p>
       <div class="lista">${r.giocatori.map((g) => voceGiocatore(g, null, nota(g))).join("")}</div>${scelte}</div>
-    ${cartaStaffDi(r)}`;
+    ${cartaStaffDi(r)}`);
 }
 
 // DEC80: che cosa cerca negli scambi un club del computer
@@ -4578,7 +4743,7 @@ async function vistaLega(v, mio) {
   const sezioni = stato.summer ? [["summer", "Summer League"], ...SEZIONI_LEGA] : SEZIONI_LEGA;
   const corpo = await SEZIONI_LEGA_F[sezioneLega]();
   if (mio !== giro) return;
-  v.innerHTML = chipsSezioni(sezioni.map(([k, n]) => [k, k === "final_eight" ? COPPA() : n]), sezioneLega, "sezione-lega") + corpo;
+  posa(v, chipsSezioni(sezioni.map(([k, n]) => [k, k === "final_eight" ? COPPA() : n]), sezioneLega, "sezione-lega") + corpo);
   centraBracket(v);
 }
 
@@ -4656,6 +4821,7 @@ const PARTI_ALBO = {
 
 // ------------------------------------------------------------ Mercato
 const SEZIONI_MERCATO = [["cerca", "Cerca"], ["trattative", "Le mie trattative"], ["contratti", "Contratti"], ["stipendi", "Stipendi"],
+  ["bilancio", "Bilancio"],
   ["movimenti", "Movimenti della lega"]];
 const NOMI_MOVIMENTI = { draft: "Draft", firma: "Firma", rinnovo: "Rinnovo", scambio: "Scambio", espansione: "Espansione", taglio: "Taglio", rinuncia: "Rinuncia", scadenza: "Scadenza", ritiro: "Ritiro" };
 let sezioneMercato = "cerca";
@@ -4673,6 +4839,7 @@ function testaMercato() {
   if (m && !m.aperto) righe.push("Gli svincolati non si firmano più fino all'estate: mancano meno di 10 giornate alla fine della regular season.");
   if (s.fase === "completamento") righe.push("Gli svincolati rimasti firmano al minimo, dalla loro scheda.");
   return `<div class="carta ${s.scambi || s.fase === "svincolati" || (m && m.aperto) ? "in-evidenza" : ""}"><h2>Mercato</h2>${righe.map((t) => `<p class="piccolo">${t}</p>`).join("")}
+    ${s.scambi ? avvisoBloccato("scambi") : ""}${s.fase === "svincolati" || (m && m.aperto) ? avvisoBloccato("offerte") : ""}
     ${s.scambi ? `<div class="bottoni"><button class="bottone" data-azione="scambio">Proponi uno scambio</button>
       <button class="bottone secondario" data-azione="cerca-offerte">Cerca offerte</button></div>` : ""}</div>`;
 }
@@ -4747,8 +4914,46 @@ async function mercatoContratti() {
         : "Chi è in scadenza si rinnova per tutta la stagione; gli altri a metà stagione e in estate, dopo le scadenze."} Il nuovo contratto vale da subito.</p></div>
     <div class="carta"><h3>Giocatori</h3><div class="lista">${giocatoriC}</div></div>
     <div class="carta"><h3>Tecnico e staff</h3><div class="lista">${persone || '<p class="tenue piccolo">Nessuno.</p>'}</div></div>
-    <div class="carta"><h3>Cassa</h3><div class="cifre">${cifra("in cassa", cr(k.cassa))}${cifra("da spendere", cr(k.disponibile))}${cifra("entrata a stagione", cr(k.entrata))}${cifra("massimo", cr(k.massimo))}</div>
-      ${k.movimenti.length ? `<div class="lista">${k.movimenti.map(([voce, x]) => `<div class="voce"><div class="corpo">${esc(voce)}</div><div class="valore">${x > 0 ? "+" : ""}${cr(x)}</div></div>`).join("")}</div>` : ""}</div>`;
+    <div class="carta"><h3>Cassa</h3><div class="cifre">${cifra("in cassa", importo(k.cassa))}${cifra("da spendere", cr(k.disponibile))}${cifra("massimo", cr(k.massimo))}</div>
+      ${k.movimenti.length ? `<div class="lista">${k.movimenti.map(([voce, x]) => `<div class="voce"><div class="corpo">${esc(voce)}</div><div class="valore">${x > 0 ? "+" : ""}${importo(x)}</div></div>`).join("")}</div>` : ""}</div>`;
+}
+
+// DEC107, DEC108: guadagni, spese e debiti del club
+const importo = (x) => `${x < 0 ? "−" : ""}${cr(Math.abs(x))}`;
+const conSegno = (x) => `<span class="${x < 0 ? "t-rossa" : x > 0 ? "t-verde" : ""}">${x > 0 ? "+" : ""}${importo(x)}</span>`;
+
+function tabellaConti(x) {
+  const riga = ([nome, y], segno) => `<tr><td class="sx">${esc(nome)}</td><td>${segno}${cr(y)}</td></tr>`;
+  const somma = (righe) => righe.reduce((t, [, y]) => t + y, 0);
+  return `<table class="tabella conti"><tbody>
+    <tr class="conti-testa"><th class="sx">Guadagni</th><th>${cr(somma(x.guadagni))}</th></tr>${x.guadagni.map((r) => riga(r, "+")).join("")}
+    <tr class="conti-testa"><th class="sx">Spese</th><th>${cr(somma(x.spese))}</th></tr>${x.spese.map((r) => riga(r, "−")).join("")}
+    <tr class="conti-saldo"><th class="sx">Saldo</th><th>${conSegno(x.saldo)}</th></tr></tbody></table>`;
+}
+
+async function mercatoBilancio() {
+  const b = await chiama("bilancio");
+  const p = b.previsione;
+  const rosso = b.cassa < 0;
+  const avvisi = rosso ? `<p class="piccolo t-rossa">Sei in debito di ${cr(-b.cassa)} crediti${b.mercato_fermo ? ": il mercato è bloccato finché la cassa non torna sopra zero" : ""}.</p>` : "";
+  const spazio = !p ? "" : p.spazio >= 0 ? `Puoi aggiungere stipendi fino a circa ${cr(p.spazio)} crediti senza chiudere in rosso.`
+    : `Per non chiudere in rosso devi togliere circa ${cr(-p.spazio)} crediti di stipendi.`;
+  const prossimo = !p ? "" : `<div class="carta in-evidenza"><h3>${p.aperta ? "Questa stagione, se va avanti così" : "La prossima stagione, con la rosa di oggi"}</h3>
+      ${tabellaConti(p)}
+      <p class="piccolo">In cassa alla fine: <b class="${p.attesa < 0 ? "t-rossa" : ""}">${importo(p.attesa)}</b>. ${spazio}</p>
+      <p class="tenue piccolo">È una stima: cambia con i risultati, i tifosi e gli stipendi. Il conto vero si chiude in estate.</p></div>`;
+  const chiusi = b.chiusi.map((x, i) => `<details class="conto-chiuso"${i ? "" : " open"}><summary>Stagione ${x.stagione}: saldo ${conSegno(x.saldo)}, in cassa ${importo(x.cassa)}</summary>${tabellaConti(x)}</details>`).join("");
+  const r = b.regola;
+  const club = b.club.map((c) => `<tr data-rosa="${c.numero}" class="${c.numero === stato.club.numero ? "mia" : ""}"><td class="sx"><div class="st-nome">${mini(c)}<span>${esc(c.nome)}</span></div></td>
+    <td class="${c.cassa < 0 ? "t-rossa" : ""}">${importo(c.cassa)}</td><td>${c.saldo == null ? "–" : conSegno(c.saldo)}</td><td>${cr(c.monte)}</td><td>${c.tifosi}</td></tr>`).join("");
+  return `<div class="carta ${rosso ? "in-evidenza" : ""}"><h3>Conti del club</h3><div class="cifre">${cifra("in cassa", importo(b.cassa))}${b.chiusi.length ? cifra("ultimo saldo", conSegno(b.chiusi[0].saldo)) : ""}${cifra("monte ingaggi", cr(b.monte))}${cifra("tifosi (su 100)", b.tifosi)}</div>
+      ${avvisi}<p class="tenue piccolo">In cassa restano al massimo ${cr(b.massimo)} crediti: il resto va alla proprietà. Più vinci e più tifosi hai: riempiono il palazzetto e attirano gli sponsor. Le stelle fanno vendere le maglie.</p></div>
+    ${prossimo}
+    <div class="carta"><h3>Se chiudi in rosso</h3><p class="piccolo">Regola di oggi: penalità ${esc(r.nome)}${r.dopo ? `; dalla prossima stagione ${esc(r.dopo)}` : ""}.</p>
+      <ul class="penalita">${r.penalita.map(([testo, vale]) => `<li class="${vale ? "" : "tenue"}">${esc(testo)}${vale ? "" : " <b>Oggi non vale.</b>"}</li>`).join("")}</ul>
+      <p class="tenue piccolo">Le penalità si possono votare alla riunione di lega, in estate.</p></div>
+    ${b.chiusi.length ? `<div class="carta"><h3>Bilanci chiusi</h3>${chiusi}</div>` : ""}
+    <div class="carta"><h3>I conti degli altri</h3><table class="tabella conti-club"><thead><tr><th class="sx">Club</th><th>Cassa</th><th>Ultimo saldo</th><th>Monte</th><th>Tifosi</th></tr></thead><tbody>${club}</tbody></table></div>`;
 }
 
 // DEC47, LEG157: gli stipendi per stagione, una riga per giocatore e una colonna per stagione
@@ -4822,13 +5027,13 @@ async function mercatoMovimenti() {
 }
 
 const SEZIONI_MERCATO_F = { cerca: mercatoCerca, trattative: mercatoTrattative, contratti: mercatoContratti, stipendi: mercatoStipendi,
-  movimenti: mercatoMovimenti };
+  bilancio: mercatoBilancio, movimenti: mercatoMovimenti };
 
 async function vistaMercato(v, mio) {
   const corpo = await SEZIONI_MERCATO_F[sezioneMercato]();
   if (mio !== giro) return;
-  v.innerHTML = testaMercato() + chipsSezioni(SEZIONI_MERCATO, sezioneMercato, "sezione-mercato") + corpo;
-  if ($("#mercato-elenco")) caricaMercato();
+  posa(v, testaMercato() + chipsSezioni(SEZIONI_MERCATO, sezioneMercato, "sezione-mercato") + corpo);
+  if ($("#mercato-elenco")) await caricaMercato();
 }
 
 // ------------------------------------------------------------ Notizie e storia
@@ -4853,8 +5058,8 @@ async function vistaNotizie(v, mio) {
       `<div class="notizia ${x.k === "utente" ? "mia" : ""}"><span class="stagione">S${x.s}</span>${esc(x.t)}</div>`))}</div>` : '<p class="tenue piccolo">Ancora nessuna notizia.</p>'}</div>`;
   }
   if (mio !== giro) return;
-  v.innerHTML = chipsSezioni([["notizie", "Notizie"], ["storia", "Storia"]], vistaStoria ? "storia" : "notizie", "sezione-notizie") + corpo
-    + '<div class="bottoni"><button class="bottone secondario" data-azione="menu">Menu iniziale</button></div>';
+  posa(v, chipsSezioni([["notizie", "Notizie"], ["storia", "Storia"]], vistaStoria ? "storia" : "notizie", "sezione-notizie") + corpo
+    + '<div class="bottoni"><button class="bottone secondario" data-azione="menu">Menu iniziale</button></div>');
 }
 
 // ------------------------------------------------------------ azioni della pagina
@@ -4916,7 +5121,7 @@ function giocaPlayoff(el) {
 
 const AZIONI_PAGINA = {
   indietro: () => indietro(),
-  nuova: nuovaCarriera, continua, esporta, importa, elimina, menu: menuIniziale,
+  nuova: nuovaCarriera, "mescola-nomi": mescolaNomi, continua, esporta, importa, elimina, menu: menuIniziale,
   "mostra-altri": (el) => { const altri = el.previousElementSibling; if (altri) altri.hidden = false; el.remove(); },
   durata: sceltaAnni,
   "filtro-pos": filtraPosizione,
@@ -4999,6 +5204,7 @@ const AZIONI_PAGINA = {
   "summer-chiudi": () => azione("chiudi_summer", {}, "I club si riuniscono…"),
   "riunione-scegli": scegliVoto,
   "riunione-vota": votaRiunione,
+  "riunione-decido": () => { sceltaVoti.decido = !sceltaVoti.decido; inCima(); disegna(); },
   "riunione-presenta": apriPresenta,
   "riunione-proponi": presentaProposta,
   "riunione-club": (el) => apriColloqui(el.dataset.tema),
@@ -5011,7 +5217,7 @@ const AZIONI_PAGINA = {
   "chiudi-scambi": () => azione("chiudi_scambi"),
   offri: (el) => offriSvincolato(el.dataset.id, $("#offerta").value.trim(), Number($("#offerta-anni").value), Number($("#offerta-variazione").value)),
   "ritira-offerta": (el) => fatto("ritira_offerta", { id: el.dataset.id }, "Offerta ritirata"),
-  "giornata-mercato": async () => { if (await azione("giornata_mercato", {}, "Gli svincolati decidono…")) window.scrollTo(0, 0); },
+  "giornata-mercato": async () => { if (await azione("giornata_mercato", {}, "Gli svincolati decidono…")) inCima(); },
   "chiudi-mercato": async () => (await conferma({ titolo: "Simulare tutto il mercato?", testo: "Si giocano tutte le giornate che restano, con le offerte che hai fatto finora.", si: "Simula tutto" }))
     && azione("chiudi_mercato", {}, "Gli svincolati scelgono…"),
   "firma-minimo": (el) => fatto("firma_minimo", { id: el.dataset.id }, "Firmato al minimo per una stagione"),
@@ -5023,10 +5229,11 @@ const AZIONI_PAGINA = {
   "apri-rinnovo": apriRinnovo,
   "variazione-rinnovo": (el) => { rinnovo.variazione = Number(el.dataset.variazione); $("#rinnovo").innerHTML = htmlRinnovo(); },
   "anni-rinnovo": (el) => { rinnovo.anni = Number(el.dataset.anni); $("#rinnovo").innerHTML = htmlRinnovo(); },
-  "vai-contratti": () => { scheda = "mercato"; sezioneMercato = "contratti"; window.scrollTo(0, 0); disegna(); },
-  "vai-svincolati": () => { scheda = "mercato"; sezioneMercato = "cerca"; filtroMercato.club = "0"; window.scrollTo(0, 0); disegna(); },
+  "vai-contratti": () => { scheda = "mercato"; sezioneMercato = "contratti"; inCima(); disegna(); },
+  "apri-bilancio": () => { scheda = "mercato"; sezioneMercato = "bilancio"; inCima(); disegna(); },
+  "vai-svincolati": () => { scheda = "mercato"; sezioneMercato = "cerca"; filtroMercato.club = "0"; inCima(); disegna(); },
   "offri-subito": (el) => offriSvincolato(el.dataset.id, el.dataset.stipendio, Number(el.dataset.anni), Number(el.dataset.variazione || 0)),
-  "vai-notizie": () => { scheda = "notizie"; vistaStoria = false; window.scrollTo(0, 0); disegna(); },
+  "vai-notizie": () => { scheda = "notizie"; vistaStoria = false; inCima(); disegna(); },
   // schede Rosa, Lega, Mercato e Notizie
   "mostra-tutto": (el) => { el.parentElement.querySelectorAll("tbody.altri").forEach((x) => (x.hidden = false)); el.remove(); },
   "rosa-mia": () => apriClub(null),
@@ -5041,9 +5248,9 @@ const AZIONI_PAGINA = {
   // DEC48: tabellino ordinabile
   "ordina-tabellino": ordinaTabellino,
   "cal-simula": simulaCalendario,
-  "vai-calendario": () => { scheda = "lega"; sezioneLega = "calendario"; calVista = "mese"; calMese = null; window.scrollTo(0, 0); disegna(); },
-  "vai-all-star": () => { scheda = "lega"; sezioneLega = "all_star"; window.scrollTo(0, 0); disegna(); },
-  "vai-ufficio": () => { scheda = "ufficio"; window.scrollTo(0, 0); disegna(); },
+  "vai-calendario": () => { scheda = "lega"; sezioneLega = "calendario"; calVista = "mese"; calMese = null; inCima(); disegna(); },
+  "vai-all-star": () => { scheda = "lega"; sezioneLega = "all_star"; inCima(); disegna(); },
+  "vai-ufficio": () => { scheda = "ufficio"; inCima(); disegna(); },
   "sezione-mercato": (el) => { sezioneMercato = el.dataset.sezione; disegna(); },
   "sezione-notizie": (el) => { vistaStoria = el.dataset.sezione === "storia"; disegna(); },
   "leader-voce": (el) => { sceltaLeader.statistica = el.dataset.voce; disegna(); },

@@ -22,6 +22,7 @@ from datetime import timedelta
 import albo
 import all_star as asg
 import calendario as cal
+import bilancio as bl
 import cassa as cs
 import club as cb
 import conoscenza as cn
@@ -420,16 +421,18 @@ def offerta_fatta(car, g):
 def troppo(car, g, chiede):
     """Quello che lo svincolato chiede per firmare non entra nelle regole del tetto dell'utente."""
     return chiede is not None and mc.ostacolo_offerta(g, car.u, chiede, car.lega.regole.tetto,
-                                                      car.lega.contesto.tetto) == "tetto"
+                                                      car.lega.contesto.tetto) in ("tetto", "conti")
 
 
 def testo_svincolato(car, nome, r):
     """LEG208: la risposta di uno svincolato all'offerta dell'utente, in parole."""
+    troppo = "con i conti in rosso non puoi darglieli" if car.u.mercato_fermo else "non entrano nel tetto"
     chiede = r["chiede"] is not None and f"{sg.cifra(r['chiede'])} crediti" + (
-        ", ma adesso non entrano nel tetto" if r.get("troppo") else "")
+        f", ma adesso {troppo}" if r.get("troppo") else "")
     if r["ostacolo"] is not None:
-        frase = "non può firmare per te: " + ("hai la rosa piena" if r["ostacolo"] == "rosa"
-                                              else "la tua offerta non entra nel tetto")
+        frase = "non può firmare per te: " + {
+            "rosa": "hai la rosa piena", "conti": "con i conti in rosso puoi offrire solo il minimo"}.get(
+                r["ostacolo"], "la tua offerta non entra nel tetto")
         if r["vicino"] is not None:
             frase += f". Intanto sta per firmare con {car.nome(r['vicino'])}"
     elif r["basta"]:
@@ -1641,7 +1644,7 @@ def tecnico(car, id):
     noti, adatti = sk.conosce(t), adatti_utente(car)   # LEG209, LEG211: il repertorio e quanto serve alla tua rosa
     d["repertorio"] = [riga_schema(n, noti[n], adatti.get(n)) for a in (True, False) for n in sk.noti(t, a)]
     if t in tc.liberi(L.tecnici):
-        stipendio = tc.stipendio(t, L.contesto.media_tecnici)
+        stipendio = tc.stipendio(t, L.contesto.media_tecnici, L.regole.cassa)
         d["stipendio"] = stipendio
         d["pagabile"] = cs.puo_sostituire(u, sg.in_corso(u.tecnico), stipendio)
     d["azioni"] = car.azioni_tecnico(t)
@@ -2703,8 +2706,52 @@ def contratti(car):
             "tassa": round(ct.tassa(L.regole.tetto, L.contesto.tetto, u.monte()), 2),
             "tecnico_e_staff": persone,
             "cassa": {"cassa": round(u.cassa, 2), "disponibile": round(cs.disponibile(u), 2),
-                      "entrata": par.entrata, "massimo": par.massimo,
+                      "massimo": round(par.massimo, 2),
                       "movimenti": [[voce, round(x, 2)] for voce, x in u.movimenti]}}
+
+
+NOMI_CONTI = {"tv": "Diritti TV", "biglietti": "Biglietti", "sponsor": "Sponsor", "maglie": "Maglie", "playoff": "Playoff in casa",
+              "stipendi": "Stipendi dei giocatori", "palazzetto": "Palazzetto e viaggi", "staff": "Tecnico e staff",
+              "tassa": "Tassa di lusso", "interessi": "Interessi sul debito", "proprieta": "Alla proprietà (cassa piena)",
+              "altro": "Scambi, uscite e altro"}
+PENALITA_CONTI = (   # LEG242: (da quale regola valgono, che cosa succede)
+    (bl.LEGGERE, "Interessi del 10% sul debito, ogni stagione."),
+    (bl.LEGGERE, "La fiducia della proprietà cala, di più se il debito è alto."),
+    (bl.NORMALI, "Mercato bloccato finché la cassa non torna sopra zero: svincolati solo al minimo, e negli scambi non "
+                 "puoi prendere più stipendi di quanti ne cedi. Rinnovi e scelte del draft si fanno lo stesso."),
+    (bl.SEVERE, "La tua prossima prima scelta va in fondo al giro, se è ancora tua."))
+
+
+def righe_conti(v):
+    """LEG240: guadagni e spese di un bilancio come elenchi di [nome, importo], tutti positivi, e il saldo."""
+    guadagni = [[k, v[k]] for k in sg.GUADAGNI]
+    spese = [["stipendi", v["stipendi"]], ["palazzetto", v["palazzetto"]]]
+    for k in ("staff", "tassa", "altro", "interessi", "proprieta"):
+        x = v.get(k, 0.0)
+        if abs(x) >= 0.005:
+            (guadagni if x > 0 else spese).append([k, abs(x)])
+    guadagni, spese = ([[NOMI_CONTI[k], round(x, 2)] for k, x in righe if x >= 0.005] for righe in (guadagni, spese))
+    return {"guadagni": guadagni, "spese": spese, "saldo": round(sum(x for _, x in guadagni) - sum(x for _, x in spese), 2)}
+
+
+def bilancio(car):
+    """DEC107: i conti del club: la previsione della stagione aperta (o, d'estate, della prossima), i bilanci chiusi dal
+    più recente, le penalità in vigore e la cassa di tutti i club."""
+    L, u = car.lega, car.u
+    p, par, regole = sg.previsione(L, u), L.regole.cassa, L.regole
+    dopo = L.contesto.riforme.get("conti", regole.conti)
+    quanto = bl.REGOLE.index(regole.conti)
+    club_ = [{**club(car, s.numero), "cassa": round(s.cassa, 2), "monte": round(s.monte(), 2), "tifosi": round(s.tifo),
+              "saldo": righe_conti(s.conti[-1])["saldo"] if s.conti else None, "mercato_fermo": s.mercato_fermo}
+             for s in sorted(L.squadre, key=lambda s: (-s.cassa, s.numero))]
+    return {"cassa": round(u.cassa, 2), "massimo": round(par.massimo, 2),
+            "tifosi": round(u.tifo), "mercato_fermo": u.mercato_fermo, "monte": round(u.monte(), 2),
+            "previsione": None if p is None else {**righe_conti(p), **{k: p[k] for k in ("aperta", "attesa", "spazio")}},
+            "chiusi": [{"stagione": x["stagione"], "cassa": round(x["cassa"], 2), "tifosi": x["tifo"], **righe_conti(x)}
+                       for x in reversed(u.conti)],
+            "regola": {"nome": regole.conti, "dopo": dopo if dopo != regole.conti else None,
+                       "penalita": [[testo, bl.REGOLE.index(da) <= quanto] for da, testo in PENALITA_CONTI]},
+            "club": club_}
 
 
 STIPENDI_COLONNE = 4   # DEC47: almeno tante stagioni nella tabella degli stipendi
@@ -2935,7 +2982,8 @@ def proposta_riunione(car, r, p):
     conviene, non_conviene = ru.ragioni(p)
     d = {"tema": p.tema, "nome": ru.NOMI[p.tema], "titolo": ru.titolo(p), "quando": ru.quando(p),
          "oggi": ru.testo_valore(p.tema, p.prima, r.squadre), "dopo": ru.testo_valore(p.tema, p.dopo, r.squadre),
-         "conviene": conviene, "non_conviene": non_conviene, "approvata": p.approvata, "tua": p.utente}
+         "conviene": conviene, "non_conviene": non_conviene, "approvata": p.approvata, "tua": p.utente,
+         "decisa_da_te": p.forzata}
     if p.approvata is None:
         posizioni = {k: ru.posizione(r, p, k) for k in p.giudizi}
         d.update(orientamento=ru.orientamento(p, r.squadre), impegno=r.impegni.get(p.tema),
@@ -2946,12 +2994,12 @@ def proposta_riunione(car, r, p):
     return d
 
 
-def da_presentare(car, r):
+def da_presentare(car, r, decido=False):
     """LEG230: le proposte che l'utente può presentare: per ogni tema la regola di oggi e i valori possibili, ognuno con a
-    chi conviene e a chi no."""
+    chi conviene e a chi no. decido (LEG237): quelle che può aggiungere quando decide lui."""
     esito = []
     prima = ru.di_oggi(car.lega.regole, r.squadre)
-    for tema, valori in sg.presentabili(car.lega).items():
+    for tema, valori in sg.presentabili(car.lega, decido).items():
         opzioni = []
         for x in valori:
             p = ru.Proposta(tema, prima[tema], x)
@@ -3007,6 +3055,8 @@ def regole_oggi(car):
     righe.append({"tema": ru.AUMENTO, "nome": ru.NOMI[ru.AUMENTO],
                   "oggi": r.tetto + (f", sale {ru.testo_valore(ru.AUMENTO, 0.0, n)}" if con_tetto else ""),
                   "dopo": sale if con_tetto and cx.aumento else None})
+    righe.append({"tema": ru.CONTI, "nome": ru.NOMI[ru.CONTI], "oggi": ru.testo_valore(ru.CONTI, r.conti, n),
+                  "dopo": ru.testo_valore(ru.CONTI, dopo.conti, n) if dopo.conti != r.conti else None})
     return righe + [{"tema": ru.ESPANSIONE, "nome": "Squadre", "oggi": f"{n} squadre",
                      "dopo": f"{n + cx.nuove_squadre} squadre" if cx.nuove_squadre else None}]
 
@@ -3023,6 +3073,7 @@ def riunioni(car):
             "oggi": None if r is None else {"stagione": r.stagione, "squadre": r.squadre,
                                             "servono": ru.servono(r.squadre), "votata": r.votata,
                                             "da_presentare": [] if r.votata else da_presentare(car, r),
+                                            "da_decidere": [] if r.votata else da_presentare(car, r, True),
                                             "presentata": any(p.utente for p in r.proposte),
                                             "colloqui": {"massimi": ru.colloqui_massimi(r.squadre),
                                                          "fatti": r.spesi},
@@ -3067,6 +3118,7 @@ LETTURE = {
     "premi": premi, "elenco": elenco, "anteprima_scambio": anteprima_scambio, "storia": storia, "notizie": notizie,
     "tabellone_draft": tabellone_draft, "prossima_classe": prossima_classe, "lotteria": lotteria,
     "mercato_cerca": mercato_cerca, "movimenti": movimenti, "contratti": contratti, "stipendi": stipendi,
+    "bilancio": bilancio,
     "rapporto": rapporto, "statistiche_squadre": statistiche_squadre,
     "albo": albo_lega, "confronto": confronto, "cerca_giocatori": cerca_giocatori, "rotazione": rotazione,
     "schemi": schemi, "piano": piano, "all_star": all_star, "summer": summer, "summer_liberi": summer_liberi,
