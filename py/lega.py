@@ -25,6 +25,7 @@ import mercato as mc
 import nomi as nm
 import nomi_club as nc
 import regolamento as rg
+import rivali as rv
 import staff as sf
 import tattica as tt
 import tecnici as tc
@@ -248,6 +249,9 @@ class Stagione:
     scelte: list = field(default_factory=list)
     rinunce: list = field(default_factory=list)       # id delle scelte che l'utente non ha firmato (DEC100, LEG234)
     draft: object = None                              # draft.Draft annuale in corso o finito (DEC31)
+    ex_in_campo: list = field(default_factory=list)   # DEC114: (casa, ospite, id, il club che ha lasciato, come, punti) degli
+                                                      #  ex nelle gare dell'utente, solo con il motore
+    provini: object = None                            # DEC113: provini.Provini dell'estate, prima del draft
     summer: object = None                             # DEC86: summer.SummerLeague dell'estate
     mercato: object = None                            # DEC90: mercato.Mercato, le giornate degli svincolati
     riunione: object = None                           # DEC93: riunioni.Riunione dell'estate
@@ -284,6 +288,7 @@ class Lega:
     inizio: dict = field(default_factory=dict)   # creazione: ordine del draft iniziale, tappa, turni; poi le scelte
     inventati: dict | None = None   # catalogo inventato della carriera (inventati.genera), None con quello vero
     riunioni: list = field(default_factory=list)   # tutte le riunioni di lega, dalla più vecchia (DEC93)
+    rivali: rv.Memoria = field(default_factory=rv.Memoria)   # DEC114: rivalità, scontri diretti, arrivi e addii
     leva: dict | None = None   # giocatori inventati entrati a riserva finita: numero di leve, giocatori, info, nazioni
                                #  (inventati.genera_leva, LEG221); None finché basta la riserva di partenza
 

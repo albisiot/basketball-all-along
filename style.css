@@ -542,6 +542,7 @@ tr[data-rosa], tr[data-giocatore], tr.toccabile { cursor: pointer; }
 .riga-convocato { display: flex; align-items: center; gap: 10px; border-bottom: 1px solid var(--bordo); }
 .riga-convocato:last-child { border-bottom: 0; }
 .riga-convocato > .voce { flex: 1; min-width: 0; }
+.non-viene { flex: none; width: 52px; text-align: center; line-height: 1.2; }
 .tocca-convocato {
   flex: none; width: 44px; height: 44px; border: 1px solid var(--bordo-forte); border-radius: 50%; background: var(--carta);
   color: var(--testo); font: inherit; font-size: 18px; font-weight: 800; padding: 0; cursor: pointer; touch-action: manipulation;
@@ -806,7 +807,14 @@ button.gg { cursor: pointer; }
 .gg.vinta .gg-ris, .gg.vinta .gg-esito { color: #0b7a43; }
 .gg.persa { background: #fdecec; border-color: #f5c2c2; }
 .gg.persa .gg-ris, .gg.persa .gg-esito { color: #b91c1c; }
+.guida { border-left: 4px solid var(--accento); }
+.guida p { margin: 6px 0; }
+.riga-guida { text-align: center; padding: 6px 0 2px; }
+.capitolo > summary { font-size: 16px; padding: 12px 0; }
+.passi { margin: 0 0 10px; padding-left: 20px; font-size: 14px; line-height: 1.5; }
+.passi li { margin-bottom: 6px; }
 .gg.riposo { background: var(--carta2); }
+.gg.sentita { border-color: #d9a400; border-width: 2px; }   /* DEC114: contro un rivale */
 .gg.prossima { border: 2px solid var(--accento); }
 .gg.scegli:active { filter: brightness(0.92); }
 .gg.tratto { background: var(--evidenza); }

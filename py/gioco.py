@@ -9,8 +9,8 @@ lunghi (giornate, turni della Final Eight, gare dei playoff, scelte del draft) e
 
 Fasi della carriera, in ordine: tecnico_iniziale, staff_iniziale, draft_iniziale; poi a ogni stagione prestagione,
 stagione (girone d'andata), final_eight, meta, stagione (girone di ritorno), playoff, fine_stagione (o esonerato e
-fine_carriera), tecnico, rinnovi, espansione (solo quando entrano squadre nuove), lotteria, draft, summer, riunione,
-scambi, svincolati, completamento.
+fine_carriera), tecnico, rinnovi, espansione (solo quando entrano squadre nuove), lotteria, provini, draft, summer,
+riunione, scambi, svincolati, completamento.
 
 Le letture dell'app stanno in viste.py (fase 10, blocco 2) e non cambiano la carriera (DEC32). La Carriera tiene anche
 quello che il motore non conserva: le statistiche delle stagioni passate di ogni giocatore, i suoi infortuni, i
@@ -51,6 +51,7 @@ import nomi_club as nc
 import presidente as pd
 import regolamento as rg
 import riunioni as ru
+import rivali as rv
 import scambi as sc
 import schemi as sk
 import spogliatoio as sp
@@ -70,6 +71,7 @@ ULTIME_SCELTE = 6           # scelte del draft mostrate nello stato
 MOVIMENTI_TENUTI = 3000     # movimenti della lega conservati nella carriera
 FIRME_NOTIZIA = 3           # le firme più ricche del mercato che diventano notizia
 FASCE_NOTIZIA = ("S", "A")  # ritiri dei club del computer che diventano notizia
+PUNTI_EX = 30               # DEC114: punti di un ex contro l'utente che diventano notizia ogni volta
 PARTITE_NOTIZIA = 3         # infortuni dell'utente che diventano notizia: fuori almeno 3 partite secondo il medico
 
 FASI = {
@@ -77,14 +79,14 @@ FASI = {
     "prestagione": "Pre-stagione", "stagione": "Regular season", "final_eight": "Final Eight",
     "meta": "Metà stagione", "playoff": "Playoff", "fine_stagione": "Fine stagione", "esonerato": "Esonero",
     "fine_carriera": "Fine carriera", "tecnico": "Tecnico e staff", "rinnovi": "Rinnovi", "lotteria": "Lotteria",
-    "espansione": "Draft di espansione", "draft": "Draft",
+    "espansione": "Draft di espansione", "provini": "Provini", "draft": "Draft",
     "firme_draft": "Firma dei giovani", "summer": "Summer League", "riunione": "Riunione di lega",
     "scambi": "Scambi", "svincolati": "Svincolati", "completamento": "Completamento",
 }
 FASI_STAGIONE = ("prestagione", "stagione", "final_eight", "meta", "playoff")
-FASI_TAGLI = ("rinnovi", "lotteria", "draft", "firme_draft", "scambi", "svincolati", "completamento")
+FASI_TAGLI = ("rinnovi", "lotteria", "provini", "draft", "firme_draft", "scambi", "svincolati", "completamento")
 FASI_FIRME = ("svincolati", "completamento")   # senza scambi: chi cambia club è stato tagliato e poi firmato
-FASI_ANTICIPATO = FASI_STAGIONE + ("lotteria", "draft", "firme_draft", "scambi", "svincolati",
+FASI_ANTICIPATO = FASI_STAGIONE + ("lotteria", "provini", "draft", "firme_draft", "scambi", "svincolati",
                                    "completamento")   # LEG205
 FASI_SCAMBI = ("prestagione", "stagione", "final_eight", "meta", "scambi")   # DEC54: in stagione fino a metà
 FASI_DISCORSO = ("prestagione", "stagione", "meta", "playoff")
@@ -599,14 +601,32 @@ class Carriera:
         self.verso_draft()
 
     def verso_draft(self):
-        """Dopo i contratti e l'eventuale espansione: la lotteria, o subito il draft se non c'è."""
+        """Dopo i contratti e l'eventuale espansione: la lotteria, o subito i provini se non c'è."""
         L = self.lega
         sg.esegui(L, "espansione")
         if L.regole.lotteria not in (draft.NESSUNA, draft.TORNEO):   # LEG261: le prime scelte si sanno già
             self.fase = "lotteria"
         else:
             sg.apri_draft(L)
-            self.fase = "draft"
+            self.fase = "provini"
+
+    def fai_provini(self, scelti=()):
+        """LEG263: i giovani che l'utente invita (id, al massimo 6); i posti liberi li riempie il capo osservatore."""
+        self.in_fase("provini")
+        if not isinstance(scelti, (list, tuple)):
+            raise ValueError("Elenco dei provini non valido")
+        L = self.lega
+        visti = sg.fai_provini(L, scelti).inviti[self.numero]
+        if visti:
+            self.notizia("Provini: hai visto da vicino " + ", ".join(L.giocatori[i].nome for i in visti) + ".", "utente")
+
+    def chiudi_provini(self):
+        """Dai rapporti al draft."""
+        self.in_fase("provini")
+        p = self.lega.stagione.provini
+        if p is None or not p.fatti:
+            raise ValueError("Prima fai i provini")
+        self.fase = "draft"
 
     def notizie_summer(self):
         """DEC86: campione, MVP, premi rari della lega e, per i convocati dell'utente, premi e infortuni."""
@@ -1416,7 +1436,7 @@ class Carriera:
         if giu:
             self.notizia("Conti in rosso: la prima scelta va in fondo al giro per " + ", ".join(map(self.nome, giu)) + ".",
                          "utente" if self.numero in giu else "lega")
-        self.fase = "draft"
+        self.fase = "provini"
 
     def taglia(self, id):
         g = self.lega.giocatori.get(id)
@@ -1797,7 +1817,7 @@ class Carriera:
         }
         if st is not None and self.fase in FASI_STAGIONE:
             esito.update({"giornata": st.giornata, "giornate": len(st.calendario), "morale": round(u.morale, 1),
-                          "priorita": u.priorita, "importanza": vs.importanza_prossima(self),
+                          "priorita": u.priorita, "importanza": vs.importanza_prossima(self), "sfida": vs.sfida(self),
                           "rotazione": vs.rotazione_breve(self), "schemi": vs.schemi_breve(self),
                           "contromosse": vs.contromosse_breve(self),
                           "mandato": dataclasses.asdict(u.mandato) if u.mandato is not None else None,
@@ -1824,7 +1844,7 @@ class Carriera:
             esito["anticipati"] = vs.anticipati(self)
         if self.fase == "firme_draft":   # DEC100
             esito["firme_draft"] = vs.firme_draft(self)
-        if self.fase == "lotteria" or (self.fase == "draft" and st.estratte):
+        if self.fase == "lotteria" or (self.fase in ("provini", "draft") and st.estratte):
             esito["lotteria"] = [self.nome(k) for k in st.estratte]
         if self.fase in FASI_SCAMBI and st.finestra is not None:
             f = st.finestra
@@ -1992,12 +2012,16 @@ class Carriera:
         prima = self.fotografia()
         conti = (len(st.infortuni), len(st.squalifiche)) if st is not None else (0, 0)
         posto = self.u.posto_infortunio
+        numero, rivali, ex = self.numero, self.livelli_rivali(), len(st.ex_in_campo) if st is not None else 0
         extra = metodo(**argomenti) or {}
         if self.u.limiti.infortuni and self.u.posto_infortunio and not posto:   # LEG254
             self.notizia(f"Un infortunio lungo: fino a fine stagione puoi avere {self.u.posti} giocatori in rosa.", "utente")
         nuovi = self.registra_movimenti(prima, fase, stagione)
         if st is not None:
             self.notizie_salute(st, *conti)
+            self.notizie_ex(st, ex)
+        if self.numero == numero:
+            self.notizie_rivali(rivali)
         self.notizie_movimenti(nuovi, fase == "svincolati")
         mg.sistema(L, self.maglie)   # DEC110
         return extra
@@ -2077,6 +2101,41 @@ class Carriera:
                 self.notizia(f"{L.giocatori[gid].nome} è squalificato per {giornate} "
                              f"{'giornata' if giornate == 1 else 'giornate'}.", "utente")
 
+    def livelli_rivali(self):
+        """DEC114: gli altri club con cui c'è rivalità, con il livello."""
+        L = self.lega
+        return {s.numero: x for s in L.squadre if s.numero != self.numero
+                and (x := rv.livello(L.rivali, self.numero, s.numero))}
+
+    def notizie_rivali(self, prima):
+        """DEC114: le rivalità nate o cresciute con l'ultima azione; quando comincia la carriera, i rivali di sempre."""
+        ora = self.livelli_rivali()
+        if not prima and self.stagione == 1 and ora:
+            self.notizia("I tuoi rivali di sempre: " + ", ".join(self.nome(k) for k in ora) + ".", "utente")
+            return
+        for k, x in ora.items():
+            if x > prima.get(k, 0):
+                self.notizia(f"Tra {self.nome(self.numero)} e {self.nome(k)} "
+                             + ("è rivalità accesa." if x == 2 else "adesso c'è rivalità."), "utente")
+
+    def notizie_ex(self, st, da):
+        """DEC114: gli ex nelle gare dell'utente: la prima volta in stagione, poi solo se segnano tanto."""
+        visti = {(i, altro) for _, _, i, altro, _, _ in st.ex_in_campo[:da]}
+        for casa, _, i, altro, come, punti in st.ex_in_campo[da:]:
+            nome, prima = self.lega.giocatori[i].nome, (i, altro) not in visti
+            visti.add((i, altro))
+            quanti = "un punto" if punti == 1 else f"{punti} punti"
+            if altro != self.numero:
+                if prima:
+                    self.notizia(f"{nome} ritrova {self.nome(altro)}, la sua ex squadra: {quanti}.", "utente")
+            elif prima and come == rv.PARTITO:
+                self.notizia(f"{nome} ti ritrova da ex" + (", tra i fischi del tuo pubblico" if casa == self.numero else "")
+                             + f": {quanti}.", "utente")
+            elif prima:
+                self.notizia(f"{nome} ti ritrova da ex e vuole dimostrare qualcosa: {quanti}.", "utente")
+            elif punti >= PUNTI_EX:
+                self.notizia(f"L'ex colpisce ancora: {nome} segna {quanti} contro di te.", "utente")
+
     def notizie_movimenti(self, nuovi, firme):
         """Ritiri dei giocatori dell'utente e dei più forti della lega; con firme, i contratti più ricchi del mercato
         degli svincolati per i club del computer."""
@@ -2146,7 +2205,17 @@ class Carriera:
                 st.__dict__.setdefault(nome, vuoto)
         if st is not None:   # DEC86, DEC100
             st.__dict__.setdefault("summer", None)
+            st.__dict__.setdefault("provini", None)   # DEC113: chi è già al draft lo finisce senza provini
             st.__dict__.setdefault("rinunce", [])
+        if "rivali" not in self.lega.__dict__:   # DEC114: da quanto è nel suo club lo dicono le stagioni di fila
+            self.lega.rivali = m = rv.Memoria()
+            if st is not None:
+                rv.prepara(m, self.lega.seme, sg.numeri(self.lega))
+                quando = st.numero + bool(st.classifica)
+                m.arrivi = {g.id: (s.numero, quando - g.stagioni_club, None) for s in self.lega.squadre
+                            for g in s.rosa + s.__dict__.get("giovani", [])}
+        if st is not None:
+            st.__dict__.setdefault("ex_in_campo", [])
         if st is not None and "importanze" not in st.__dict__:   # DEC74
             st.importanze = []
         if st is not None:   # DEC76: a stagione cominciata i premi partono dalla prossima giornata
@@ -2312,7 +2381,7 @@ assert not set(LETTURE) & set(vs.LETTURE)
 AZIONI = {
     "scegli_tecnico", "rinnova_contratto", "tieni_tecnico", "scegli_staff", "conferma_staff",
     "avvia_draft", "avanza_draft", "scegli_giocatore", "scelta_automatica", "completa_draft", "firma_scelte", "osserva",
-    "proteggi", "chiudi_espansione", "estrai_lotteria", "convoca_summer", "gioca_summer", "chiudi_summer", "vota",
+    "proteggi", "chiudi_espansione", "estrai_lotteria", "fai_provini", "chiudi_provini", "convoca_summer", "gioca_summer", "chiudi_summer", "vota",
     "presenta", "convinci", "chiudi_riunione", "mandato", "gioca", "gioca_final_eight", "continua_meta",
     "gioca_playoff", "scegli_avversario", "priorita", "firma_giovane", "promuovi",
     "scegli_rotazione", "togli_rotazione", "scegli_schemi", "studia_schema", "scegli_gerarchie", "piano_avversario",

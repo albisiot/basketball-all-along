@@ -342,9 +342,10 @@ def limita(m):
     return max(MORALE_LIMITI[0], min(MORALE_LIMITI[1], m))
 
 
-def dopo_gara(morale, vinta, attesa):
-    """LEG072: dopo una gara, +8·(vittoria − probabilità attesa di vittoria), poi il ritorno della settimana."""
-    m = limita(morale + MORALE_PASSO * ((1.0 if vinta else 0.0) - attesa))
+def dopo_gara(morale, vinta, attesa, peso=1.0):
+    """LEG072: dopo una gara, +8·(vittoria − probabilità attesa di vittoria), poi il ritorno della settimana. peso: di più
+    tra rivali (LEG266)."""
+    m = limita(morale + peso * MORALE_PASSO * ((1.0 if vinta else 0.0) - attesa))
     return m + MORALE_RITORNO * (MORALE_INIZIO - m)
 
 
@@ -447,6 +448,13 @@ def importanza_regular(posizione, posizione_avversario, distacchi, distacchi_avv
     if diff >= AVVERSARIO_DEBOLE:
         return POCO, "avversario molto più debole"
     return NORMALE, ""
+
+
+def tra_rivali(livello, motivo):
+    """LEG266: tra rivali la gara conta un livello in più, fino a Importante."""
+    if livello in (POCO, NORMALE):
+        return (NORMALE if livello == POCO else IMPORTANTE), "partita tra rivali"
+    return livello, motivo
 
 
 def con_priorita(importanza, priorita, utente):

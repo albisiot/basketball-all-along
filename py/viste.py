@@ -39,8 +39,10 @@ import maglie as mg
 import mercato as mc
 import partita as pt
 import presidente as pd
+import provini as pv
 import regolamento as rg
 import riunioni as ru
+import rivali as rv
 import salute as sl
 import scambi as sc
 import schemi as sk
@@ -53,6 +55,7 @@ import tattica as tt
 import tecnici as tc
 import umore as um
 
+RIVALI = 5                    # DEC114: rivali mostrati nella pagina di un club
 RIGHE = 80                    # righe al massimo negli elenchi, più il totale
 LEADER = 15                   # giocatori in ogni classifica dei leader
 ULTIME_GARE = 10              # classifica: bilancio delle ultime 10
@@ -84,6 +87,8 @@ ORDINI_LEADER = ("media", "totale")   # DEC109
 TIPI_MOVIMENTO = ("draft", "firma", "rinnovo", "scambio", "espansione", "taglio", "rinuncia", "giovane", "promozione", "scadenza",
                   "ritiro")
 FASI_DRAFT = ("draft_iniziale", "draft")
+FASI_PROVINI = ("provini", "draft", "firme_draft")   # DEC113: quando contano i rapporti dei provini
+PROVINO_DIVERSO = 1.5         # LEG264: da quanti punti di stima il rapporto dice «meglio» o «meno» di quanto pensavi
 FASI_INIZIALI = ("tecnico_iniziale", "staff_iniziale", "draft_iniziale")   # prima del draft iniziale: il bacino
 FASI_MERCATO = ("svincolati", "completamento")
 FASI_PROMESSE = ("stagione", "final_eight", "meta")   # promesse e giornalisti (LEG190, LEG191)
@@ -194,11 +199,19 @@ def breve(car, g, stat=None, s=None):
         d["piano"] = u.piani[g.id].tipo
     if g.id in u.incarichi:
         d["osservato"] = True
+    if provino_fatto(car, g):
+        d["provino"] = True
     x = stat.giocatori.get(g.id) if stat is not None else None
     if x and x["partite"]:
         d["partite"] = x["partite"]
         d.update({k: per_partita(x, voci) for k, voci in VOCI_LEADER.items()})
     return d
+
+
+def provino_fatto(car, g):
+    """DEC113: se quest'estate l'utente ha visto il giovane in un provino (conta fino alla firma delle scelte)."""
+    p = car.lega.stagione.provini if car.fase in FASI_PROVINI else None
+    return p is not None and g.id in p.inviti.get(car.numero, ())
 
 
 def andamento_rosa(car, prima):
@@ -830,6 +843,38 @@ def importanza_prossima(car):
     return {"giudizio": giudizio, "motivo": motivo, "livello": livello}
 
 
+def rivale(car, k, altro):
+    """DEC114: la rivalità del club k con un altro e gli scontri diretti, visti da k."""
+    m = car.lega.rivali
+    v, p, sv, sp_ = rv.scontri(m, k, altro)
+    x = rv.livello(m, k, altro)
+    return {"club": club(car, altro), "punti": round(rv.punti(m, k, altro)), "livello": x, "nome": rv.NOMI[x],
+            "sempre": rv.storica(m, k, altro) > 0, "gare": [v, p], "serie": [sv, sp_]}
+
+
+def ex_giocatore(car, g):
+    """LEG267: i club che il giocatore ha lasciato e contro cui oggi conta ancora: come, e fino a che stagione."""
+    L = car.lega
+    ora = L.stagione.numero + bool(L.stagione.classifica) if L.stagione is not None else 1
+    return [{"club": club(car, k), "come": come, "fino": dal + rv.DURATA_EX - 1}
+            for k, (dal, come) in L.rivali.addii.get(g.id, {}).items()
+            if ora < dal + rv.DURATA_EX and k in L.per_numero and g.squadra not in (None, k)]
+
+
+def sfida(car):
+    """DEC114: la prossima gara dell'utente vista dalla memoria dei club: rivalità, scontri diretti ed ex in campo. None se
+    non c'è niente da raccontare."""
+    gara = prossima_gara(car)
+    if gara is None or gara[1] is None:
+        return None
+    L, n, altro = car.lega, car.numero, gara[1]
+    r = rivale(car, n, altro)
+    ex = [{"id": g.id, "nome": g.nome, "tuo": s.numero == n, "come": come}
+          for s, contro in ((L.per_numero[altro], n), (car.u, altro)) for g in s.rosa
+          if (come := rv.ex(L.rivali, g.id, contro, L.stagione.numero)) is not None]
+    return {**r, "ex": ex} if r["livello"] or ex or sum(r["gare"]) else None
+
+
 def prossima_gara(car):
     """La prossima gara dell'utente: (competizione, numero dell'avversario o None se non si conosce ancora, differenza
     di forza prevista, turno); None se non c'è."""
@@ -1242,7 +1287,9 @@ def rosa(car, club=None):
              "giocatori": giocatori, "giovani": [giovane(car, g, stat) for g in s.giovani],
              "posti_giovani": s.limiti.due_vie,
              "scelte": scelte_club(car, s),
-             "progetto": None if s.utente else sc.progetto(sg.quadro_lettura(L), s)}   # DEC80
+             "progetto": None if s.utente else sc.progetto(sg.quadro_lettura(L), s),   # DEC80
+             "rivali": [rivale(car, s.numero, k) for k, _ in rv.di(L.rivali, s.numero, sg.numeri(L))[:RIVALI]],
+             "contro_di_te": None if s.utente else rivale(car, car.numero, s.numero)}   # DEC114
     if st is not None and st.record:
         giocate = sum(s.numero in (r.casa, r.ospite) for r in st.risultati)
         esito["record"] = [st.record[s.numero][0], giocate - st.record[s.numero][0]]
@@ -1292,6 +1339,8 @@ def scheda(car, id):
     if maglie:
         d["maglie"] = maglie
     d["canotta"] = canotta(car, g)
+    if ex := ex_giocatore(car, g):   # DEC114
+        d["ex_di"] = ex
     if not g.ritirato:
         d["futuro"] = futuro(car, g, valore)
         p = potenziale(car, g, errore)
@@ -1304,6 +1353,8 @@ def scheda(car, id):
                                 for k, v in g.capacita_attuali(L.dati.formule).items()), key=lambda x: (-x[1], x[0]))
     if cn.vede_tendenze(con, g, mio):
         d["tendenze"] = {k: round(v) for k, v in g.tendenze_attuali().items()}
+    if provino_fatto(car, g):
+        d["rapporto_provino"] = rapporto_provino(car, g)
     if d["senza_club"] == "svincolato" and mercato_aperto(car):
         d["svincolato"] = svincolato(car, g, valore)
         d["posto_giovane"] = posto_giovane(car, g)
@@ -1800,6 +1851,8 @@ def gara_calendario(car, k, giocate=None):
         return {"giornata": k, "data": data, "riposo": True, "giocata": k <= st.giornata}
     casa, ospite = coppia
     d = {"giornata": k, "data": data, "in_casa": casa == n, "avversario": club(car, ospite if casa == n else casa)}
+    if x := rv.livello(car.lega.rivali, casa, ospite):   # DEC114
+        d["rivali"] = x
     if k - 1 in getattr(st, "neutre", ()):     # DEC60, LEG164: il terzo incontro in campo neutro
         d["neutro"] = True
     if giocate is None:
@@ -3009,6 +3062,68 @@ def prossima_classe(car):
             "totale": len(scelti)}
 
 
+def rapporto_provino(car, g):
+    """LEG264: che cosa ha detto il provino: la stima e BOOM e BUST prima e dopo, le due aree migliori e la più debole
+    rispetto al suo livello, quanti altri club l'hanno visto."""
+    p = car.lega.stagione.provini
+    stima_prima, dev, boom, bust = p.prima[g.id]
+    valore = stima(car, g)[0]
+    pesi = car.lega.dati.pesi_aree
+    scarti = profilo(aree(g, valore - g.valore), [(a, w[g.posizione]) for a, w in pesi.items()])
+    ordine = sorted(scarti, key=lambda a: (-scarti[a], a))
+    diff = valore - stima_prima
+    a = cn.ARROTONDA_BOOM
+    return {"min": round(stima_prima - dev), "max": round(stima_prima + dev),
+            "boom": a * round(boom / a) if g.potenziale_aperto else None,
+            "bust": a * round(bust / a) if g.potenziale_aperto else None,
+            "giudizio": "meglio" if diff >= PROVINO_DIVERSO else "meno" if diff <= -PROVINO_DIVERSO else "conferma",
+            "forti": ordine[:2], "debole": ordine[-1],
+            "altri": sum(1 for k, ids in p.inviti.items() if k != car.numero and g.id in ids)}
+
+
+def provini(car):
+    """DEC113: i provini prima del draft. Prima: quanti se ne fanno, da che posto previsto i giovani accettano, chi
+    propone lo staff; dopo: i giovani visti, con il rapporto."""
+    L, u = car.lega, car.u
+    st = L.stagione
+    d = st.draft if st is not None else None
+    if car.fase != "provini" or d is None:
+        return {"attivi": False}
+    p = st.provini
+    fatti = p is not None and p.fatti
+    esito = {"attivi": True, "fatti": fatti, "inviti": pv.INVITI, "scelte": len(d.turni),
+             "mie": [k for k, x in enumerate(d.turni, start=1) if x[2] == u.numero]}
+    posti = pv.posti_previsti(st.classe)
+    if not fatti:
+        dal = pv.soglia(d, u.numero, len(L.squadre))
+        proposti = pv.dello_staff(u, st.classe, posti, dal)
+        return {**esito, "dal": dal, "proposti": [{"id": g.id, "nome": g.nome} for g in proposti]}
+    indice = indice_simili(car)
+    righe = []
+    for i in p.inviti[u.numero]:
+        g = L.giocatori[i]
+        s = stima(car, g)
+        r = {**breve(car, g, s=s), **prospetto(car, g, s, indice), "posto": posti[i], "rapporto": rapporto_provino(car, g)}
+        if L.regole.motore:
+            nome, testo, *_ = sp.CARATTERI[sp.carattere(L.seme, i)]
+            r.update(carattere=nome, carattere_testo=testo)
+        righe.append(r)
+    return {**esito, "visti": righe}
+
+
+def provini_liberi(car, pos=None, testo=None, ordine="stima"):
+    """LEG263: i giovani della classe con i filtri degli elenchi, il posto a cui sono previsti e se accettano."""
+    L = car.lega
+    st = L.stagione
+    if car.fase != "provini":
+        return {"giocatori": [], "totale": 0}
+    posti, dal = pv.posti_previsti(st.classe), pv.soglia(st.draft, car.numero, len(L.squadre))
+    scelti = ordina(filtra(car, st.classe, pos, None, testo), ordine)
+    indice = indice_simili(car)
+    return {"giocatori": [{**breve(car, g, s=s), **prospetto(car, g, s, indice), "posto": posti[g.id],
+                           "viene": posti[g.id] >= dal} for g, s in scelti[:RIGHE]], "totale": len(scelti)}
+
+
 def chi_ha_scelta(car, origine, giro, anno):
     """Chi ha la scelta (origine, giro) del draft «anno», in parole, con la protezione o la coppia (LEG162,
     LEG163): {"club": numero o None, "testo": ...}."""
@@ -3257,7 +3372,7 @@ def espansione(car):
 
 
 LETTURE = {
-    "riunioni": riunioni, "colloqui": colloqui, "espansione": espansione,
+    "riunioni": riunioni, "colloqui": colloqui, "espansione": espansione, "provini": provini, "provini_liberi": provini_liberi,
     "rosa": rosa, "scheda": scheda, "tecnico": tecnico, "classifica": classifica, "calendario": calendario,
     "final_eight": final_eight, "playoff": playoff, "partita": partita, "serie": serie, "leader": leader,
     "premi": premi, "elenco": elenco, "anteprima_scambio": anteprima_scambio, "storia": storia, "notizie": notizie,

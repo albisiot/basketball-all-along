@@ -46,8 +46,10 @@ import nomi
 import nomi_club as nc
 import partita as pt
 import presidente as pd
+import provini as pv
 import regolamento as rg
 import riunioni as ru
+import rivali as rv
 import salute as sl
 import scambi as sc
 import schemi as sk
@@ -155,8 +157,9 @@ def importanza_gara(lega, s, avversario, competizione, diff=0.0, turno=None):
     st = lega.stagione
     if competizione == REGULAR:
         a, b = s.numero, avversario.numero
-        return tt.importanza_regular(posto_playoff(lega, a), posto_playoff(lega, b), distacchi(lega, a),
-                                     distacchi(lega, b), mancano(lega, a), gironi(lega) * (len(lega.squadre) - 1), diff)
+        esito = tt.importanza_regular(posto_playoff(lega, a), posto_playoff(lega, b), distacchi(lega, a),
+                                      distacchi(lega, b), mancano(lega, a), gironi(lega) * (len(lega.squadre) - 1), diff)
+        return tt.tra_rivali(*esito) if rv.livello(lega.rivali, a, b) else esito
     if competizione == PLAY_IN:
         return tt.DECISIVA, "gara secca per i playoff"
     if turno == cal.FINALE:
@@ -574,13 +577,24 @@ def gare(lega, competizione, playoff=False):
     dell'ospite, supplementari). Con il motore ogni partita ha un seme estratto dal caso della lega, le formazioni
     tengono conto di infortuni e squalifiche, il tabellino va nelle statistiche e poi nella salute; senza, il
     risultato si estrae dalla forza (LEG018)."""
-    if not lega.regole.motore:
-        return cal.da_forze(forze(lega), lega.rnd)
     st = lega.stagione
     registro = lega.utente is not None
 
+    def ricorda(casa, ospite, punti, turno):   # LEG265: scontri diretti e gare secche
+        rv.gara(lega.rivali, casa, ospite, punti[0] > punti[1], competizione, turno == cal.FINALE)
+
+    if not lega.regole.motore:
+        estrai = cal.da_forze(forze(lega), lega.rnd)
+
+        def da_forza(casa, ospite, neutro=False, turno=None):
+            esito = estrai(casa, ospite, neutro, turno)
+            ricorda(casa, ospite, esito, turno)
+            return esito
+        return da_forza
+
     def gioca(casa, ospite, neutro=False, turno=None):
         a, b = lega.per_numero[casa], lega.per_numero[ospite]
+        sentita = rv.MORALE[rv.livello(lega.rivali, casa, ospite)]
         campo = 0.0 if neutro else cal.FATTORE_CAMPO / cal.PUNTI_PER_FORZA
         prevista = forza_gara(lega, a) - forza_gara(lega, b) + campo
         giudizi = [importanza_gara(lega, s, altro, competizione, d, turno)
@@ -595,6 +609,7 @@ def gare(lega, competizione, playoff=False):
             st.intensita.append((competizione, s.numero, intensita_gara(lega, s, competizione)))
         fa = formazione_gara(lega, a, competizione, giudizi[0][0])
         fb = formazione_gara(lega, b, competizione, giudizi[1][0])
+        ritorni = ex_in_gara(lega, fa, b, False) + ex_in_gara(lega, fb, a, not neutro)
         diff = forza_formazione(lega, a) - forza_formazione(lega, b) + campo
         for f, s, d in ((fa, a, diff), (fb, b, -diff)):
             approccio, giusto, f.bonus, f.ritmo = tt.piano_partita(st.in_campo[s.numero].tecnico.competenze, d,
@@ -615,8 +630,13 @@ def gare(lega, competizione, playoff=False):
         dopo_gara(lega, b, esito.tabellino[1], competizione)
         attesa = cal.probabilita_vittoria(diff, neutro=True)
         vinta = esito.punti[0] > esito.punti[1]
-        a.morale = tt.dopo_gara(a.morale, vinta, attesa)
-        b.morale = tt.dopo_gara(b.morale, not vinta, 1.0 - attesa)
+        a.morale = tt.dopo_gara(a.morale, vinta, attesa, sentita)
+        b.morale = tt.dopo_gara(b.morale, not vinta, 1.0 - attesa, sentita)
+        ricorda(casa, ospite, esito.punti, turno)
+        if registro and lega.utente.numero in (casa, ospite):
+            righe = {**esito.tabellino[0], **esito.tabellino[1]}
+            st.ex_in_campo += [(casa, ospite, i, altro, come, righe[i]["punti"]) for i, altro, come in ritorni
+                               if i in righe and righe[i]["minuti"] > 0]
         st.conteggi["cambi_difesa"] = (st.conteggi.get("cambi_difesa", 0) + esito.squadre[0]["cambi_difesa"]
                                        + esito.squadre[1]["cambi_difesa"])
         if competizione == REGULAR:
@@ -624,6 +644,20 @@ def gare(lega, competizione, playoff=False):
                 it.registra(lega.intesa, {i: r["minuti"] for i, r in tabellino.items()})
         return esito.punti[0], esito.punti[1], esito.supplementari
     return gioca
+
+
+def ex_in_gara(lega, f, avversario, in_trasferta):
+    """LEG267: gli ex di «avversario» nella formazione f, con il loro bonus. in_trasferta: se si gioca in casa del club che
+    hanno lasciato. Restituisce [(id, il club lasciato, come)]."""
+    m, trovati = lega.rivali, []
+    if not m.addii:
+        return trovati
+    for x in f.giocatori:
+        come = rv.ex(m, x.id, avversario.numero, lega.stagione.numero)
+        if come is not None:
+            x.bonus += rv.bonus(come, in_trasferta, sp.carattere(lega.seme, x.id))
+            trovati.append((x.id, avversario.numero, come))
+    return trovati
 
 
 def chiave_gara(lega, competizione, casa, ospite, turno=None):
@@ -719,6 +753,15 @@ def allinea_intesa(lega, estate=False):
     liberi = {g.id for g in lega.liberi} if estate else frozenset()
     it.allinea(lega.intesa, [(s.numero, [g.id for g in s.tutti]) for s in lega.squadre],
                {s.numero: tecnico_in_panchina(lega, s).id for s in lega.squadre}, lega.dati, liberi)
+    ricorda_rose(lega)
+
+
+def ricorda_rose(lega, come=rv.CEDUTO):
+    """LEG267: chi è arrivato e chi se n'è andato, com'è ora. D'estate conta la stagione che viene."""
+    st = lega.stagione
+    rv.aggiorna(lega.rivali, [(s.numero, s.tutti) for s in lega.squadre], lega.liberi,
+                st.numero + bool(st.classifica) if st is not None else lega.contesto.stagione,
+                lega.contesto.riferimento, come)
 
 
 def settimana(lega):
@@ -1812,12 +1855,11 @@ def media_minuti(lega, g):
 
 
 def prossima_sentita(lega, s, gare):
-    """LEG193: (giornata, avversario) della partita sentita: contro il rivale di sempre se si gioca nelle prossime
-    gare, altrimenti contro il club più in alto in classifica tra quelli che si incontrano. Mai la prossima, per avere
-    il tempo di rispondere."""
+    """LEG193: (giornata, avversario) della partita sentita: contro il rivale più sentito (LEG265) se si gioca nelle
+    prossime gare, altrimenti contro il club più in alto in classifica tra quelli che si incontrano. Mai la prossima, per
+    avere il tempo di rispondere."""
     st = lega.stagione
-    rivale = min((x.numero for x in lega.squadre if x is not s),
-                 key=lambda k: sp.impronta(lega.seme, "rivale", *sorted((k, s.numero))))
+    rivale = next((k for k, _ in rv.di(lega.rivali, s.numero, numeri(lega))), None)
     incontri = [(i + 1, a if b == s.numero else b)
                 for i in range(st.giornata + 1, min(len(st.calendario), st.giornata + 1 + gare))
                 for a, b in st.calendario[i] if s.numero in (a, b)]
@@ -2298,6 +2340,8 @@ def inizio(lega):
     st.calendario, st.neutre = cal.calendario_gironi(numeri(lega), lega.rnd, gironi(lega))
     st.record = {s.numero: [0, 0] for s in lega.squadre}
     piani_inizio(lega)
+    rv.prepara(lega.rivali, lega.seme, numeri(lega))   # LEG265
+    rv.estate(lega.rivali, {g.id for s in lega.squadre for g in s.tutti} | {g.id for g in lega.liberi}, st.numero)
     allinea_intesa(lega)
     for s in lega.squadre:
         s.morale = tt.MORALE_INIZIO
@@ -2589,6 +2633,10 @@ def playoff(lega):
     while not playoff_finiti(lega):
         giornata_playoff(lega)
     st.campione = st.playoff[-1][0].vincente
+    for turno, serie in enumerate(st.playoff, start=1):   # LEG265
+        for x in serie:
+            rv.serie(lega.rivali, x.vincente, x.perdente, len(x.gare) == 2 * st.tabellone_playoff.servono(turno) - 1,
+                     x.turno == cal.FINALE)
     p = st.tabellone_play_in
     st.problemi += cal.controlla_playoff(st.play_in, *st.teste_play_in, st.playoff, p.ordine, p.f, st.avversari)
 
@@ -2945,6 +2993,7 @@ def fai_espansione(lega, protetti=None):
     lg.applica_regole(lega)      # i limiti di rose e tagli valgono anche per i club nuovi (LEG246)
     e.fatta = True
     st.conteggi.update({"nuove_squadre": len(e.nuove), "scelte_espansione": len(e.scelte)})
+    ricorda_rose(lega, rv.SCOPERTO)
     allinea_intesa(lega, estate=True)
     return e
 
@@ -3001,6 +3050,43 @@ def penalizza(lega, primo):
     giu = [s for s in primo if s.punito and s.numero in sue]
     lega.stagione.retrocesse = [s.numero for s in giu]
     return [s for s in primo if s not in giu] + giu
+
+
+def fai_provini(lega, scelti=()):
+    """LEG263, LEG264: i provini di tutti i club, una volta sola e prima della prima scelta. scelti: i giovani che vuole
+    l'utente; i posti che lascia liberi li riempie il suo capo osservatore, come negli altri club."""
+    st, u = lega.stagione, lega.utente
+    d = apri_draft(lega)
+    if st.provini is not None and st.provini.fatti:
+        raise ValueError("I provini sono già finiti")
+    if d.fatte:
+        raise ValueError("Il draft è già cominciato")
+    scelti = list(scelti)
+    per_id = {g.id: g for g in st.classe}
+    posti = pv.posti_previsti(st.classe)
+    if u is not None:
+        dal = pv.soglia(d, u.numero, len(lega.squadre))
+        if len(set(scelti)) < len(scelti):
+            raise ValueError("C'è un giovane scelto due volte")
+        if len(scelti) > pv.INVITI:
+            raise ValueError(f"I provini sono al massimo {pv.INVITI}")
+        for i in scelti:
+            if i not in per_id:
+                raise ValueError("Puoi invitare solo i giovani di questo draft")
+            if posti[i] < dal:
+                raise ValueError(f"{per_id[i].nome} non accetta: si aspetta di essere scelto molto prima")
+    st.provini = p = pv.Provini()
+    for s in lega.squadre:
+        miei = scelti if s is u else []
+        visti = [per_id[i] for i in miei] + pv.dello_staff(s, st.classe, posti, pv.soglia(d, s.numero, len(lega.squadre)), miei)
+        p.inviti[s.numero] = [g.id for g in visti]
+        for g in visti:
+            if s is u:
+                con = s.conoscenza
+                p.prima[g.id] = (g.valore + con.vista(g), con.deviazione(g), *con.boom_bust(g))
+            pv.provino(s, g)
+    p.fatti = True
+    return p
 
 
 def scelta_draft(lega, gid=None):
@@ -3062,10 +3148,12 @@ def prime_scelte(lega):
 
 
 def draft_annuale(lega):
-    """17. Lotteria e draft annuale (LEG021-LEG024), una scelta alla volta; contratti da esordiente (LEG084), tranne a
-    chi il club ha rinunciato (LEG234, LEG251)."""
+    """17. Lotteria, provini (LEG263) e draft annuale (LEG021-LEG024), una scelta alla volta; contratti da esordiente
+    (LEG084), tranne a chi il club ha rinunciato (LEG234, LEG251)."""
     st = lega.stagione
     d = apri_draft(lega)
+    if st.provini is None and not d.fatte:
+        fai_provini(lega)
     while not d.finito:
         draft.avanza(d, lega.per_numero, lega.rnd)
     st.scelte = [x for x in d.fatte if x[3] is not None]
