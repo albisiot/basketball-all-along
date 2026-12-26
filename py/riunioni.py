@@ -77,7 +77,8 @@ class Proposta:
     """prima e dopo: la regola di oggi e quella proposta (lotteria: il formato; incontri: 2, 3 o 4; playoff: (squadre,
     play-in); aumento: 0 e di quanto sale in più; conti: leggere, normali o severe; espansione: 0 e quante squadre nuove). voti: numero del club → vero o
     falso; giudizi: quanto ne è convinto (sopra zero sì), finché non si vota. utente: l'ha presentata lui (LEG230);
-    forzata: ha deciso lui, senza contare i voti (LEG237)."""
+    forzata: ha deciso lui, senza contare i voti (LEG237); superata: il tema della proposta con cui non sta insieme, se
+    è caduta per quella (LEG271)."""
     tema: str
     prima: object
     dopo: object
@@ -87,6 +88,7 @@ class Proposta:
     giudizi: dict = field(default_factory=dict)
     utente: bool = False
     forzata: bool = False
+    superata: str = ""
 
     @property
     def favorevoli(self):
@@ -296,6 +298,21 @@ def decidi(p, approvata):
     p.approvata, p.forzata = approvata, True
     p.giudizi = {}
     return approvata
+
+
+def in_contrasto(approvate, squadre):
+    """LEG271: le due proposte che passerebbero insieme ma non si possono applicare insieme, o None: due conference e dei
+    playoff che non si dividono in due (LEG259). Le altre stanno tutte insieme."""
+    p = {x.tema: x for x in approvate}
+    if PLAYOFF in p and "conference" in p and p["conference"].dopo and not cal.conference_possibili(squadre, *p[PLAYOFF].dopo):
+        return p["conference"], p[PLAYOFF]
+    return None
+
+
+def supera(coppia):
+    """LEG271: tra due proposte in contrasto vale quella con più sì (a parità quella sui playoff); l'altra cade."""
+    cade, resta = sorted(coppia, key=lambda p: (p.favorevoli, p.tema == PLAYOFF))
+    cade.approvata, cade.superata = False, resta.tema
 
 
 def orientamento(p, squadre):

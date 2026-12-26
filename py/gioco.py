@@ -23,9 +23,8 @@ import dataclasses
 import inspect
 import json
 import math
-import pickle
 import random
-import zlib
+import traceback
 from datetime import date
 
 import albo
@@ -573,8 +572,13 @@ class Carriera:
                 self.notizia(f"Riunione di lega: decidi tu, {'passa' if p.approvata else 'non passa'} {nome}."
                              + (f" {ru.quando(p)}" if p.approvata else ""), "lega")
                 continue
-            esito = (f"passa {nome} con {p.favorevoli} sì su {r.squadre}. {ru.quando(p)}" if p.approvata else
-                     f"non passa {nome}: {p.favorevoli} sì, ne servivano {ru.servono(r.squadre)}.")
+            if p.superata:   # LEG271
+                altra = r.su(p.superata)
+                esito = (f"non passa {nome}: {p.favorevoli} sì bastavano, ma non sta insieme a «{ru.titolo(altra)}», che "
+                         f"ne ha avuti {altra.favorevoli}.")
+            else:
+                esito = (f"passa {nome} con {p.favorevoli} sì su {r.squadre}. {ru.quando(p)}" if p.approvata else
+                         f"non passa {nome}: {p.favorevoli} sì, ne servivano {ru.servono(r.squadre)}.")
             self.notizia(f"Riunione di lega: {esito}", "lega")
 
     def chiudi_riunione(self):
@@ -680,7 +684,8 @@ class Carriera:
         sg.esegui(L, "inizio")
         u = self.u
         a, b = u.direttore.obiettivo
-        self.notizia(f"Stagione {self.stagione}: la proprietà chiede di chiudere tra il {a}° e il {b}° posto.",
+        self.notizia(f"Stagione {self.stagione}: la proprietà chiede di chiudere tra {vs.posto_n('il', a)} e "
+                     f"{vs.posto_n('il', b)} posto.",
                      "utente")
         self.avvisa_leva()
         self.presenta_presidente()
@@ -1099,7 +1104,7 @@ class Carriera:
         sg.esegui(L, "ritorno")
         self.notizie_spogliatoio(storie)
         posizione = L.stagione.classifica.index(self.numero) + 1
-        self.notizia(f"Fine della regular season: chiudi al {posizione}° posto.", "utente")
+        self.notizia(f"Fine della regular season: chiudi {vs.posto_n('al', posizione)} posto.", "utente")
         self.fase = "playoff"
         if not self.formato.con_play_in:        # DEC51: senza play-in il tabellone si sa subito
             sg.apri_playoff(L, aspetta=True)    # LEG258: prima però l'utente può scegliere l'avversario
@@ -1298,13 +1303,12 @@ class Carriera:
         g = self.lega.giocatori.get(id)
         if g is None:
             raise ValueError("Giocatore non trovato")
-        mie = self.maglie.setdefault(self.numero, [])
-        if any(x[0] == id for x in mie):
+        if any(x[0] == id for x in self.maglie.get(self.numero, ())):
             raise ValueError("La sua maglia è già ritirata")
         if not albo.puo_avere_la_maglia(self.carriere.get(id, []), self.numero, g.ritirato):
             raise ValueError(f"Si ritira la maglia di un ex giocatore del club che ha smesso di giocare, con almeno "
                              f"{albo.STAGIONI_MAGLIA} stagioni nel club")
-        mie.append((id, self.stagione))
+        self.maglie.setdefault(self.numero, []).append((id, self.stagione))
         self.notizia(f"{self.u.nome} ritira la maglia di {g.nome}.", "utente")
 
     def nuovo_club(self, club=None):
@@ -1514,6 +1518,9 @@ class Carriera:
                              f"{self.nome(x['a'])} per {self.elenco_elementi(x['cede_a'])}."
                              + "".join(f" {self.lega.giocatori[i].nome} aveva chiesto la cessione."   # LEG184
                                        for i in x.get("scontenti", ())), "mercato")
+        for giornata, numero in f.ritirate:   # LEG270
+            if giornata == st.giornata:
+                self.notizia(f"{self.nome(numero)} ci ripensa e ritira la sua proposta di scambio.", "utente")
         if f.meta and st.giornata < sg.scadenza(self.lega) and self.fase != "final_eight":
             for p in f.ricevute:
                 if p.get("giornata") == st.giornata:
@@ -1800,7 +1807,8 @@ class Carriera:
                                                            self.formato.qualificate, self.formato.con_play_in,
                                                            self.formato.quanti),
             "club": self.club(u), "club_lega": [self.club(s) for s in L.squadre],
-            "fiducia": round(u.direttore.fiducia), "obiettivo": list(u.direttore.obiettivo),
+            "fiducia": 0 if self.fase == "esonerato" else round(u.direttore.fiducia),   # lì c'è già il dirigente dopo
+            "obiettivo": list(u.direttore.obiettivo),
             "tetto": round(L.contesto.tetto, 2) if L.contesto.tetto != float("inf") else None,
             "soglia_tassa": (round(ct.soglia_tassa(modo, L.contesto.tetto), 2)
                              if ct.soglia_tassa(modo, L.contesto.tetto) != float("inf") else None),
@@ -1837,7 +1845,10 @@ class Carriera:
         if self.fase == "playoff":
             esito["playoff"] = self.situazione_playoff()
         if self.fase in ("fine_stagione", "esonerato", "fine_carriera"):
-            esito["riepilogo"] = self.riepilogo
+            # chi ha accettato un altro posto dopo un esonero vede ancora la stagione con il club di prima, con il suo nome;
+            # la fiducia era finita a zero, non a quella del dirigente arrivato dopo
+            esito["riepilogo"] = self.riepilogo and {**self.riepilogo, "club": self.storia[-1]["utente"]["club"],
+                                                     **({"fiducia": 0} if self.riepilogo.get("esonerato") else {})}
         if self.fase == "esonerato":
             esito["club_offerti"] = [self.club(L.per_numero[k]) for k in st.club_offerti]
         if self.fase == "meta":
@@ -2237,6 +2248,7 @@ class Carriera:
                 st.__dict__.setdefault(nome, vuoto)
             if st.finestra is not None:
                 st.finestra.__dict__.setdefault("conclusi", set())
+                st.finestra.__dict__.setdefault("ritirate", [])   # LEG270
             if "adatti" not in st.__dict__:   # DEC91, DEC92: fino a metà stagione si gioca con gli schemi di casa
                 st.profilo, st.adatti, st.imparati = {}, {}, {}
                 st.chiavi.clear()
@@ -2387,7 +2399,8 @@ def salva():
 
 def ripristina(dati, fondo=None):
     """Riapre una carriera: dal file di salva(), dalle due parti (con fondo, i suoi byte) o da un salvataggio di prima di
-    DEC118; rifiuta le altre versioni."""
+    DEC118; rifiuta le altre versioni e tutto quello che il gioco non scrive (DEC119). Se non si apre, quella aperta
+    resta."""
     try:
         dati = bytes(dati)
         parti = (dati, bytes(fondo)) if fondo is not None else sv.separa(dati)
@@ -2397,13 +2410,17 @@ def ripristina(dati, fondo=None):
             carriera.__setstate__(stato)
             carriera.fondo = fondo
         else:
-            with sv.senza_pause():
-                contenuto = pickle.loads(zlib.decompress(dati))
+            contenuto = sv.leggi_unico(dati)
             if not isinstance(contenuto, dict) or contenuto.get("versione") != VERSIONE_UNICA:
-                raise ValueError("Salvataggio di una versione diversa del gioco")
+                raise sv.NonLeggibile("Salvataggio di una versione diversa del gioco")
             carriera = contenuto["carriera"]
-    except sv.ROTTI as e:
-        raise ValueError("Salvataggio non leggibile") from e
+        if not isinstance(carriera, Carriera) or not isinstance(carriera.lega, lg.Lega):
+            raise sv.NonLeggibile()
+        risposta(carriera.stato(), False)   # la prima cosa che la pagina chiede: deve riuscire
+    except sv.NonLeggibile:
+        raise
+    except Exception as e:   # un file rovinato può sbagliare in ogni modo
+        raise sv.NonLeggibile() from e
     SESSIONE.carriera = carriera
     return carriera
 
@@ -2471,6 +2488,10 @@ def api(comando, argomenti="{}", avanzamento=None):
         return json.dumps({"ok": False, "errore": f"Non trovato: {e.args[0] if e.args else ''}"}, ensure_ascii=False)
     except ValueError as e:
         return json.dumps({"ok": False, "errore": senza_doppi_punti(str(e))}, ensure_ascii=False)
+    except Exception as e:   # un errore del gioco, o un argomento del tipo sbagliato: la pagina dice una frase, non la traccia
+        traceback.print_exc()   # la traccia resta nella console del browser
+        return json.dumps({"ok": False, "errore": f"Errore del gioco in «{comando}» ({type(e).__name__}): se si ripete, "
+                                                  "esporta una copia della carriera"}, ensure_ascii=False)
 
 
 def controlla_argomenti(funzione, comando, argomenti, *prima):

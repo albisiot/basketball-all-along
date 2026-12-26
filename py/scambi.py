@@ -52,6 +52,7 @@ SCAMBI_PER_CLUB = 3        # DEC80, LEG183: scambi tra loro che un club del comp
 PROVA_CESSIONE = 0.25      # LEG184: probabilità, dopo una giornata, che un club cerchi una squadra a chi ha chiesto la cessione
 PROVE_UTENTE_GIORNATA = 1  # club del computer, a caso, che dopo ogni giornata provano una proposta all'utente
 RICEVUTE_GIORNATE = 3      # in stagione una proposta ricevuta vale per 3 giornate
+SOGLIA_RIPENSA = 0.0       # LEG270: la ritira solo se ormai ci perderebbe: con la SOGLIA sparirebbe per un'oscillazione
 PASSO_CREDITI = 0.5        # i crediti si arrotondano a questo passo
 # LEG182 (DEC80): progetto di ogni club del computer, dal posto atteso in classifica finale
 CONTENDE, EQUILIBRIO, RICOSTRUISCE = "contende", "equilibrio", "ricostruisce"
@@ -158,6 +159,7 @@ class Finestra:
     computer: list = field(default_factory=list)   # scambi tra club del computer
     conclusi: set = field(default_factory=set)     # club del computer che hanno già concluso uno scambio tra loro
     aperta: bool = True
+    ritirate: list = field(default_factory=list)   # LEG270: (giornata, club) delle proposte ritirate
 
 
 # ---------------------------------------------------------------- elementi
@@ -1156,6 +1158,26 @@ def proposte_all_utente(q, u, squadre, finestra, quante=RICEVUTE_MASSIME, tentat
             _, cede_s, cede_u, _, _ = p
             chiesti.update(x.id for x in cede_u)
             finestra.ricevute.append({"club": s.numero, "cede_u": cede_u, "cede_s": cede_s, "giornata": giornata})
+
+
+def vale_ancora(q, u, s, p):
+    """LEG270: vero se il club s rifarebbe la proposta p all'utente: gli elementi ci sono ancora tutti e con i valori di
+    adesso (un infortunio lungo, un ruolo ormai coperto) non ci perde."""
+    if any(problemi_elemento(q, da, a, x) for da, a, cede in ((s, u, p["cede_s"]), (u, s, p["cede_u"]))
+           for x in cede if not isinstance(x, Crediti)):
+        return False
+    arrivi = giocatori(p["cede_u"])
+    propri = prudenti(q, s, valori_di(q, s, valutata(s) + arrivi), arrivi)
+    return guadagno(Rosa(q, s, propri), p["cede_s"], p["cede_u"])[0] >= SOGLIA_RIPENSA
+
+
+def ripensa(q, u, squadre_per_numero, finestra, giornata):
+    """LEG270: in stagione, dopo ogni giornata, i club riguardano le proposte che hanno fatto all'utente e ritirano
+    quelle che non rifarebbero."""
+    for p in list(finestra.ricevute):
+        if not vale_ancora(q, u, squadre_per_numero[p["club"]], p):
+            finestra.ricevute.remove(p)
+            finestra.ritirate.append((giornata, p["club"]))
 
 
 # ---------------------------------------------------------------- l'utente (LEG095)

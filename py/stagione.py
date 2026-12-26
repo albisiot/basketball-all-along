@@ -1321,6 +1321,8 @@ def apri_finestra(lega, meta):
         st.finestra = sc.Finestra(meta=meta)
     st.quadro = quadro_scambi(lega, meta)
     fatti = giro_computer(lega, sc.TENTATIVI_META if meta else sc.TENTATIVI_ESTATE, None, "meta" if meta else "estate")
+    if meta:
+        ripensano(lega)
     for u in [s for s in lega.squadre if s.utente]:
         sc.proposte_all_utente(st.quadro, u, lega.squadre, st.finestra, giornata=st.giornata if meta else None)
     if fatti:
@@ -1333,6 +1335,13 @@ def apri_finestra_stagione(lega):
     st = lega.stagione
     st.finestra = sc.Finestra(meta=True)
     st.quadro = quadro_scambi(lega, True)
+
+
+def ripensano(lega):
+    """LEG270: i club riguardano le proposte aperte che hanno fatto all'utente."""
+    f = lega.stagione.finestra
+    if f.ricevute:
+        sc.ripensa(quadro_di(lega), lega.utente, lega.per_numero, f, lega.stagione.giornata)
 
 
 def giro_computer(lega, massimo, chi, momento):
@@ -1361,7 +1370,8 @@ def giro_computer(lega, massimo, chi, momento):
 
 def mercato_giornata(lega):
     """DEC54: dopo ogni giornata fino alla scadenza degli scambi, con la finestra della stagione aperta, le controproposte
-    scadono e le proposte ricevute dopo 3 giornate; ogni club del computer con probabilità 10% (×2/incontri, DEC60)
+    scadono e le proposte ricevute dopo 3 giornate, o prima se il club ci ripensa (LEG270); ogni club del computer con
+    probabilità 10% (×2/incontri, DEC60)
     prova uno scambio con gli altri e un club del computer a caso prova una proposta all'utente. Se la scadenza è dopo metà
     stagione (LEG255) l'ultimo giro grande è 3 giornate prima, e qui la finestra si chiude. Poi, finché mancano almeno 10
     giornate, le firme del computer per gli infortuni lunghi (LEG161)."""
@@ -1382,6 +1392,7 @@ def mercato_giornata(lega):
         chi = [s for s in lega.squadre if not s.utente and lega.rnd.random() < prova]
         if giro_computer(lega, 1, chi, "stagione"):
             dopo_scambi(lega, estate=False)
+        ripensano(lega)
         for u in [s for s in lega.squadre if s.utente]:
             sc.proposte_all_utente(quadro_di(lega), u, lega.squadre, f, tentativi=sc.PROVE_UTENTE_GIORNATA,
                                    giornata=st.giornata)
@@ -1446,8 +1457,10 @@ def firma_giovane(lega, s, gid):
 
 
 def promuovi(lega, s, gid):
-    """LEG253: l'utente porta in rosa un suo giovane, al minimo."""
+    """LEG253: l'utente porta in rosa un suo giovane, al minimo. In stagione la rotazione prevista si rifà con lui."""
     mc.promuovi(lega.giocatori[gid], s, lega.regole.tetto, lega.contesto.tetto)
+    if lega.stagione.calendario and not lega.stagione.classifica:
+        s.calcola_rotazione()
 
 
 def svincolati_aperti(lega):
@@ -1733,6 +1746,7 @@ def taglia_in_stagione(lega, s, gid):
         raise ValueError(f"non è nella rosa: {gid}")
     if g in s.giovani:
         taglia(lega, s, gid)
+        dopo_scambi(lega, estate=False)
         return
     if len(s.rosa) <= c.ROSA_MINIMA:
         raise ValueError(f"In stagione la rosa non scende sotto i {c.ROSA_MINIMA} giocatori: firma prima qualcuno")
@@ -2416,6 +2430,8 @@ def gioca_giornate(lega, fino):
         st.provvisoria = {k: i for i, k in enumerate(ordine, start=1)}
         piani_settimana(lega)
         if lega.regole.motore:
+            for g in lega.liberi:
+                sl.da_svincolato(g)
             settimana(lega)
             umore_giornata(lega)
             asg.chiudi(st.periodi, st.premi_periodi, st.giornata, len(st.calendario))
@@ -3391,22 +3407,31 @@ def convinci_club(lega, tema, numero, verso, voto=False, amici=()):
 def vota_riunione(lega, voti=None, decido=False):
     """LEG215, LEG216: il voto dell'utente (tema → vero o falso, uno per ogni proposta), poi si contano i voti. Quello
     che passa vale dalla prossima stagione; le regole su soldi e rose e i giri del draft da subito (LEG246); squadre nuove
-    e aumento del tetto dalla prossima estate. Con decido (LEG237)
-    il voto dell'utente è la decisione, e i voti promessi non lo legano."""
+    e aumento del tetto dalla prossima estate. Con decido (LEG237) il voto dell'utente è la decisione, e i voti promessi
+    non lo legano. Due proposte che non stanno insieme (LEG271) non passano tutte e due."""
     st, cx, u = lega.stagione, lega.contesto, lega.utente
     r = riunione_aperta(lega)
+    decide = decido and u is not None
     if u is not None:
         voti = voti if isinstance(voti, dict) else {}
         if set(voti) != {p.tema for p in r.proposte} or not all(isinstance(x, bool) for x in voti.values()):
             raise ValueError("Devi votare sì o no a ogni proposta")
         for tema, voto in r.impegni.items():   # LEG230, LEG231
-            if voti[tema] is not voto and not decido:
+            if voti[tema] is not voto and not decide:
                 raise ValueError(f"Su «{ru.titolo(r.su(tema))}» devi votare {'sì' if voto else 'no'}: "
                                  + ("è la tua proposta" if r.su(tema).utente else "l'hai promesso"))
+        coppia = ru.in_contrasto([p for p in r.proposte if voti[p.tema]], r.squadre) if decide else None
+        if coppia:
+            raise ValueError(f"«{ru.titolo(coppia[0])}» e «{ru.titolo(coppia[1])}» non stanno insieme: con "
+                             f"{coppia[1].dopo[0]} squadre ai playoff la lega non si divide in due. Approvane una sola")
         for p in r.proposte:
             p.voti[u.numero] = voti[p.tema]
-    for p in r.proposte:
-        if ru.decidi(p, voti[p.tema]) if decido and u is not None else ru.conta(p, r.squadre):
+    passano = [p for p in r.proposte if (ru.decidi(p, voti[p.tema]) if decide else ru.conta(p, r.squadre))]
+    coppia = ru.in_contrasto(passano, r.squadre)
+    if coppia:
+        ru.supera(coppia)
+    for p in passano:
+        if p.approvata:
             if ru.subito(p):
                 lega.regole = dataclasses.replace(lega.regole, **ru.riforma(p))
             else:

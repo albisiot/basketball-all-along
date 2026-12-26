@@ -144,6 +144,11 @@ def contratto(x):
     return {"stipendio": round(k.stipendio, 2), "anni": k.anni, "durata": k.durata} if k is not None else None
 
 
+def posto_n(articolo, n):
+    """«il 3°», «l'8°», «al 3°», «all'11°»: otto e undici vogliono l'apostrofo. articolo: «il» o «al»."""
+    return f"{'l' if articolo == 'il' else 'all'}'{n}°" if n in (8, 11) else f"{articolo} {n}°"
+
+
 def testo_contratto(k):
     """Un contratto che comincia, a parole: stagioni, stipendio e quanto cambia ogni anno (LEG236)."""
     testo = f"{ct.in_stagioni(k.anni)} a {ct.in_crediti(k.stipendio)}"
@@ -1665,7 +1670,7 @@ def umore_squadra(car):
 
 
 def andamento_giocatore(car, g):
-    """DEC44: la stima del giocatore a fine di ogni stagione nella lega (prima di crescita e declino), con la conoscenza
+    """DEC44: la stima del giocatore alla fine di ogni stagione nella lega (prima di crescita e declino), con la conoscenza
     di oggi come nell'andamento della rosa (DEC40), e quella di oggi. Le stagioni prima di DEC44 non hanno il valore."""
     vista = car.u.conoscenza.vista(g)
     esito = [{"stagione": s, "stima": round(v / 10 + vista)} for s, v in car.valori.get(g.id, [])]
@@ -3258,7 +3263,8 @@ def proposta_riunione(car, r, p):
                  posizioni={x: sum(y == x for y in posizioni.values()) for x in ("si", "incerto", "no")})
         return d
     si, no = ([club(car, k) for k, x in sorted(p.voti.items()) if x is voto] for voto in (True, False))
-    d.update(favorevoli=len(si), contrari=len(no), si=si, no=no, tuo=p.voti.get(car.numero))
+    d.update(favorevoli=len(si), contrari=len(no), si=si, no=no, tuo=p.voti.get(car.numero),
+             superata=ru.titolo(r.su(p.superata)) if p.superata else None)   # LEG271
     return d
 
 

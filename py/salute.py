@@ -236,6 +236,24 @@ def gioca(g, minuti, intensita):
         s.partite += 1
 
 
+def scala_assenza(s):
+    """Una partita della squadra che passa: un'assenza in meno, o una in meno a rischio di ricaduta dopo il rientro."""
+    if s.fuori > 0:
+        s.fuori -= 1
+        if s.fuori == 0:
+            s.ricaduta = RICADUTA[0]
+    elif s.ricaduta > 0:
+        s.ricaduta -= 1
+
+
+def da_svincolato(g):
+    """LEG269: una giornata di campionato per chi non ha un club: l'infortunio si accorcia di una partita, come in
+    squadra, e la condizione risale (da solo, senza preparatore). Infortuni nuovi non ne prende."""
+    scala_assenza(g.salute)
+    if g.salute.condizione < 100.0:
+        recupera(g, 0.0)
+
+
 def dopo_gara(rosa, minuti, infortunati, intensita, prep, riabilitazione, diagnosi, rnd, squalifiche=True,
               recupero=1.0, allenamento=1.0):
     """Una gara della squadra (LEG053-LEG058): condizione e ritmo, infortuni in partita, rientri, ricadute,
@@ -252,12 +270,8 @@ def dopo_gara(rosa, minuti, infortunati, intensita, prep, riabilitazione, diagno
         gioca(g, minuti.get(g.id, 0.0), intensita)
         if g.id in infortunati:
             eventi.append((g.id, "partita") + nuovo_infortunio(g, rnd, riabilitazione, diagnosi))
-        elif assente:
-            s.fuori -= 1
-            if s.fuori == 0:
-                s.ricaduta = RICADUTA[0]
-        elif s.ricaduta > 0:
-            s.ricaduta -= 1
+        else:
+            scala_assenza(s)
         if squalificato:
             g.disciplina.squalifica -= 1
         recupera(g, prep, recupero)

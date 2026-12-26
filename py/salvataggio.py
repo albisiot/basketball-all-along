@@ -11,13 +11,22 @@ come sempre e diventano in due parti alla prima azione.
 
 Chi cambia una scheda o un giocatore della riserva perde la modifica alla riapertura: `cambiati` li trova, e i test lo
 controllano per stagioni intere.
+
+Un file può arrivare da chiunque, e un pickle qualunque può far eseguire codice a chi lo apre: qui si apre solo con il
+`Filtro`, che conosce le classi del gioco e poche altre (DEC119).
 """
+import collections
 import copyreg
 import dataclasses
+import datetime
 import gc
 import io
+import os
 import pickle
+import random
 import struct
+import sys
+import types
 import zlib
 from contextlib import contextmanager
 
@@ -28,7 +37,18 @@ VERSIONE = 2
 FIRMA = b"BAA2"             # i primi byte del file di una carriera
 LUNGHEZZA = struct.Struct("<I")
 SCHEDA = ("aree", "tendenze", "capacita", "quote_declino")
-ROTTI = (zlib.error, pickle.UnpicklingError, EOFError, AttributeError, ModuleNotFoundError, struct.error, KeyError)
+MASSIMO = 128 * 1024 * 1024   # byte di una parte aperta: ora sono circa 10 milioni, una carriera lunghissima resta sotto
+# DEC119: le classi di Python che una carriera può contenere, oltre a quelle del motore
+DI_PYTHON = {(x.__module__, x.__name__): x for x in (
+    random.Random, datetime.date, datetime.datetime, datetime.timedelta, collections.Counter, collections.defaultdict,
+    collections.OrderedDict, collections.deque, types.SimpleNamespace, range)}
+
+
+class NonLeggibile(ValueError):
+    """Il file non è una carriera, è rovinato o contiene qualcosa che il gioco non scrive."""
+
+    def __init__(self, testo="Salvataggio non leggibile"):
+        super().__init__(testo)
 
 
 class Fondo:
@@ -126,11 +146,60 @@ def componi(viva, fondo):
 
 # ---------------------------------------------------------------- lettura
 
-class Lettore(pickle.Unpickler):
+def decomprimi(byte):
+    """I byte aperti, mai più di MASSIMO: poche migliaia di byte compressi possono diventare miliardi."""
+    z = zlib.decompressobj()
+    x = z.decompress(byte, MASSIMO)
+    if not z.eof:
+        raise NonLeggibile()
+    return x
+
+
+class Filtro(pickle.Unpickler):
+    """DEC119: legge un pickle che può creare solo oggetti delle classi del motore (quelle definite nei suoi moduli, mai
+    le funzioni) e di DI_PYTHON. Il resto non si cerca nemmeno."""
+
+    def __init__(self, byte):
+        super().__init__(io.BytesIO(byte))
+        self.com_erano = {}   # classe -> i suoi attributi prima di leggere
+
+    def find_class(self, modulo, nome):
+        classe = DI_PYTHON.get((modulo, nome))
+        if classe is None:
+            m = sys.modules.get(modulo)
+            if modulo != __name__ and os.path.dirname(getattr(m, "__file__", None) or "") == os.path.dirname(__file__):
+                classe = vars(m).get(nome)
+            if not isinstance(classe, type) or classe.__module__ != modulo:
+                raise NonLeggibile()
+        self.com_erano.setdefault(classe, dict(vars(classe)))
+        return classe
+
+    def apri(self):
+        """Il contenuto. Un pickle può anche scrivere sugli attributi di una classe che ha chiesto: se lo fa la classe
+        torna com'era e il file si rifiuta."""
+        try:
+            return self.load()
+        finally:
+            if any([self.rimetti(classe, prima) for classe, prima in self.com_erano.items()]):
+                raise NonLeggibile()
+
+    @staticmethod
+    def rimetti(classe, prima):
+        adesso = dict(vars(classe))
+        cambiati = [k for k in {**prima, **adesso} if k not in prima or k not in adesso or prima[k] is not adesso[k]]
+        for k in cambiati:
+            if k in prima:
+                setattr(classe, k, prima[k])
+            else:
+                delattr(classe, k)
+        return bool(cambiati)
+
+
+class Lettore(Filtro):
     """Legge la parte viva e rimette al loro posto le schede e i giocatori della riserva."""
 
     def __init__(self, viva, fondo):
-        super().__init__(io.BytesIO(viva))
+        super().__init__(viva)
         self.fermi, self.schede = fondo["fermi"], fondo["schede"]
 
     def find_class(self, modulo, nome):
@@ -152,13 +221,13 @@ class Lettore(pickle.Unpickler):
 def leggi(viva, byte_fondo):
     """(stato della Carriera, Fondo) dai byte delle due parti."""
     with senza_pause():
-        f = pickle.loads(zlib.decompress(byte_fondo))
-        x = Lettore(viva, f).load()
+        f = Filtro(decomprimi(byte_fondo)).apri()
+        x = Lettore(viva, f).apri()
     if not isinstance(x, dict) or x.get("versione") != VERSIONE or f.get("versione") != VERSIONE:
-        raise ValueError("Salvataggio di una versione diversa del gioco")
+        raise NonLeggibile("Salvataggio di una versione diversa del gioco")
     fondo = Fondo(byte_fondo, frozenset(f["fermi"]), len(f["ordine"]), f["inventati"], f["leva"])
     if x["fondo"] != fondo.sigla:
-        raise ValueError("Salvataggio non leggibile")
+        raise NonLeggibile()
     stato, lega, serie = x["stato"], x["stato"]["lega"], x["serie"]
     vivi, fermi = lega.giocatori, f["fermi"]
     for g in vivi.values():
@@ -172,13 +241,19 @@ def leggi(viva, byte_fondo):
     return stato, fondo
 
 
+def leggi_unico(file):
+    """Il contenuto di un salvataggio di prima di DEC118, un pickle solo."""
+    with senza_pause():
+        return Filtro(decomprimi(file)).apri()
+
+
 def separa(file):
     """(parte viva, fondo) dal file di una carriera esportata; None se il file è di prima (versione 1)."""
     if not file.startswith(FIRMA):
         return None
     inizio = len(FIRMA) + LUNGHEZZA.size
     fine = inizio + LUNGHEZZA.unpack_from(file, len(FIRMA))[0]
-    return zlib.decompress(file[fine:]), file[inizio:fine]
+    return decomprimi(file[fine:]), file[inizio:fine]
 
 
 # ---------------------------------------------------------------- controllo

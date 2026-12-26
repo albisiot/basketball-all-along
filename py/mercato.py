@@ -746,9 +746,10 @@ def media_offerta(s, g):
     return ct.media(s.offerte[g.id], s.durate.get(g.id, ct.durata(g.eta_effettiva)), s.forme.get(g.id, 0.0))
 
 
-def offerta_utente(stato, g, modo, valore_tetto):
+def offerta_utente(stato, g, modo, valore_tetto, rich):
     """LEG088: l'offerta che l'utente ha fatto al giocatore (Squadra.offerte), se è ancora possibile: nel tetto conta la
-    prima stagione, per il giocatore la media (LEG236)."""
+    prima stagione, per il giocatore la media (LEG236) delle stagioni che firmerebbe davvero: sotto l'85% della richiesta
+    rich ne firma una (LEG181), e gli aumenti delle altre non li vede."""
     s = stato.s
     offerta = s.offerte.get(g.id)
     if offerta is None or ostacolo_offerta(g, s, offerta, modo, valore_tetto) is not None:
@@ -758,7 +759,9 @@ def offerta_utente(stato, g, modo, valore_tetto):
         ecc = None   # al minimo l'eccezione non si consuma: con i tetti rigidi invece serve anche lì
     _, titolare, margine = ruolo_promesso(stato, g, club.stima_attuale(s, g, stato.rnd))
     sopra = s.monte() + offerta > valore_tetto + EPS
-    medio = ct.media(offerta, s.durate.get(g.id, ct.durata(g.eta_effettiva)), s.forme.get(g.id, 0.0))
+    anni, variazione = s.durate.get(g.id, ct.durata(g.eta_effettiva)), s.forme.get(g.id, 0.0)
+    firmati = ct.durata_firmata(anni, ct.media(offerta, anni, variazione), rich, ct.minimo(valore_tetto))
+    medio = ct.media(offerta, firmati, variazione)
     return medio, titolare, margine, None, (ecc or ct.AL_MINIMO) if sopra else None
 
 
@@ -821,7 +824,7 @@ def raccogli_offerte(g, squadre, stati, media, gusti, modo, valore_tetto, rich, 
         if club.ha_tagliato(s, g):
             continue
         stato = stati[s.numero]
-        o = (offerta_utente(stato, g, modo, valore_tetto) if s.utente
+        o = (offerta_utente(stato, g, modo, valore_tetto, rich) if s.utente
              else offerta_computer(stato, g, rich, modo, valore_tetto, tagli))
         if o is None:
             continue
