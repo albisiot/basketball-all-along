@@ -1013,10 +1013,14 @@ def conferenza(lega, s, tono):
     return prima, s.pressione
 
 
-def valore_formazione(lega, s, campo):
+def valore_formazione(lega, s, campo, pronte):
     """LEG069: valore medio della rotazione che il tecnico schiererebbe con la rosa intera, pesato sui minuti: valore
-    nel posto più adesione (senza familiarità né salute)."""
-    f = fm.prepara(s.nome, s.rosa, campo.tecnico, lega.dati, tt.NORMALE, campo.giovani)
+    nel posto più adesione (senza familiarità né salute). pronte: le formazioni già preparate per questo club e questo
+    tecnico; un mandato le cambia solo con il quintetto e con i giovani, non con le dimensioni."""
+    chiave = campo.tecnico.quintetto, campo.giovani
+    if chiave not in pronte:
+        pronte[chiave] = fm.prepara(s.nome, s.rosa, campo.tecnico, lega.dati, tt.NORMALE, campo.giovani)
+    f = pronte[chiave]
     richieste = richieste_formazione(lega, f, campo.tecnico)
     comp = campo.tecnico.competenze
     adesione = sum(x.minuti * tt.adesione(x.tendenze, richieste[x.id], comp, 1.0, campo.dissonanza)
@@ -1030,10 +1034,10 @@ def mandato_computer(lega, s):
     supera 0,1 + 0,8·(1 − competenza/100)."""
     d, tecnico = s.direttore, tecnico_in_panchina(lega, s)
     errore = ERRORE_MANDATO * (1.0 - d.competenza / 100.0)
-    soglia = tt.soglia_mandato(d.competenza)
+    soglia, pronte = tt.soglia_mandato(d.competenza), {}
 
     def valore(m):
-        return valore_formazione(lega, s, tt.applica_mandato(tecnico, m))
+        return valore_formazione(lega, s, tt.applica_mandato(tecnico, m), pronte)
 
     m = tt.Mandato(giovani=d.orizzonte >= tt.ORIZZONTE_GIOVANI and any(g.eta <= tt.ETA_GIOVANI for g in s.rosa))
     base = valore(m)
@@ -1621,7 +1625,7 @@ def rinnovo_anticipato(lega, s, gid, conferma=True, anni=None, q=None, variazion
     if nuovo is None:
         raise ValueError(motivo)
     if in_stagione and g.contratto.anni > 1 and momento_mercato(lega) != "meta":
-        raise ValueError(f"Ha ancora {g.contratto.anni} stagioni di contratto: si rinnova a metà stagione o in estate")
+        raise ValueError(f"Ha ancora {ct.in_stagioni(g.contratto.anni)} di contratto: si rinnova a metà stagione o in estate")
     if conferma:
         mc.rinnova_anticipato(g, nuovo, lega.contesto.stagione)
     return nuovo
@@ -1684,7 +1688,7 @@ def offri(lega, s, gid, stipendio, anni=None, variazione=0.0):
     massimo = ct.durata_massima(g.eta_effettiva)
     anni = ct.durata(g.eta_effettiva) if anni is None else int(anni)
     if not 1 <= anni <= massimo:
-        raise ValueError(f"alla sua età il contratto dura da 1 a {massimo} stagioni")
+        raise ValueError(f"alla sua età il contratto {ct.durata_tra(1, massimo)}")
     variazione = mc.controlla_variazione(g, s, stipendio, anni, variazione, lega.contesto.tetto)
     if s.mercato_fermo and stipendio > ct.minimo(lega.contesto.tetto) + 1e-9:   # LEG242
         raise ValueError("Hai i conti in rosso e il mercato bloccato: puoi offrire solo il minimo")
@@ -1756,7 +1760,7 @@ def firma_in_stagione(lega, s, gid, stipendio, anni=None, variazione=0.0):
     massimo = ct.durata_massima(g.eta_effettiva)
     anni = ct.durata(g.eta_effettiva) if anni is None else int(anni)
     if not 1 <= anni <= massimo:
-        raise ValueError(f"alla sua età il contratto dura da 1 a {massimo} stagioni")
+        raise ValueError(f"alla sua età il contratto {ct.durata_tra(1, massimo)}")
     st, cx = lega.stagione, lega.contesto
     variazione = mc.controlla_variazione(g, s, stipendio, anni, variazione, cx.tetto)
     rifiuti = st.rifiuti_svincolati.get(gid, 0)
@@ -1794,7 +1798,7 @@ def controlla_cassa(s, vecchio, nome_vecchio, stipendio):
     uscita = cs.costo_uscita(s, vecchio) if vecchio is not None else 0.0
     libera = cs.disponibile(s) + (vecchio.stipendio if vecchio is not None and not s.pagata and vecchio.anni > 0
                                   else 0.0)
-    raise ValueError(f"Cassa insufficiente: servono {cifra(costo + uscita)} crediti"
+    raise ValueError(f"Cassa insufficiente: il costo è di {ct.in_crediti(costo + uscita)}"
                      + (f" (con {cifra(uscita)} di uscita anticipata di {nome_vecchio})" if uscita else "")
                      + f", disponibili {cifra(libera)}")
 
@@ -2247,7 +2251,7 @@ def rinnova_scaduto(lega, s, chi, anni=None):
     par = lega.regole.cassa
     stipendio = tc.stipendio(x, lega.contesto.media_tecnici, par) if chi == "tecnico" else sf.stipendio(x, par)
     if not cs.accessibile(s, stipendio):
-        raise ValueError(f"Cassa insufficiente: il rinnovo costa {cifra(cs.costo_firma(s, stipendio))} crediti, "
+        raise ValueError(f"Cassa insufficiente: il rinnovo costa {ct.in_crediti(cs.costo_firma(s, stipendio))}, "
                          f"disponibili {cifra(cs.disponibile(s))}")
     if chi == "tecnico":
         x.contratto = ct.firma_tecnico(stipendio, anni)

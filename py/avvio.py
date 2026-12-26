@@ -36,26 +36,55 @@ def carica(percorso):
     return gioco.api("opzioni")
 
 
-def salva(percorso):
-    """Scrive in un file i byte del salvataggio della carriera aperta (gioco.salva)."""
-    import gioco
-    try:
-        dati = gioco.salva()
-    except ValueError as e:
-        return json.dumps({"ok": False, "errore": str(e)}, ensure_ascii=False)
+def _scrivi(percorso, dati):
     with open(percorso, "wb") as f:
         f.write(dati)
-    return json.dumps({"ok": True, "dati": len(dati)})
 
 
-def apri(percorso):
-    """Riapre la carriera salvata nel file (gioco.ripristina) e cancella il file. Restituisce lo stato."""
-    import gioco
+def _leggi(percorso):
+    """I byte di un file, che poi si cancella."""
     with open(percorso, "rb") as f:
         dati = f.read()
     os.remove(percorso)
+    return dati
+
+
+def salva(percorso):
+    """DEC118: scrive in un file la parte viva della carriera aperta (gioco.salva_parti) e dice la sigla del suo fondo."""
+    import gioco
     try:
-        gioco.ripristina(dati)
+        viva, fondo = gioco.salva_parti()
+    except ValueError as e:
+        return json.dumps({"ok": False, "errore": str(e)}, ensure_ascii=False)
+    _scrivi(percorso, viva)
+    return json.dumps({"ok": True, "dati": len(viva), "fondo": fondo.sigla})
+
+
+def fondo(percorso):
+    """Scrive in un file il fondo della carriera appena salvata: serve solo quando sul dispositivo non c'è ancora."""
+    import gioco
+    _scrivi(percorso, gioco.SESSIONE.carriera.fondo.byte)
+
+
+def file(percorso):
+    """Scrive il file della carriera aperta, com'è adesso (Esporta quando l'ultimo salvataggio non è riuscito)."""
+    import gioco
+    _scrivi(percorso, gioco.salva())
+
+
+def componi(viva, fondo, percorso):
+    """Il file di una carriera salvata, dai file delle sue due parti, che si cancellano."""
+    import salvataggio
+    _scrivi(percorso, salvataggio.componi(_leggi(viva), _leggi(fondo)))
+
+
+def apri(percorso, fondo=None):
+    """Riapre la carriera salvata nel file (gioco.ripristina), con quello del suo fondo se è in due parti, e cancella i
+    file. Restituisce lo stato."""
+    import gioco
+    dati, byte_fondo = _leggi(percorso), _leggi(fondo) if fondo else None
+    try:
+        gioco.ripristina(dati, byte_fondo)
     except ValueError as e:
         return json.dumps({"ok": False, "errore": str(e)}, ensure_ascii=False)
     return gioco.api("stato")

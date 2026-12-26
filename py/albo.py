@@ -30,6 +30,7 @@ VOCI_PALMARES = ("titoli", "coppe", "mvp", "mvp_finali", "quintetto", "quintetto
 VOCI_CARRIERA = ("partite", "partenze") + sts.VOCI + sts.CONTEGGI + sts.CONTEGGI_PUNTI
 INDICI = {v: i for i, v in enumerate(VOCI_CARRIERA)}
 SOMME = {"rimbalzi": ("rimbalzi_offensivi", "rimbalzi_difensivi"), "canestri": ("t2f", "t3f")}
+POSTI_VOCE = {**{v: (i,) for v, i in INDICI.items()}, **{v: tuple(INDICI[k] for k in x) for v, x in SOMME.items()}}
 REGULAR, PLAYOFF = 2, 3       # posto delle due righe in una stagione
 QUOTA_STAGIONE = 0.6          # medie di una stagione: almeno il 60% delle partite di chi ne ha giocate di più
 STAGIONI_MEDIE = 3            # LEG204: medie di carriera: il minimo cresce fino a quello di 3 stagioni
@@ -97,7 +98,19 @@ def unisci(albo, massimi):
 def _voce(t, voce):
     """Il totale di voce in una riga delle statistiche delle stagioni passate (rimbalzi = offensivi + difensivi,
     canestri = da due + da tre); zero se la riga è stata salvata prima che la voce ci fosse."""
-    return sum(t[i] for i in (INDICI[k] for k in SOMME.get(voce, (voce,))) if i < len(t))
+    posti = POSTI_VOCE[voce]
+    if len(posti) == 1:
+        return t[posti[0]] if posti[0] < len(t) else 0
+    return sum([t[i] for i in posti if i < len(t)])
+
+
+def _migliori(righe, chiave):
+    """I primi POSTI di righe in ordine di chiave, che comincia dal valore più alto (il primo di ogni riga). Prima si
+    tolgono quelle sotto il valore dell'ultimo posto: con molte stagioni restano poche righe da mettere in ordine."""
+    if len(righe) > POSTI:
+        ultimo = sorted([r[0] for r in righe], reverse=True)[POSTI - 1]
+        righe = [r for r in righe if r[0] >= ultimo]
+    return sorted(righe, key=chiave)[:POSTI]
 
 
 def _somma(righe):
@@ -144,7 +157,7 @@ def medie_stagione(carriere):
                 v = _media(regular, voce, massime[stagione])
                 if v is not None:
                     esito[voce].append((v, gid, stagione, club, partite))
-    return {voce: sorted(x, key=lambda r: (-r[0], r[2], r[1]))[:POSTI] for voce, x in esito.items()}
+    return {voce: _migliori(x, lambda r: (-r[0], r[2], r[1])) for voce, x in esito.items()}
 
 
 def totali_stagione(carriere):
@@ -152,8 +165,8 @@ def totali_stagione(carriere):
     righe = [(r[REGULAR], gid, r[0], r[1]) for gid, elenco in carriere.items() for r in elenco]
     esito = {}
     for voce in VOCI_TOTALI:
-        tutti = ((_voce(t, voce), gid, stagione, club, t[0]) for t, gid, stagione, club in righe)
-        esito[voce] = sorted((x for x in tutti if x[0] > 0), key=lambda r: (-r[0], r[2], r[1]))[:POSTI]
+        esito[voce] = _migliori([(v, gid, stagione, club, t[0]) for t, gid, stagione, club in righe
+                                 if (v := _voce(t, voce)) > 0], lambda r: (-r[0], r[2], r[1]))
     return esito
 
 
@@ -168,8 +181,8 @@ def totali_carriera(carriere, quale=REGULAR):
     """Record di carriera nella lega, in regular season o nei playoff: voce → [(totale, id, partite)], i migliori
     POSTI."""
     tutti = [(gid, _somma(r[quale] for r in righe if r[quale])) for gid, righe in carriere.items()]
-    return {voce: sorted(((v, gid, t[0]) for gid, t in tutti if (v := _voce(t, voce)) > 0),
-                         key=lambda r: (-r[0], r[1]))[:POSTI] for voce in VOCI_TOTALI}
+    return {voce: _migliori([(v, gid, t[0]) for gid, t in tutti if (v := _voce(t, voce)) > 0],
+                            lambda r: (-r[0], r[1])) for voce in VOCI_TOTALI}
 
 
 def medie_carriera(carriere):
@@ -182,8 +195,8 @@ def medie_carriera(carriere):
     piene = statistics.fmean(massime.values()) * min(STAGIONI_MEDIE, len(massime))
     tutti = [(gid, _somma(r[REGULAR] for r in righe)) for gid, righe in carriere.items()]
     tutti = [(gid, t) for gid, t in tutti if t[0] and t[0] >= QUOTA_STAGIONE * piene]
-    return {voce: sorted(((v, gid, t[0]) for gid, t in tutti if (v := _media(t, voce, piene)) is not None),
-                         key=lambda r: (-r[0], r[1]))[:POSTI] for voce in VOCI_MEDIE}
+    return {voce: _migliori([(v, gid, t[0]) for gid, t in tutti if (v := _media(t, voce, piene)) is not None],
+                            lambda r: (-r[0], r[1])) for voce in VOCI_MEDIE}
 
 
 def palmares(storia):

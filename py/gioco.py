@@ -52,6 +52,7 @@ import presidente as pd
 import regolamento as rg
 import riunioni as ru
 import rivali as rv
+import salvataggio as sv
 import scambi as sc
 import schemi as sk
 import spogliatoio as sp
@@ -63,7 +64,7 @@ import tecnici as tc
 import umore as um
 import viste as vs
 
-VERSIONE_SALVATAGGIO = 1
+VERSIONE_UNICA = 1          # i salvataggi di prima di DEC118: un pickle solo
 NOME_MASSIMO = 40
 NOTIZIE_TENUTE = 300        # notizie conservate nella carriera
 NOTIZIE_STATO = 40          # notizie restituite con lo stato
@@ -168,7 +169,10 @@ def rinomina(lega, u, nome, nomi):
 
 
 class Carriera:
-    """Una carriera dell'utente. Si salva con pickle senza i dati del catalogo, che si ricollegano al ripristino."""
+    """Una carriera dell'utente. Si salva in due parti (salvataggio.py) senza i dati del catalogo, che si ricollegano al
+    ripristino."""
+
+    fondo = None   # DEC118: salvataggio.Fondo, la parte del salvataggio che non cambia; None finché non si salva
 
     def __init__(self, lega, numero, colori):
         self.lega = lega
@@ -295,15 +299,15 @@ class Carriera:
             t = sg.prendi_tecnico(L, u, id, anni)
             L.inizio["turni_tecnici"].pop(0)
             lg.esegui_inizio(L, "tecnici")
-            self.notizia(f"Hai scelto {t.nome} come tecnico ({t.contratto.anni} stagioni a "
-                         f"{cifra(t.contratto.stipendio)} crediti).", "utente")
+            self.notizia(f"Hai scelto {t.nome} come tecnico ({ct.in_stagioni(t.contratto.anni)} a "
+                         f"{ct.in_crediti(t.contratto.stipendio)}).", "utente")
             lg.staff_iniziale(L, fino_all_utente=True)
             self.fase = "staff_iniziale"
         elif self.fase == "tecnico":
             vecchio = u.tecnico
             t = sg.prendi_tecnico(L, u, id, anni)
             self.notizia(f"Nuovo tecnico: {t.nome}" + (f" al posto di {vecchio.nome}" if vecchio else "")
-                         + f", {t.contratto.anni} stagioni a {cifra(t.contratto.stipendio)} crediti.", "utente")
+                         + f", {ct.in_stagioni(t.contratto.anni)} a {ct.in_crediti(t.contratto.stipendio)}.", "utente")
         elif self.fase == "meta":
             if self.cambio_meta == self.stagione:
                 raise ValueError("A metà stagione il tecnico si cambia una volta sola")
@@ -317,8 +321,8 @@ class Carriera:
     def rinnova_contratto(self, chi, anni=None):
         self.in_fase("tecnico")
         x = sg.rinnova_scaduto(self.lega, self.u, chi, anni)
-        self.notizia(f"Rinnovato {x.nome} per {x.contratto.anni} stagion{'e' if x.contratto.anni == 1 else 'i'} a "
-                     f"{cifra(x.contratto.stipendio)} crediti.", "utente")
+        self.notizia(f"Rinnovato {x.nome} per {ct.in_stagioni(x.contratto.anni)} a "
+                     f"{ct.in_crediti(x.contratto.stipendio)}.", "utente")
 
     def scegli_staff(self, id, anni=None):
         self.in_fase("staff_iniziale", "tecnico")
@@ -590,7 +594,7 @@ class Carriera:
         e = sg.fai_espansione(L, ids)
         persi = [f"{L.giocatori[gid].nome} ({self.nome(a)})" for a, gid, da in e.scelte if da == n]
         self.notizia("Draft di espansione: " + (f"perdi {' e '.join(persi)}" if persi else "non perdi nessuno")
-                     + f". Ricevi {cifra(e.crediti[n])} crediti.", "utente")
+                     + f". Ricevi {ct.in_crediti(e.crediti[n])}.", "utente")
         self.notizia("Entrano nella lega: " + "; ".join(
             f"{s.nome}, tecnico {s.tecnico.nome if s.tecnico else 'da trovare'}, {len(s.rosa)} giocatori scelti"
             for s in e.nuove) + ".", "lega")
@@ -687,7 +691,7 @@ class Carriera:
         tassa = L.stagione.tasse.get(u.numero)
         if tassa is not None:
             dovuta, mancano = tassa
-            self.notizia(f"Tassa di lusso: {cifra(dovuta)} crediti" + (
+            self.notizia(f"Tassa di lusso: {ct.in_crediti(dovuta)}" + (
                 f", {cifra(mancano)} più di quanto avevi in cassa: sei in debito e la proprietà se ne ricorda"
                 if mancano > 0 else "") + ".", "utente")
         self.fase = "prestagione"
@@ -1061,7 +1065,7 @@ class Carriera:
             sg.esegui(L, "final_eight")
             premio = PREMI_COPPA.get(L.regole.premio_coppa)   # LEG256
             self.notizia(f"{self.nome(t.vincente)} vince la {coppa}" + (
-                f" e riceve {premio.format(cifra(sg.PREMIO_CREDITI * L.regole.cassa.livello))}" if premio else "") + ".",
+                f" e riceve {premio.format(ct.in_crediti(sg.PREMIO_CREDITI * L.regole.cassa.livello))}" if premio else "") + ".",
                 "utente" if premio and t.vincente == self.numero else "lega")
             self.meta_stagione()
 
@@ -1353,7 +1357,7 @@ class Carriera:
             except ValueError:
                 raise ValueError("Durata non valida") from None
             if not x["minimo"] <= anni <= x["massimo"]:
-                raise ValueError(f"Il nuovo contratto dura da {x['minimo']} a {x['massimo']} stagioni")
+                raise ValueError(f"Il nuovo contratto {ct.durata_tra(x['minimo'], x['massimo'])}")
             self.scegli_rinnovo(g, anni, self.variazione_rinnovo(g, x["stipendio"], anni, leggi_variazione(variazione)))
             return
         if tipo != "tieni":
@@ -1371,7 +1375,7 @@ class Carriera:
         variazione = mc.controlla_variazione(g, self.u, primo, anni, variazione, tetto)
         massimo = ct.massimo(g.eta, tetto)
         if variazione < 0 and primo > max(medio, massimo) + 1e-9:
-            raise ValueError(f"Scendendo così il primo anno prenderebbe {cifra(primo)} crediti: alla sua età lo stipendio "
+            raise ValueError(f"Scendendo così il primo anno prenderebbe {ct.in_crediti(primo)}: alla sua età lo stipendio "
                              f"massimo è {cifra(massimo)}")
         return variazione
 
@@ -1620,11 +1624,11 @@ class Carriera:
     def notizia_tetto(self, prima):
         """LEG235: di quanto sono saliti il tetto e lo stipendio minimo quest'estate."""
         tetto = self.lega.contesto.tetto
-        minimo = f"o stipendio minimo è {cifra(ct.minimo(tetto))} crediti"
+        minimo = f"o stipendio minimo è {ct.in_crediti(ct.minimo(tetto))}"
         if math.isinf(tetto):
             self.notizia(f"L{minimo}.", "lega")
             return
-        self.notizia(f"Il tetto ingaggi sale a {cifra(tetto)} crediti (+{cifra(round(100 * (tetto / prima - 1), 1))}%) e "
+        self.notizia(f"Il tetto ingaggi sale a {ct.in_crediti(tetto)} (+{cifra(round(100 * (tetto / prima - 1), 1))}%) e "
                      f"l{minimo}.", "lega")
 
     def offri(self, id, stipendio, anni=None, variazione=None):
@@ -2027,17 +2031,23 @@ class Carriera:
         return extra
 
     def fotografia(self):
-        """Club, contratto (con stipendio e durata) e ritiro di ogni giocatore, prima di un'azione."""
+        """Club, contratto (con stipendio e durata) e ritiro di ogni giocatore, prima di un'azione. Chi non ha club, né
+        contratto, e non si è ritirato (la riserva e gli svincolati, la gran parte) c'è solo come None."""
         return {g.id: (g.squadra, g.contratto, g.contratto.stipendio if g.contratto else None,
-                       g.contratto.durata if g.contratto else None, g.ritirato) for g in self.lega.giocatori.values()}
+                       g.contratto.durata if g.contratto else None, g.ritirato)
+                if g.squadra is not None or g.contratto is not None or g.ritirato else None
+                for g in self.lega.giocatori.values()}
 
     def registra_movimenti(self, prima, fase, stagione):
         """I movimenti dell'ultima azione, dal confronto con la fotografia di prima: draft, firma, rinnovo, scambio,
         taglio, rinuncia (LEG234, LEG251), scadenza, ritiro. Restituisce i nuovi."""
         L = self.lega
         nuovi = []
-        for gid, (da, k, stipendio, durata, ritirato) in prima.items():
+        for gid, x in prima.items():
             g = L.giocatori[gid]
+            if x is None and g.squadra is None and not g.ritirato:
+                continue
+            da, k, stipendio, durata, ritirato = x or (None, None, None, None, False)
             a, nuovo = g.squadra, g.contratto
             if k is None and nuovo is not None and da is not None and da == a:
                 self.contratto_della_scelta(gid, nuovo)   # le scelte del draft firmano a draft finito
@@ -2151,13 +2161,14 @@ class Carriera:
             ricche = sorted((m for m in nuovi if m[2] == "firma" and m[5] != n),
                             key=lambda m: (-(m[6] or 0.0), m[3]))[:FIRME_NOTIZIA]
             for _, _, _, gid, _, a, stipendio, anni in ricche:
-                self.notizia(f"Mercato: {L.giocatori[gid].nome} firma con {self.nome(a)}, {anni} "
-                             f"{'stagione' if anni == 1 else 'stagioni'} a {cifra(stipendio)} crediti.", "mercato")
+                self.notizia(f"Mercato: {L.giocatori[gid].nome} firma con {self.nome(a)}, "
+                             f"{ct.in_stagioni(anni)} a {ct.in_crediti(stipendio)}.", "mercato")
 
     # ------------------------------------------------------------ salvataggio
 
     def __getstate__(self):
         stato = dict(self.__dict__)
+        stato.pop("fondo", None)
         stato["lega"] = dataclasses.replace(self.lega, dati=None)
         return stato
 
@@ -2255,7 +2266,7 @@ class Carriera:
 
 
 # LEG256: che cosa riceve chi vince la coppa, a parole
-PREMI_COPPA = {rg.CREDITI: "{} crediti", rg.SCELTA: "una scelta in più a fine primo giro del draft",
+PREMI_COPPA = {rg.CREDITI: "{}", rg.SCELTA: "una scelta in più a fine primo giro del draft",
                rg.POSTO: "un posto sicuro ai playoff"}
 PASSI_PRIMA = tuple(x for x in sg.NOMI_PASSI if x not in ("espansione", "riunione"))   # prima di DEC93
 
@@ -2357,23 +2368,44 @@ def opzioni():
 
 # ---------------------------------------------------------------- salvataggio e api
 
-def salva():
-    """I byte del salvataggio: la carriera aperta senza i dati del catalogo."""
-    if SESSIONE.carriera is None:
+def salva_parti():
+    """DEC118: la carriera aperta senza i dati del catalogo, in due parti: i byte della parte viva, da scrivere dopo ogni
+    azione, e il salvataggio.Fondo, da scrivere solo quando cambia la sua sigla."""
+    car = SESSIONE.carriera
+    if car is None:
         raise ValueError("Nessuna carriera aperta")
-    return zlib.compress(pickle.dumps({"versione": VERSIONE_SALVATAGGIO, "carriera": SESSIONE.carriera}, protocol=5), 6)
+    if car.fondo is None or not car.fondo.vale(car.lega):
+        car.fondo = sv.crea_fondo(car.lega)
+    return sv.scrivi_viva(car.__getstate__(), car.fondo), car.fondo
 
 
-def ripristina(dati):
-    """Riapre una carriera salvata con salva(); rifiuta le altre versioni."""
+def salva():
+    """I byte del file della carriera aperta (Esporta): le due parti insieme."""
+    viva, fondo = salva_parti()
+    return sv.componi(viva, fondo.byte)
+
+
+def ripristina(dati, fondo=None):
+    """Riapre una carriera: dal file di salva(), dalle due parti (con fondo, i suoi byte) o da un salvataggio di prima di
+    DEC118; rifiuta le altre versioni."""
     try:
-        contenuto = pickle.loads(zlib.decompress(bytes(dati)))
-    except (zlib.error, pickle.UnpicklingError, EOFError, AttributeError, ModuleNotFoundError) as e:
+        dati = bytes(dati)
+        parti = (dati, bytes(fondo)) if fondo is not None else sv.separa(dati)
+        if parti is not None:
+            stato, fondo = sv.leggi(*parti)
+            carriera = Carriera.__new__(Carriera)
+            carriera.__setstate__(stato)
+            carriera.fondo = fondo
+        else:
+            with sv.senza_pause():
+                contenuto = pickle.loads(zlib.decompress(dati))
+            if not isinstance(contenuto, dict) or contenuto.get("versione") != VERSIONE_UNICA:
+                raise ValueError("Salvataggio di una versione diversa del gioco")
+            carriera = contenuto["carriera"]
+    except sv.ROTTI as e:
         raise ValueError("Salvataggio non leggibile") from e
-    if not isinstance(contenuto, dict) or contenuto.get("versione") != VERSIONE_SALVATAGGIO:
-        raise ValueError("Salvataggio di una versione diversa del gioco")
-    SESSIONE.carriera = contenuto["carriera"]
-    return SESSIONE.carriera
+    SESSIONE.carriera = carriera
+    return carriera
 
 
 LETTURE = {"stato": "stato", "tecnici": "tecnici_liberi", "staff_liberi": "staff_liberi", "info": "info"}
@@ -2438,7 +2470,7 @@ def api(comando, argomenti="{}", avanzamento=None):
     except KeyError as e:
         return json.dumps({"ok": False, "errore": f"Non trovato: {e.args[0] if e.args else ''}"}, ensure_ascii=False)
     except ValueError as e:
-        return json.dumps({"ok": False, "errore": str(e)}, ensure_ascii=False)
+        return json.dumps({"ok": False, "errore": senza_doppi_punti(str(e))}, ensure_ascii=False)
 
 
 def controlla_argomenti(funzione, comando, argomenti, *prima):
@@ -2449,4 +2481,9 @@ def controlla_argomenti(funzione, comando, argomenti, *prima):
 
 
 def risposta(dati, salva_dopo):
-    return json.dumps({"ok": True, "dati": dati, "salva": salva_dopo}, ensure_ascii=False)
+    return senza_doppi_punti(json.dumps({"ok": True, "dati": dati, "salva": salva_dopo}, ensure_ascii=False))
+
+
+def senza_doppi_punti(testo):
+    """Una frase che finisce con «Jr.» o «Sr.» ha già il suo punto. Vale anche per le notizie già salvate."""
+    return testo.replace("Jr..", "Jr.").replace("Sr..", "Sr.")

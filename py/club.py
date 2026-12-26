@@ -202,7 +202,8 @@ class Squadra:
         return c.ROSA_MINIMA if self.utente else self.limiti.rosa - (c.ROSA_MASSIMA - c.ROSA_COMPUTER)
 
     def conta(self, ruolo):
-        return sum(1 for g in self.rosa if g.ruolo == ruolo)
+        ruoli = c.RUOLO
+        return [ruoli[g.posizione] for g in self.rosa].count(ruolo)
 
     def copertura(self, escluso=None):
         """Quanti giocatori coprono ogni posizione: 1 la principale, 0,5 ogni secondaria."""

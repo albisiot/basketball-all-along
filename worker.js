@@ -5,17 +5,22 @@
 // Messaggi spontanei: avvio (testo di caricamento), errore_avvio, pronto (carriere salvate e opzioni), avanzamento.
 // Il worker fa da sé carica, info, cancella, esporta, importa, salva e allinea; il resto va a gioco.api. Le azioni (salva vero)
 // si salvano subito in IndexedDB (DEC42): database basketball-all-along, store salvataggi (chiave della carriera →
-// {dati, quando, info}) e indice (chiave → info, per l'elenco senza leggere i dati). La chiave arriva dalla pagina
+// {dati, quando, info, fondo}) e indice (chiave → info, per l'elenco senza leggere i dati). La chiave arriva dalla pagina
 // in args.carriera con carica, nuova, importa, esporta e cancella; la carriera dell'app di prima ha la chiave «carriera».
+// DEC118: dati è la parte viva della carriera, scritta a ogni azione; quello che non cambia (il fondo) sta una volta sola
+// nello stesso store, alla chiave «<chiave>|fondo», e il salvataggio ne ha la sigla. Un salvataggio senza sigla è di prima
+// di DEC118: dati è tutta la carriera.
 
 // Le due righe seguenti le scrive strumenti/crea_pwa.py (DEC16): non vanno cambiate a mano.
 const PYODIDE = "314.0.8";
-const MODULI = ["avvio.py", "albo.py", "all_star.py", "allenamento.py", "bilancio.py", "calendario.py", "cassa.py", "club.py", "conoscenza.py", "contratti.py", "contromosse.py", "costanti.py", "direttore.py", "draft.py", "espansione.py", "formazione.py", "giocatori.py", "gioco.py", "intesa.py", "inventati.py", "lega.py", "maglie.py", "mercato.py", "nomi.py", "nomi_club.py", "partita.py", "presidente.py", "provini.py", "regolamento.py", "riunioni.py", "rivali.py", "salute.py", "scambi.py", "schemi.py", "spogliatoio.py", "staff.py", "stagione.py", "statistiche.py", "summer.py", "tattica.py", "tecnici.py", "umore.py", "viste.py"];
+const MODULI = ["avvio.py", "albo.py", "all_star.py", "allenamento.py", "bilancio.py", "calendario.py", "cassa.py", "club.py", "conoscenza.py", "contratti.py", "contromosse.py", "costanti.py", "direttore.py", "draft.py", "espansione.py", "formazione.py", "giocatori.py", "gioco.py", "intesa.py", "inventati.py", "lega.py", "maglie.py", "mercato.py", "nomi.py", "nomi_club.py", "partita.py", "presidente.py", "provini.py", "regolamento.py", "riunioni.py", "rivali.py", "salute.py", "salvataggio.py", "scambi.py", "schemi.py", "spogliatoio.py", "staff.py", "stagione.py", "statistiche.py", "summer.py", "tattica.py", "tecnici.py", "umore.py", "viste.py"];
 
 const BASE = `https://cdn.jsdelivr.net/pyodide/v${PYODIDE}/full/`;
 const CARTELLA = "/gioco";
 const FILE_PACCHETTO = `${CARTELLA}/pacchetto.bin`;
 const FILE_SALVATAGGIO = "/salvataggio.bin";
+const FILE_FONDO = "/fondo.bin";
+const FILE_COPIA = "/copia.bin";
 const DATABASE = "basketball-all-along";
 const VERSIONE_DB = 2;
 const STORE = "salvataggi";
@@ -31,6 +36,7 @@ let attiva = null;   // chiave della carriera aperta
 let ultimoSalvataggio = null;
 let nonSalvata = null;   // DEC117: perché le ultime scelte stanno solo in memoria; null se sono salvate
 class Superata extends Error {}
+class MancaFondo extends Error {}   // DEC118: sul dispositivo non c'è il fondo di questo salvataggio
 
 const post = (m) => self.postMessage(m);
 
@@ -83,25 +89,40 @@ async function transazione(store, modo, lavoro) {
         lavoro(t, (x) => { esito = x; }, (e) => { motivo = e; t.abort(); }, prova);
       });
     } catch (e) {
-      if (prova || e instanceof Superata || (e && e.name === "QuotaExceededError")) throw e;
+      if (prova || e instanceof Superata || e instanceof MancaFondo || (e && e.name === "QuotaExceededError")) throw e;
       chiudiDatabase();
     }
   }
 }
-const leggi = (chiave) => transazione(STORE, "readonly", (t, risultato) => {
-  t.objectStore(STORE).get(chiave).onsuccess = (ev) => risultato(ev.target.result || null);
+const chiaveFondo = (chiave) => `${chiave}|fondo`;
+// Il salvataggio di una carriera, con byteFondo se è in due parti (DEC118); null se non c'è
+const leggi = (chiave) => transazione(STORE, "readonly", (t, risultato, ferma) => {
+  t.objectStore(STORE).get(chiave).onsuccess = (ev) => {
+    const s = ev.target.result || null;
+    if (!s || !s.fondo) return risultato(s);
+    t.objectStore(STORE).get(chiaveFondo(chiave)).onsuccess = (ev2) => {
+      const f = ev2.target.result;
+      if (!f || f.sigla !== s.fondo) return ferma(new MancaFondo("Salvataggio non leggibile"));
+      risultato({ ...s, byteFondo: f.dati });
+    };
+  };
 });
 const cancella = (chiave) => transazione([STORE, INDICE], "readwrite", (t) => {
   t.objectStore(STORE).delete(chiave);
+  t.objectStore(STORE).delete(chiaveFondo(chiave));
   t.objectStore(INDICE).delete(chiave);
 });
 // Scrive solo sopra il salvataggio dell'ora «sopra»: controllo e scrittura stanno nella stessa transazione, così due
 // schede non si sovrascrivono. Se il salvataggio non c'è (carriera nuova, o eliminata altrove) lo scrive. Al secondo
 // tentativo può trovare il proprio: il primo aveva scritto, ma la connessione è caduta prima di dirlo.
-const scrivi = (chiave, valore, sopra) => transazione([STORE, INDICE], "readwrite", (t, risultato, ferma, prova) => {
+// DEC118: se sul dispositivo non c'è il fondo con quella sigla non scrive niente (MancaFondo) finché non lo riceve in
+// byteFondo: parte viva e fondo vanno nella stessa transazione, così un salvataggio non resta mai senza.
+const scrivi = (chiave, valore, sopra, byteFondo) => transazione([STORE, INDICE], "readwrite", (t, risultato, ferma, prova) => {
   t.objectStore(INDICE).get(chiave).onsuccess = (ev) => {
     const c = ev.target.result;
     if (c && c.quando !== sopra && !(prova && c.quando === valore.quando)) return ferma(new Superata("Superata"));
+    if (byteFondo) t.objectStore(STORE).put({ dati: byteFondo, sigla: valore.fondo }, chiaveFondo(chiave));
+    else if (!c || c.fondo !== valore.fondo) return ferma(new MancaFondo("Manca il fondo"));
     t.objectStore(STORE).put(valore, chiave);
     t.objectStore(INDICE).put(valore.info, chiave);
   };
@@ -157,13 +178,29 @@ async function avvia() {
 }
 
 // ------------------------------------------------------------ salvataggio
-// I byte della carriera aperta, com'è adesso in memoria
+// I byte che il motore ha scritto in un file, che poi si cancella
+function prendi(file) {
+  const dati = pyodide.FS.readFile(file);
+  pyodide.FS.unlink(file);
+  return dati;
+}
+// La parte viva della carriera aperta, com'è adesso in memoria, e la sigla del suo fondo
 function inMemoria() {
   const r = JSON.parse(avvio.salva(FILE_SALVATAGGIO));
   if (!r.ok) throw new Error(r.errore);
-  const dati = pyodide.FS.readFile(FILE_SALVATAGGIO);
-  pyodide.FS.unlink(FILE_SALVATAGGIO);
-  return dati;
+  return { dati: prendi(FILE_SALVATAGGIO), fondo: r.fondo };
+}
+// Il file da esportare: della carriera aperta com'è adesso, o di un salvataggio
+function copiaAperta() {
+  avvio.file(FILE_COPIA);
+  return prendi(FILE_COPIA);
+}
+function copia(s) {
+  if (!s.fondo) return s.dati;   // di prima di DEC118: è già il file intero
+  pyodide.FS.writeFile(FILE_SALVATAGGIO, s.dati);
+  pyodide.FS.writeFile(FILE_FONDO, s.byteFondo);
+  avvio.componi(FILE_SALVATAGGIO, FILE_FONDO, FILE_COPIA);
+  return prendi(FILE_COPIA);
 }
 
 // DEC117: se non riesce, la partita va avanti in memoria e la pagina lo dice (nonSalvata) finché un salvataggio riesce.
@@ -172,11 +209,17 @@ async function salva(stato) {
   if (!attiva) throw new Error("Nessuna carriera aperta");
   const quando = Math.max(Date.now(), (ultimoSalvataggio || 0) + 1);
   try {
-    await scrivi(attiva, {
-      dati: inMemoria(), quando,
+    const { dati, fondo } = inMemoria();
+    const valore = { dati, quando, fondo,
       info: { club: stato.club.nome, sigla: stato.club.sigla, colori: stato.club.colori, stagione: stato.stagione,
-        fase: stato.nome_fase, quando },
-    }, ultimoSalvataggio);
+        fase: stato.nome_fase, quando, fondo } };
+    try {
+      await scrivi(attiva, valore, ultimoSalvataggio);
+    } catch (e) {
+      if (!(e instanceof MancaFondo)) throw e;
+      avvio.fondo(FILE_FONDO);
+      await scrivi(attiva, valore, ultimoSalvataggio, prendi(FILE_FONDO));
+    }
     ultimoSalvataggio = quando;
     nonSalvata = null;
   } catch (e) {
@@ -193,16 +236,18 @@ function aperta(k, quando) {   // la carriera in memoria è questa, salvata a qu
   nonSalvata = null;
 }
 
-function apri(dati) {
+function apri(dati, byteFondo) {
   pyodide.FS.writeFile(FILE_SALVATAGGIO, dati);
-  return JSON.parse(avvio.apri(FILE_SALVATAGGIO));
+  if (!byteFondo) return JSON.parse(avvio.apri(FILE_SALVATAGGIO));
+  pyodide.FS.writeFile(FILE_FONDO, byteFondo);
+  return JSON.parse(avvio.apri(FILE_SALVATAGGIO, FILE_FONDO));
 }
 
 // ------------------------------------------------------------ comandi
 async function carica(k) {
   const s = await leggi(k);
   if (!s) throw new Error("Nessun salvataggio");
-  const r = apri(s.dati);
+  const r = apri(s.dati, s.byteFondo);
   if (r.ok) aperta(k, s.quando);
   return r;
 }
@@ -222,10 +267,10 @@ async function esegui(id, cmd, args) {
   }
   if (cmd === "esporta") {
     const k = chiave(args);
-    if (k === attiva && nonSalvata) return inMemoria();
+    if (k === attiva && nonSalvata) return copiaAperta();
     const s = await leggi(k);
     if (!s) throw new Error("Nessun salvataggio");
-    return s.dati;
+    return copia(s);
   }
   if (cmd === "salva") {   // «Riprova» dopo un salvataggio non riuscito
     if (attiva && nonSalvata) await salva(statoAperta());

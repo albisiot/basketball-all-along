@@ -190,6 +190,30 @@ def durata(eta_effettiva):
     return _per_eta(DURATE, eta_effettiva)
 
 
+def cifra(x):
+    """Un numero scritto all'italiana, con al massimo due decimali."""
+    return f"{round(x, 2):g}".replace(".", ",")
+
+
+def quanti(n, uno, tanti):
+    """«1 partita», «3 partite»."""
+    return f"{n} {uno if n == 1 else tanti}"
+
+
+def in_crediti(x):
+    """«1 credito», «2,5 crediti»."""
+    return quanti(1 if cifra(x) == "1" else cifra(x), "credito", "crediti")
+
+
+def in_stagioni(n):
+    return quanti(n, "stagione", "stagioni")
+
+
+def durata_tra(minimo, massimo):
+    """Quanto può durare un contratto, a parole."""
+    return f"dura {in_stagioni(minimo)}" if minimo == massimo else f"dura da {minimo} a {massimo} stagioni"
+
+
 def durata_massima(eta_effettiva):
     """DEC41: la durata più lunga che l'utente può offrire: 5 stagioni fino a 24 anni, poi come la durata di mercato
     (4 fino a 26, 3 fino a 29, 2 fino a 32, poi 1)."""

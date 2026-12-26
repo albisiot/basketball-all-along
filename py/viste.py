@@ -14,6 +14,7 @@ import bisect
 import collections
 import contextlib
 import dataclasses
+import functools
 import math
 import random
 import unicodedata
@@ -113,6 +114,7 @@ def nome_premio(k, formato):
     return NOMI_PREMI[k].replace(cal.GRANDE.coppa, formato.coppa)
 
 
+@functools.lru_cache(maxsize=20000)
 def semplice(testo):
     """Testo per la ricerca: minuscolo, senza accenti e segni diacritici («Marčiulionis» → «marciulionis»)."""
     t = unicodedata.normalize("NFKD", (testo or "").casefold().translate(TRADUZIONI))
@@ -144,7 +146,7 @@ def contratto(x):
 
 def testo_contratto(k):
     """Un contratto che comincia, a parole: stagioni, stipendio e quanto cambia ogni anno (LEG236)."""
-    testo = f"{k.anni} {'stagione' if k.anni == 1 else 'stagioni'} a {sg.cifra(k.stipendio)} crediti"
+    testo = f"{ct.in_stagioni(k.anni)} a {ct.in_crediti(k.stipendio)}"
     if not k.variazione:
         return testo
     return f"{testo}, poi {abs(k.variazione):.0%} in {'più' if k.variazione > 0 else 'meno'} ogni stagione"
@@ -456,7 +458,7 @@ def troppo(car, g, chiede):
 def testo_svincolato(car, nome, r):
     """LEG208: la risposta di uno svincolato all'offerta dell'utente, in parole."""
     troppo = "con i conti in rosso non puoi darglieli" if car.u.mercato_fermo else "non entrano nel tetto"
-    chiede = r["chiede"] is not None and f"{sg.cifra(r['chiede'])} crediti" + (
+    chiede = r["chiede"] is not None and ct.in_crediti(r["chiede"]) + (
         f", ma adesso {troppo}" if r.get("troppo") else "")
     if r["ostacolo"] is not None:
         frase = "non può firmare per te: " + {
@@ -1587,7 +1589,7 @@ def testo_esito_richiesta(car, r):
         testo = {pd.RIUSCITA: "Il tecnico è contento", pd.FALLITA: "Il tecnico è deluso",
                  pd.RIFIUTATA: "Il tecnico non ha avuto quello che chiedeva",
                  pd.CADUTA: "La richiesta del tecnico non vale più"}[r.stato]
-    soldi = f" Arrivano {sg.cifra(r.crediti)} crediti." if r.stato == pd.RIUSCITA and r.crediti else ""
+    soldi = f" Il presidente ti dà {ct.in_crediti(r.crediti)}." if r.stato == pd.RIUSCITA and r.crediti else ""
     return f"{testo} ({cosa}).{soldi}"
 
 
@@ -1597,12 +1599,12 @@ def testo_risposta(car, r, risposta, esito):
         if risposta == "porta":
             if not esito:
                 return "Il presidente dice di no. Puoi ancora dire di sì al tecnico, ma contro il suo parere"
-            return "Il presidente è d'accordo" + (f": {sg.cifra(r.crediti)} crediti se lo prendi" if r.crediti else "")
+            return "Il presidente è d'accordo" + (f": {ct.in_crediti(r.crediti)} se lo prendi" if r.crediti else "")
         return "Hai detto di no al tecnico" if risposta == "rifiuta" else "Hai detto di sì al tecnico"
     if risposta in pd.TRATTATIVE:
         if not esito:
             return "Il presidente non cede: la richiesta resta com'è"
-        return (f"Il presidente ci sta: {sg.cifra(r.crediti)} crediti se ci riesci" if risposta == pd.CREDITI
+        return (f"Il presidente ci sta: {ct.in_crediti(r.crediti)} se ci riesci" if risposta == pd.CREDITI
                 else "Il presidente si accontenta di meno")
     return {"senti": "Il tecnico è d'accordo: ci pensa lui" if esito else "Il tecnico non è d'accordo",
             "convinci": "L'hai convinto: ci pensa lui" if esito else "Non l'hai convinto",
@@ -1626,11 +1628,11 @@ def riga_richiesta(car, r):
         d["rispondi_entro"] = min(r.scadenza, st.presidenza[-1].giornata + pd.RISPOSTA)
     if r.stato == pd.APERTA:
         if r.tipo in (pd.GIOVANE, pd.RIPOSO):
-            d["punto"] = (f"{r.gare} gare su {r.servono}, {r.somma / r.gare:.1f} minuti di media".replace(".", ",")
+            d["punto"] = (f"{ct.quanti(r.gare, 'gara', 'gare')} su {r.servono}, {r.somma / r.gare:.1f} minuti di media".replace(".", ",")
                           if r.gare else f"0 gare su {r.servono}")
         elif r.tipo == pd.RITMO:
             ritmo = in_campo(L, u).tecnico.dimensioni[pd.DIMENSIONE_RITMO]
-            d["punto"] = f"{r.gare} gare su {r.servono}, ritmo di oggi {ritmo:.0f}"
+            d["punto"] = f"{ct.quanti(r.gare, 'gara', 'gare')} su {r.servono}, ritmo di oggi {ritmo:.0f}"
         elif r.tipo == pd.TASSA:
             d["punto"] = f"monte di oggi {sg.cifra(u.monte())}"
     return d
@@ -2684,7 +2686,9 @@ def elenco(car, pos=None, ruolo=None, testo=None, ordine="stima"):
     else:
         return {"tipo": None, "giocatori": [], "totale": 0}
     scelti = filtra(car, fonte, pos, ruolo, testo)
-    prezzi = {g.id: richiesta_offerta(car, g, s[0]) for g, s in scelti} if tipo == "svincolati" else None
+    # le richieste di tutti servono solo per metterli in ordine di stipendio: se no bastano quelle di chi si vede
+    prezzi = {g.id: richiesta_offerta(car, g, s[0]) for g, s in scelti} \
+        if tipo == "svincolati" and ordine == "stipendio" else {}
     ordina(scelti, ordine, prezzi)
     turno = d is not None and not d.finito and car.tocca_utente(d)
     indice = indice_simili(car) if tipo == "draft" else None
@@ -2695,7 +2699,8 @@ def elenco(car, pos=None, ruolo=None, testo=None, ordine="stima"):
         if tipo == "draft":
             r.update(prospetto(car, g, s, indice))
         if tipo == "svincolati":
-            r.update(richiesta=prezzi[g.id], durata=durata_mercato(g, prezzi[g.id], ct.minimo(L.contesto.tetto)),
+            chiede = prezzi[g.id] if prezzi else richiesta_offerta(car, g, s[0])
+            r.update(richiesta=chiede, durata=durata_mercato(g, chiede, ct.minimo(L.contesto.tetto)),
                      offerta=u.offerte.get(g.id), anni_offerta=u.durate.get(g.id),
                      variazione_offerta=u.forme.get(g.id, 0.0),
                      bird=mc.bird(g, u), ex=g.ex_squadra == u.numero, tagliato=cb.ha_tagliato(u, g),
@@ -2717,8 +2722,11 @@ def mercato_cerca(car, ruolo=None, pos=None, eta_max=None, stima_min=None, club=
     if club in (None, 0):
         fonte += L.liberi
     scelti = filtra(car, fonte, pos, ruolo, testo, eta_max, stima_min)
-    prezzi = {g.id: round(g.contratto.stipendio, 2) if g.contratto is not None else richiesta_offerta(car, g, s[0])
-              for g, s in scelti}
+
+    def prezzo(g, s):
+        return round(g.contratto.stipendio, 2) if g.contratto is not None else richiesta_offerta(car, g, s[0])
+    # i prezzi di tutti servono solo per filtrarli o metterli in ordine: se no bastano quelli di chi si vede
+    prezzi = {g.id: prezzo(g, s) for g, s in scelti} if prezzo_max not in (None, "") or ordine == "stipendio" else {}
     if prezzo_max not in (None, ""):
         limite = numero_scritto(prezzo_max, "Prezzo massimo non valido")
         scelti = [x for x in scelti if prezzi[x[0].id] <= limite + 1e-9]
@@ -2727,7 +2735,7 @@ def mercato_cerca(car, ruolo=None, pos=None, eta_max=None, stima_min=None, club=
     righe = []
     for g, s in scelti[:RIGHE]:
         r = breve(car, g, s=s)
-        r["prezzo"] = prezzi[g.id]
+        r["prezzo"] = prezzi[g.id] if prezzi else prezzo(g, s)
         if g.squadra is None and car.fase == "svincolati":
             r["interesse"] = sg.mercato(L).interesse.get(g.id)   # LEG207
         righe.append(r)

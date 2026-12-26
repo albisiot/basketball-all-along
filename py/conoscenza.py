@@ -17,6 +17,7 @@ Il modulo non sa niente di club e staff: riceve i valori delle competenze come n
 Il club dell'utente ha un seme (DEC32): il suo z su ogni giocatore viene da un generatore fisso per carriera e
 giocatore, non dal caso della lega, così guardare una scheda non cambia il resto della carriera.
 """
+import functools
 import random
 from dataclasses import dataclass, field
 
@@ -112,6 +113,12 @@ def chiave_pubblica(g):
     return pubblico(g) + PESO_MARGINE * g.deficit
 
 
+@functools.lru_cache(maxsize=20000)
+def scarto_fisso(seme, gid):
+    """DEC32: sempre lo stesso per una carriera e un giocatore: le pagine lo chiedono per migliaia di giocatori."""
+    return random.Random(f"{seme}|{gid}").gauss(0, 1)
+
+
 @dataclass
 class Conoscenza:
     """Conoscenza di un club: livello per giocatore, scarto personale costante e fattore dei giovani."""
@@ -128,7 +135,7 @@ class Conoscenza:
 
     def z_fisso(self, g):
         """DEC32: lo z dell'utente, dal seme della carriera e dal giocatore."""
-        return random.Random(f"{self.seme}|{g.id}").gauss(0, 1)
+        return scarto_fisso(self.seme, g.id)
 
     def errore(self, g, rnd):
         z = self.scarti.get(g.id)

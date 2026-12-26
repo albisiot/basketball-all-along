@@ -1,0 +1,199 @@
+"""Il salvataggio di una carriera in due parti (DEC118; SPECIFICA, sezione 6, «Salvataggio»).
+
+- Il fondo: quello che nella carriera non cambia, circa due terzi di tutto. Le schede di ogni giocatore (aree,
+  tendenze, capacità e quote del declino, che il motore non tocca mai), i giocatori della riserva per intero, che
+  restano fermi finché non entrano nella lega, e i cataloghi inventati. Si scrive una volta sola e si rifà solo quando
+  entra una leva (LEG221).
+- La parte viva: tutto il resto, che si scrive dopo ogni azione. Ha la sigla del suo fondo: senza quello non si apre.
+
+Il file di una carriera esportata le tiene insieme. I salvataggi di prima (versione 1) erano un pickle solo: si aprono
+come sempre e diventano in due parti alla prima azione.
+
+Chi cambia una scheda o un giocatore della riserva perde la modifica alla riapertura: `cambiati` li trova, e i test lo
+controllano per stagioni intere.
+"""
+import copyreg
+import dataclasses
+import gc
+import io
+import pickle
+import struct
+import zlib
+from contextlib import contextmanager
+
+import giocatori as gm
+import salute as sl
+
+VERSIONE = 2
+FIRMA = b"BAA2"             # i primi byte del file di una carriera
+LUNGHEZZA = struct.Struct("<I")
+SCHEDA = ("aree", "tendenze", "capacita", "quote_declino")
+ROTTI = (zlib.error, pickle.UnpicklingError, EOFError, AttributeError, ModuleNotFoundError, struct.error, KeyError)
+
+
+class Fondo:
+    """Il fondo di una carriera aperta: i byte, la sigla e che cosa contiene, per sapere quando va rifatto."""
+
+    def __init__(self, byte, fermi, quanti, inventati, leva):
+        self.byte = byte
+        self.sigla = sigla(byte)
+        self.fermi = fermi            # id dei giocatori che stavano nella riserva
+        self.quanti = quanti          # giocatori della carriera
+        self.inventati = inventati
+        self.leva = leva
+
+    def vale(self, lega):
+        return (self.quanti == len(lega.giocatori) and self.inventati is lega.inventati and self.leva is lega.leva
+                and all(g.id in self.fermi for g in lega.riserva))
+
+
+def sigla(byte):
+    return f"{zlib.crc32(byte):08x}-{len(byte)}"
+
+
+@contextmanager
+def senza_pause():
+    """Il pickle crea e legge centinaia di migliaia di oggetti: la raccolta automatica della memoria, che li
+    ripasserebbe tutti più volte, aspetta la fine."""
+    attiva = gc.isenabled()
+    gc.disable()
+    try:
+        yield
+    finally:
+        if attiva:
+            gc.enable()
+
+
+# ---------------------------------------------------------------- scrittura
+
+def contenuto_fondo(lega):
+    fermi = {g.id: g for g in lega.riserva}
+    return {"versione": VERSIONE, "ordine": list(lega.giocatori), "fermi": fermi,
+            "schede": {i: tuple(getattr(g, k) for k in SCHEDA) for i, g in lega.giocatori.items() if i not in fermi},
+            "inventati": lega.inventati, "leva": lega.leva}
+
+
+def crea_fondo(lega):
+    x = contenuto_fondo(lega)
+    with senza_pause():
+        byte = zlib.compress(pickle.dumps(x, protocol=5), 6)
+    return Fondo(byte, frozenset(x["fermi"]), len(lega.giocatori), lega.inventati, lega.leva)
+
+
+def fermo(id):
+    """Nella parte viva, il posto di un giocatore della riserva: lo risolve il Lettore."""
+    raise ValueError("Serve il fondo della carriera")
+
+
+def mosso(id):
+    """Nella parte viva, un giocatore senza la sua scheda: lo risolve il Lettore."""
+    raise ValueError("Serve il fondo della carriera")
+
+
+def scrivi_viva(stato, fondo):
+    """I byte della parte viva, non compressi. stato: Carriera.__getstate__(). Salute e disciplina di chi le ha come
+    nuove (quasi tutti gli svincolati) non si scrivono: il modello è alla voce «serie»."""
+    lega = stato["lega"]
+    in_riserva = {g.id for g in lega.riserva}
+    serie = {"salute": sl.Salute().__dict__, "disciplina": sl.Disciplina().__dict__}
+
+    def riduci(g):
+        if g.id in in_riserva:
+            return fermo, (g.id,)
+        x = g.__dict__.copy()
+        for k in SCHEDA:
+            del x[k]
+        for k, nuovo in serie.items():
+            if x[k].__dict__ == nuovo:
+                del x[k]
+        return mosso, (g.id,), x
+
+    stato = {**stato, "lega": dataclasses.replace(
+        lega, giocatori={i: g for i, g in lega.giocatori.items() if i not in in_riserva},
+        riserva=tuple(g.id for g in lega.riserva), inventati=None, leva=None)}
+    uscita = io.BytesIO()
+    p = pickle.Pickler(uscita, protocol=5)
+    p.dispatch_table = {**copyreg.dispatch_table, gm.Giocatore: riduci}
+    with senza_pause():
+        p.dump({"versione": VERSIONE, "fondo": fondo.sigla, "serie": serie, "stato": stato})
+    return uscita.getvalue()
+
+
+def componi(viva, fondo):
+    """Il file di una carriera esportata, dai byte delle due parti."""
+    return FIRMA + LUNGHEZZA.pack(len(fondo)) + fondo + zlib.compress(viva, 6)
+
+
+# ---------------------------------------------------------------- lettura
+
+class Lettore(pickle.Unpickler):
+    """Legge la parte viva e rimette al loro posto le schede e i giocatori della riserva."""
+
+    def __init__(self, viva, fondo):
+        super().__init__(io.BytesIO(viva))
+        self.fermi, self.schede = fondo["fermi"], fondo["schede"]
+
+    def find_class(self, modulo, nome):
+        if modulo == __name__ and nome in ("fermo", "mosso"):
+            return getattr(self, nome)
+        return super().find_class(modulo, nome)
+
+    def fermo(self, id):
+        return self.fermi[id]
+
+    def mosso(self, id):
+        g = gm.Giocatore.__new__(gm.Giocatore)
+        f = self.fermi.get(id)   # chi è uscito dalla riserva dopo il fondo
+        for k, x in zip(SCHEDA, self.schede[id] if f is None else [getattr(f, k) for k in SCHEDA]):
+            setattr(g, k, x)
+        return g
+
+
+def leggi(viva, byte_fondo):
+    """(stato della Carriera, Fondo) dai byte delle due parti."""
+    with senza_pause():
+        f = pickle.loads(zlib.decompress(byte_fondo))
+        x = Lettore(viva, f).load()
+    if not isinstance(x, dict) or x.get("versione") != VERSIONE or f.get("versione") != VERSIONE:
+        raise ValueError("Salvataggio di una versione diversa del gioco")
+    fondo = Fondo(byte_fondo, frozenset(f["fermi"]), len(f["ordine"]), f["inventati"], f["leva"])
+    if x["fondo"] != fondo.sigla:
+        raise ValueError("Salvataggio non leggibile")
+    stato, lega, serie = x["stato"], x["stato"]["lega"], x["serie"]
+    vivi, fermi = lega.giocatori, f["fermi"]
+    for g in vivi.values():
+        if "salute" not in g.__dict__:
+            g.salute = sl.Salute(**serie["salute"])
+        if "disciplina" not in g.__dict__:
+            g.disciplina = sl.Disciplina(dict(serie["disciplina"]["tecnici"]), serie["disciplina"]["squalifica"])
+    lega.giocatori = {i: vivi[i] if i in vivi else fermi[i] for i in f["ordine"]}
+    lega.riserva = [fermi[i] for i in lega.riserva]
+    lega.inventati, lega.leva = f["inventati"], f["leva"]
+    return stato, fondo
+
+
+def separa(file):
+    """(parte viva, fondo) dal file di una carriera esportata; None se il file è di prima (versione 1)."""
+    if not file.startswith(FIRMA):
+        return None
+    inizio = len(FIRMA) + LUNGHEZZA.size
+    fine = inizio + LUNGHEZZA.unpack_from(file, len(FIRMA))[0]
+    return zlib.decompress(file[fine:]), file[inizio:fine]
+
+
+# ---------------------------------------------------------------- controllo
+
+def cambiati(lega, fondo):
+    """Gli id di chi non è più come nel fondo, schede e giocatori della riserva (e «cataloghi» per quelli inventati):
+    alla riapertura tornerebbe com'era. Deve essere sempre vuoto (tests/test_salvataggio.py)."""
+    f = pickle.loads(zlib.decompress(fondo.byte))
+    in_riserva = {g.id for g in lega.riserva}
+    esito = []
+    for i, g in lega.giocatori.items():
+        nel_fondo = f["fermi"].get(i)
+        scheda = f["schede"][i] if nel_fondo is None else tuple(getattr(nel_fondo, k) for k in SCHEDA)
+        if scheda != tuple(getattr(g, k) for k in SCHEDA) or (i in in_riserva and vars(g) != vars(nel_fondo)):
+            esito.append(i)
+    if (f["inventati"], f["leva"]) != (lega.inventati, lega.leva):
+        esito.append("cataloghi")
+    return esito

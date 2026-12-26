@@ -336,7 +336,7 @@ LOGIT_RIMBALZO = logit(RIMBALZO_OFFENSIVO)
 def prudenza(g):
     """Chi è carico di falli difende con più prudenza (LEG111)."""
     soglia, quota, minimo = PRUDENZA
-    return max(minimo, 1.0 - quota * max(0, g.falli - soglia))
+    return 1.0 if g.falli <= soglia else max(minimo, 1.0 - quota * (g.falli - soglia))
 
 
 def tendenza(x):
@@ -419,11 +419,11 @@ VOCI_SQUADRA = ("punti", "possessi", "t2f", "t2t", "t3f", "t3t", "tlf", "tlt", "
 
 class InCampo:
     """Un giocatore in questa partita: valori composti calcolati una volta, energia, minuti e tabellino."""
-    __slots__ = ("s", "id", "nome", "scala", "valore", "titolare", "m", "posto", "pen", "carico",
+    __slots__ = ("s", "id", "nome", "scala", "valore", "titolare", "m", "posto", "pen", "scarti", "carico",
                  "a", "u", "tiri", "cap_tiri", "d_pnr", "d_uomo", "d_post", "d_contesto", "d_ferro", "d_aiuto",
                  "d_recupero", "d_transizione", "sicurezza", "passaggio", "rimb_off", "rimb_dif", "peso_rimbalzo", "libero",
                  "freddezza", "fallo_subito", "fallo_fatto", "rischio", "t3", "t_media", "t_passa", "t_rimbalzo",
-                 "t_contropiede", "velocita", "tiratore", "men", "passaggi",
+                 "t_contropiede", "velocita", "tiratore", "men", "passaggi", "pesi",
                  "e0", "t0", "ritmo_energia", "in_campo", "entrato", "secondi", "falli", "fuori",
                  "fragilita", "sforzo", "controllo", "infortunio", "tecnici", "espulso", "flagrante",
                  "punti", "t2f", "t2t", "t3f", "t3t", "tlf", "tlt", "ro", "rd", "ast", "rec", "stp", "pp", "fs",
@@ -437,6 +437,7 @@ class InCampo:
         self.m = s.minuti * 60.0
         self.posto = s.posto or s.posizione
         self.pen = 0.0
+        self.scarti = c.scarti(s.posizione, tuple(s.secondarie))
         b = s.bonus + bonus_squadra
         k = {codice: v + b for codice, v in s.capacita.items()}
         t = s.tendenze
@@ -506,6 +507,14 @@ class InCampo:
         self.t3, self.t_media, self.t_passa = t["TND001"], t["TND002"], t["TND006"]
         self.t_rimbalzo, self.t_contropiede = t["TND008"], t["TND007"]
         self.tiratore = s.capacita["CAP001"] >= TIRATORE_VERO[0] and t["TND001"] >= TIRATORE_VERO[1]
+        # quanto pesa tra i cinque in campo: rimbalzo in attacco e in difesa, falli in area, stoppate, recuperi, passaggi
+        rimbalzista = POSIZIONE_RIMBALZISTA[self.scala]
+        self.pesi = (rimbalzista * math.exp(K_RIMBALZISTA * (self.rimb_off - CENTRO)) * tendenza(self.t_rimbalzo),
+                     rimbalzista * math.exp(K_RIMBALZISTA * (self.rimb_dif - CENTRO)),
+                     self.peso_rimbalzo * math.exp(0.08 * (self.d_ferro - CENTRO)),
+                     self.peso_rimbalzo * math.exp(K_STOPPATORE * (self.d_ferro - CENTRO)),
+                     math.exp(K_LADRO * (self.d_recupero - CENTRO)) * tendenza(self.rischio) ** ESPONENTE_RISCHIO,
+                     math.exp(0.05 * (self.passaggio - CENTRO)) * tendenza(self.t_passa))
         # energia, minuti, falli
         self.e0, self.t0, self.ritmo_energia = s.energia, 0.0, 0.0
         self.in_campo, self.entrato, self.secondi = False, 0.0, 0.0
@@ -530,7 +539,12 @@ class InCampo:
     def malus(self, adesso):
         """Punti persi per la fatica e per il posto fuori ruolo (pen è negativa)."""
         quota, massimo = MALUS_ENERGIA
-        return min(massimo, quota * max(0.0, 100.0 - self.energia(adesso))) - self.pen
+        if self.in_campo:
+            manca = 100.0 - (self.e0 - self.ritmo_energia * (adesso - self.t0) / 60.0)
+        else:
+            manca = 100.0 - self.energia(adesso)
+        punti = quota * manca if manca > 0.0 else 0.0
+        return (massimo if punti > massimo else punti) - self.pen
 
     def marca(self, stella):
         """LEG223: quanto è adatto a marcare questa stella."""
@@ -701,15 +715,8 @@ class Lato:
         self.rimb_off = sum((g.rimb_off + g.pen) * g.peso_rimbalzo for g in campo) / peso
         self.rimb_dif = sum((g.rimb_dif + g.pen) * g.peso_rimbalzo for g in campo) / peso
         self.va_a_rimbalzo = sum(g.t_rimbalzo for g in campo) / c.IN_CAMPO
-        self.pesi_rimb_off = [POSIZIONE_RIMBALZISTA[g.scala] * math.exp(K_RIMBALZISTA * (g.rimb_off - CENTRO))
-                              * tendenza(g.t_rimbalzo) for g in campo]
-        self.pesi_rimb_dif = [POSIZIONE_RIMBALZISTA[g.scala] * math.exp(K_RIMBALZISTA * (g.rimb_dif - CENTRO))
-                              for g in campo]
-        self.pesi_ferro = [g.peso_rimbalzo * math.exp(0.08 * (g.d_ferro - CENTRO)) for g in campo]   # falli in area
-        self.pesi_stoppatore = [g.peso_rimbalzo * math.exp(K_STOPPATORE * (g.d_ferro - CENTRO)) for g in campo]
-        self.pesi_recupero = [math.exp(K_LADRO * (g.d_recupero - CENTRO)) * tendenza(g.rischio) ** ESPONENTE_RISCHIO
-                              for g in campo]
-        self.pesi_passaggio = [math.exp(0.05 * (g.passaggio - CENTRO)) * tendenza(g.t_passa) for g in campo]
+        (self.pesi_rimb_off, self.pesi_rimb_dif, self.pesi_ferro, self.pesi_stoppatore, self.pesi_recupero,
+         self.pesi_passaggio) = map(list, zip(*[g.pesi for g in campo]))
         if self.regia in campo:
             self.pesi_passaggio = con_regia(campo, self.pesi_passaggio, self.regia)
         self.migliori, self.uso_finale = sorted(campo, key=lambda g: -g.valore)[:2], STELLE_FINALE
@@ -981,7 +988,7 @@ class Partita:
         g.in_campo, g.entrato, g.controllo = True, self.adesso, self.adesso
         g.ritmo_energia = self.ritmo_energia(s, g)
         g.posto = posto
-        g.pen = 0.0 if s.senza_ruoli else c.scarto_posizione(g.s.posizione, g.s.secondarie, posto)
+        g.pen = 0.0 if s.senza_ruoli else g.scarti[posto]
 
     def esce(self, g):
         g.ancora(self.adesso)
@@ -1031,55 +1038,54 @@ class Partita:
                 ordine.insert(0, s.finale)
             migliori = {g.id for g in ordine[:c.IN_CAMPO]}
 
-        def in_problemi(g):
-            return problemi_falli and g.falli >= soglia_falli and self.periodo <= c.QUARTI
-
-        def punteggio_uscita(g):
-            if g.fuori:
-                return 1e9
-            punti = g.giocati(adesso) - g.m * trascorso - ANTICIPO_USCITA
-            energia = g.energia(adesso)
-            if energia < ENERGIA_USCITA:
-                punti += (ENERGIA_USCITA - energia) * PESO_ENERGIA
-            if in_problemi(g):
-                punti += 1000.0
-            if chiusura:
-                punti += -1000.0 if g.id in migliori else 500.0
-            if decisa and g.titolare:
-                punti += 1000.0
-            return punti
-
-        def punteggio_ingresso(g, posto):
-            if g.fuori or in_problemi(g):
-                return -1e9
-            punti = g.m * trascorso - g.giocati(adesso) - RITARDO_INGRESSO
-            if g.m <= 0:
-                punti -= 5000.0 if g.s.escluso else 400.0
-            energia = g.energia(adesso)
-            if energia < ENERGIA_INGRESSO:
-                punti -= (ENERGIA_INGRESSO - energia) * PESO_ENERGIA
-            if not s.senza_ruoli:
-                punti += PESO_POSTO * c.scarto_posizione(g.s.posizione, g.s.secondarie, posto)
-            if chiusura:
-                punti += 1000.0 if g.id in migliori else -500.0
-            if decisa:
-                punti += -1000.0 if g.titolare else 1000.0
-            return punti
-
-        cambiato = False
+        # I punteggi di chi esce e di chi entra stanno qui dentro, senza funzioni: si calcolano a ogni pallone morto per
+        # tutta la squadra, ed erano metà del tempo di una partita
+        problemi_falli = problemi_falli and self.periodo <= c.QUARTI
+        senza_ruoli, cambiato = s.senza_ruoli, False
         for _ in range(CAMBI_MASSIMI):
             panchina = [g for g in s.giocatori if not g.in_campo and not g.fuori]
             if not panchina:
                 break
-            uscita = max(s.campo, key=punteggio_uscita)
-            pu = punteggio_uscita(uscita)
+            uscita = None
+            for g in s.campo:
+                if g.fuori:
+                    punti = 1e9
+                else:
+                    punti = g.secondi + (adesso - g.entrato) - g.m * trascorso - ANTICIPO_USCITA
+                    energia = g.e0 - g.ritmo_energia * (adesso - g.t0) / 60.0
+                    if energia < ENERGIA_USCITA:
+                        punti += (ENERGIA_USCITA - energia) * PESO_ENERGIA
+                    if problemi_falli and g.falli >= soglia_falli:
+                        punti += 1000.0
+                    if chiusura:
+                        punti += -1000.0 if g.id in migliori else 500.0
+                    if decisa and g.titolare:
+                        punti += 1000.0
+                if uscita is None or punti > pu:
+                    uscita, pu = g, punti
             if pu <= -RITARDO_INGRESSO and not uscita.fuori:
                 break
-            ingresso = max(panchina, key=lambda g: punteggio_ingresso(g, uscita.posto))
-            pi = punteggio_ingresso(ingresso, uscita.posto)
+            ingresso, posto = None, uscita.posto
+            for g in panchina:
+                if problemi_falli and g.falli >= soglia_falli:
+                    punti = -1e9
+                else:
+                    punti = g.m * trascorso - g.secondi - RITARDO_INGRESSO
+                    if g.m <= 0:
+                        punti -= 5000.0 if g.s.escluso else 400.0
+                    energia = g.e0 + ENERGIA_PANCHINA * (adesso - g.t0) / 60.0   # il massimo, 100, non conta qui
+                    if energia < ENERGIA_INGRESSO:
+                        punti -= (ENERGIA_INGRESSO - energia) * PESO_ENERGIA
+                    if not senza_ruoli:
+                        punti += PESO_POSTO * g.scarti[posto]
+                    if chiusura:
+                        punti += 1000.0 if g.id in migliori else -500.0
+                    if decisa:
+                        punti += -1000.0 if g.titolare else 1000.0
+                if ingresso is None or punti > pi:
+                    ingresso, pi = g, punti
             if pu + pi <= 0 and not uscita.fuori:
                 break
-            posto = uscita.posto
             i = s.campo.index(uscita)
             self.esce(uscita)
             self.entra(s, ingresso, posto)
@@ -1099,14 +1105,13 @@ class Partita:
             return
         campo = s.campo
         posti = [g.posto for g in campo]
-        coppie = sorted(((c.scarto_posizione(g.s.posizione, g.s.secondarie, p), g.valore, i, j)
-                         for i, g in enumerate(campo) for j, p in enumerate(posti)), key=lambda x: (-x[0], -x[1], x[2], x[3]))
+        coppie = sorted([(-g.scarti[p], -g.valore, i, j) for i, g in enumerate(campo) for j, p in enumerate(posti)])
         usati, presi = set(), set()
-        for scarto, _, i, j in coppie:
+        for _, _, i, j in coppie:
             if i not in usati and j not in presi:
                 usati.add(i)
                 presi.add(j)
-                campo[i].posto, campo[i].pen = posti[j], scarto
+                campo[i].posto, campo[i].pen = posti[j], campo[i].scarti[posti[j]]
         campo.sort(key=lambda g: c.SCALA[g.posto])
 
     # -------------------------------------------- infortuni ed espulsioni (LEG056, LEG060)

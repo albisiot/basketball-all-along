@@ -550,7 +550,7 @@ def anticipato(g, s, in_stagione, stagione, modo, valore_tetto, rif, anni=None, 
         return None, "Alla sua età il nuovo contratto non sarebbe più lungo di quello in corso"
     anni = max(minimo, min(massimo, ct.durata(g.eta_effettiva))) if anni is None else int(anni)
     if not minimo <= anni <= massimo:
-        return None, f"Il nuovo contratto dura da {minimo} a {massimo} stagioni"
+        return None, f"Il nuovo contratto {ct.durata_tra(minimo, massimo)}"
     primo = max(basso, ct.prima_stagione(nuovo, anni, variazione))
     try:
         variazione = controlla_variazione(g, s, primo, anni, variazione, valore_tetto)
