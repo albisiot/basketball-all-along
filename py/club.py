@@ -318,6 +318,21 @@ def stima(s, g, rnd, stagioni=None):
     return g.proiezione(d.orizzonte if stagioni is None else stagioni) + giudizio + s.conoscenza.errore(g, rnd) + potenziale_atteso(s, g)
 
 
+def con_rosa(s, rosa):
+    """Lo stesso club con un'altra rosa, solo per fare dei conti: s non cambia. Senza copy.copy, che scrive un segno
+    (__slotnames__) sulla classe: mentre si apre un salvataggio di prima (DEC119) sembrerebbe una manomissione."""
+    x = object.__new__(type(s))
+    x.__dict__.update(s.__dict__)
+    x.rosa = rosa
+    return x
+
+
+def interesse(s, g):
+    """Quanto il club è interessato a un giovane, con la sua stima (come stima, senza toccare il caso)."""
+    anni = s.direttore.orizzonte if s.direttore is not None else 1
+    return g.proiezione(anni) + s.conoscenza.vista(g) + potenziale_atteso(s, g)
+
+
 def potenziale_atteso(s, g):
     """LEG028: quanto il club si aspetta ancora dal potenziale di un giovane: lo scarto atteso dal picco secondo BOOM
     e BUST come li vede, meno lo sviluppo già avvenuto (che è già nel valore)."""
@@ -350,6 +365,10 @@ def mancanza_ruolo(s, ruolo):
 def punteggio(s, g, rnd, copertura, quanto=stima):
     """LEG023: stima + peso·(6·mancanza del ruolo + 5·bisogno della posizione), peso = 0,5 + 0,5·competenza/100. Con
     «quanto» stima_attuale conta il valore di oggi (LEG233)."""
+    return quanto(s, g, rnd) + peso_mancanza(s, g, copertura)
+
+
+def peso_mancanza(s, g, copertura):
+    """LEG023: quanto il club dà in più a un giocatore del ruolo e della posizione che gli mancano."""
     peso = s.direttore.peso_bisogni() if s.direttore is not None else 1.0
-    return quanto(s, g, rnd) + peso * (BONUS_RUOLO * mancanza_ruolo(s, g.ruolo)
-                                      + BONUS_POSIZIONE * bisogno_posizione(g, copertura))
+    return peso * (BONUS_RUOLO * mancanza_ruolo(s, g.ruolo) + BONUS_POSIZIONE * bisogno_posizione(g, copertura))

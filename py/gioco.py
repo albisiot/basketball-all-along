@@ -42,6 +42,7 @@ import costanti as c
 import direttore as dr
 import draft
 import espansione as es
+import graduatorie as gd
 import inventati as inv
 import lega as lg
 import maglie as mg
@@ -928,6 +929,8 @@ class Carriera:
             self.notizie_spogliatoio(storie)
             self.notizie_triple()
             self.notizie_premi()
+            self.notizie_graduatorie()
+            self.notizie_coppa()
             self.notizie_mercato()
             if avanzamento is not None:
                 avanzamento(st.giornata, len(st.calendario), f"Giornata {st.giornata} di {len(st.calendario)}",
@@ -1020,6 +1023,39 @@ class Carriera:
             elif mio:
                 self.notizia(f"Giocatore della settimana ({quando}): {nome}.", "utente")
 
+    def notizie_graduatorie(self):
+        """DEC127: alla fine del mese il posto nella classifica di forza e chi guida la corsa all'MVP."""
+        st = self.lega.stagione
+        forza = st.graduatorie[gd.FORZA]
+        if not forza or forza[-1]["giornata"] != st.giornata:
+            return
+        d = vs.classifica_forza(self)
+        mia = next(r for r in d["righe"] if r["club"]["numero"] == self.numero)
+        salto = (mia["prima"] or mia["posizione"]) - mia["posizione"]
+        come = ("" if mia["prima"] is None else ", come prima" if not salto
+                else f", {abs(salto)} {'posto' if abs(salto) == 1 else 'posti'} più {'su' if salto > 0 else 'giù'}")
+        self.notizia(f"Classifica di forza ({d['quando']}): sei {mia['posizione']}° su {len(d['righe'])}{come}.", "utente")
+        corsa = vs.corsa_mvp(self)["righe"]
+        if corsa:
+            miei = [f"{r['nome']} {r['posizione']}°" for r in corsa if r["numero"] == self.numero and r["posizione"] > 1]
+            self.notizia(f"Corsa all'MVP ({d['quando']}): in testa {corsa[0]['nome']} ({corsa[0]['club']})"
+                         + (f". Dei tuoi: {', '.join(miei)}" if miei else "") + ".",
+                         "utente" if miei or corsa[0]["numero"] == self.numero else "lega")
+
+    def notizie_coppa(self):
+        """DEC126, LEG274: dopo una giornata di coppa, come è messo il club dell'utente nella sua classifica."""
+        L, st = self.lega, self.lega.stagione
+        if st.giornata not in st.giornate_coppa:
+            return
+        ordine, tabella = sg.tabella_coppa(L)
+        x, resta = tabella[self.numero], sum(1 for g in st.giornate_coppa if g > st.giornata)
+        gare = x["vinte"] + x["perse"]
+        if gare:
+            quante = f"{x['vinte']} {'vinta' if x['vinte'] == 1 else 'vinte'} su {gare}"
+            finora = " finora" if resta else ""
+            self.notizia(f"Classifica della coppa: sei {ordine.index(self.numero) + 1}° su {len(ordine)}{finora}, con "
+                         f"{quante}. Alla {self.formato.coppa} vanno le prime {self.formato.squadre_coppa}.", "utente")
+
     def notizie_all_star(self):
         """DEC76: i convocati (dopo l'andata) o il risultato dell'All-Star Game (a metà stagione)."""
         d = vs.all_star_breve(self)
@@ -1060,7 +1096,7 @@ class Carriera:
         L = self.lega
         sg.esegui(L, "andata")
         coppa = self.formato.coppa
-        dentro = self.numero in L.stagione.classifica_meta[:self.formato.squadre_coppa]
+        dentro = self.numero in sg.ordine_coppa(L)[:self.formato.squadre_coppa]
         meta = "Finito il girone d'andata" if sg.gironi(L) == 2 else "Siamo a metà regular season"
         if not L.regole.coppa:   # LEG256: senza coppa si passa subito a metà stagione
             self.notizia(f"{meta}.", "utente")
@@ -1467,6 +1503,10 @@ class Carriera:
         if estratte:
             self.notizia("Lotteria del draft: " + ", ".join(f"{i}ª scelta a {self.nome(k)}"
                                                            for i, k in enumerate(estratte, start=1)) + ".", "lega")
+        attesi = [r for r in vs.mock_draft(self)["scelte"] if r["club"]["numero"] == self.numero]
+        if attesi:   # DEC128
+            self.notizia("Mock draft dopo la lotteria, per te: " + ", ".join(
+                f"{r['numero']}ª {r['giocatore']['nome']}" for r in attesi) + ".", "utente")
         giu = getattr(L.stagione, "retrocesse", [])   # LEG242
         if giu:
             self.notizia("Conti in rosso: la prima scelta va in fondo al giro per " + ", ".join(map(self.nome, giu)) + ".",
@@ -1860,12 +1900,13 @@ class Carriera:
                           "contromosse": vs.contromosse_breve(self),
                           "mandato": dataclasses.asdict(u.mandato) if u.mandato is not None else None,
                           "posizione": st.provvisoria.get(self.numero), "puo_parlare": self.puo_parlare(),
+                          "esperti": vs.posto_esperti(self),
                           "record": vs.record_club(self)})
         if self.fase in ("tecnico_iniziale", "staff_iniziale", "draft_iniziale", "draft"):
             esito["draft"] = self.stato_draft()
         esito["con_coppa"] = L.regole.coppa
         if self.fase == "final_eight":
-            t = st.tabellone_final_eight or cal.apri_final_eight(st.classifica_meta)   # lettura: non lo salva
+            t = st.tabellone_final_eight or cal.apri_final_eight(sg.ordine_coppa(L))   # lettura: non lo salva
             esito["final_eight"] = {"turno": t.turno[0].turno, "in_gara": gioca_ancora(t.turno, self.numero)}
         if self.fase in ("final_eight", "meta"):
             esito["all_star"] = vs.all_star_breve(self)   # DEC76
@@ -2257,6 +2298,14 @@ class Carriera:
             for nome, vuoto in (("avversari", {}), ("promesse", []), ("conferenze", []), ("storie", []), ("amici", {}), ("attriti", set()),
                                 ("presidenza", [])):
                 st.__dict__.setdefault(nome, vuoto)
+        if st is not None and "giornate_coppa" not in st.__dict__:   # DEC126: a stagione cominciata resta la coppa di prima
+            st.giornate_coppa, st.classifica_coppa = [], []
+            if st.calendario and not st.giornata:
+                sg.estrai_coppa(self.lega)
+        if st is not None and "graduatorie" not in st.__dict__:   # DEC127, DEC128: escono dalla fine del prossimo mese
+            st.graduatorie = gd.vuote()
+            if st.calendario and not st.giornata:
+                sg.apri_graduatorie(self.lega)
         if st is not None:   # DEC86, DEC100
             st.__dict__.setdefault("summer", None)
             st.__dict__.setdefault("provini", None)   # DEC113: chi è già al draft lo finisce senza provini

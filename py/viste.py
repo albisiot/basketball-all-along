@@ -34,6 +34,7 @@ import draft
 import espansione as es
 import formazione as fm
 import giocatori as gm
+import graduatorie as gd
 import intesa as it
 import inventati as inv
 import maglie as mg
@@ -975,7 +976,7 @@ def prossima_gara(car):
             diff = sg.forza_gara(L, u) - sg.forza_gara(L, L.per_numero[altro]) + (campo if in_casa else -campo)
             return esito(sg.REGULAR, altro, diff)
     elif car.fase == "final_eight":
-        t = st.tabellone_final_eight or cal.apri_final_eight(st.classifica_meta)   # lettura: non lo salva
+        t = st.tabellone_final_eight or cal.apri_final_eight(sg.ordine_coppa(L))   # lettura: non lo salva
         s = next((x for x in t.turno if x.vincente is None and n in (x.alta, x.bassa)), None)
         if s is not None:
             return esito(sg.FINAL_EIGHT, s.bassa if s.alta == n else s.alta, turno=s.turno)
@@ -1952,6 +1953,8 @@ def gara_calendario(car, k, giocate=None):
         d["rivali"] = x
     if k - 1 in getattr(st, "neutre", ()):     # DEC60, LEG164: il terzo incontro in campo neutro
         d["neutro"] = True
+    if k in st.giornate_coppa:                 # LEG274: vale anche per la coppa
+        d["coppa"] = True
     if giocate is None:
         r = next((r for r in st.risultati if (r.giornata, r.casa, r.ospite) == (k, casa, ospite)), None)
     else:
@@ -1985,7 +1988,7 @@ def gare_dopo(car):
 
     t = st.tabellone_final_eight
     if t is None and st.classifica_meta and car.lega.regole.coppa:
-        t = cal.apri_final_eight(st.classifica_meta)   # lettura: non lo salva (il primo turno si sa già)
+        t = cal.apri_final_eight(sg.ordine_coppa(car.lega))   # lettura: non lo salva (il primo turno si sa già)
     if t is not None:
         for i, turno in enumerate(t.turni, start=1):
             for s in turno:
@@ -2094,21 +2097,46 @@ def bracket(car, nomi, turni, primi, lettera, dettagli=None):
     return {"nomi": list(nomi), "turni": esito, "secche": dettagli is not None}
 
 
+def girone_coppa(car):
+    """DEC126, LEG274: la classifica della coppa con le sue giornate: quante passano, le righe (vinte, perse e differenza
+    punti, a partita se le squadre sono dispari, perché allora non tutte giocano lo stesso numero di gare), le partite
+    dell'utente. None nelle stagioni cominciate prima."""
+    L, st = car.lega, car.lega.stagione
+    if not st.giornate_coppa:
+        return None
+    ordine, tabella = sg.tabella_coppa(L)
+    dispari = len(ordine) % 2 == 1
+    righe = []
+    for posizione, k in enumerate(ordine, start=1):
+        x = tabella[k]
+        diff, gare = x["fatti"] - x["subiti"], x["vinte"] + x["perse"]
+        righe.append({"posizione": posizione, "club": club(car, k), "vinte": x["vinte"], "perse": x["perse"],
+                      "differenza": round(diff / max(1, gare), 1) if dispari else diff})
+    return {"passano": sg.formato(L).squadre_coppa, "righe": righe, "a_partita": dispari,
+            "finita": st.giornata >= st.giornate_coppa[-1], "giocate": sum(g <= st.giornata for g in st.giornate_coppa),
+            "gare": [gara_calendario(car, g) for g in st.giornate_coppa]}
+
+
 def final_eight(car):
-    """Tabellone della Final Eight (o Four): qualificate, turni con i risultati, vincitrice e MVP."""
+    """La coppa: la classifica delle sue giornate (DEC126) e il tabellone della Final Eight (o Four) con le qualificate, i
+    turni con i risultati, la vincitrice e l'MVP."""
     st = car.lega.stagione
     f = sg.formato(car.lega)
     if not car.lega.regole.coppa and not (st is not None and st.final_eight):   # LEG256: la lega l'ha tolta
         return {"attiva": False, "nome": f.coppa, "abolita": True}
-    if st is None or not st.classifica_meta:
-        return {"attiva": False, "nome": f.coppa}
-    t = st.tabellone_final_eight or cal.apri_final_eight(st.classifica_meta)   # lettura: non lo salva
+    if st is None or not st.calendario:
+        return {"attiva": False, "nome": f.coppa, "girone": None}
+    if not st.classifica_meta:
+        return {"attiva": False, "nome": f.coppa, "girone": girone_coppa(car)}
+    ordine = sg.ordine_coppa(car.lega)
+    t = st.tabellone_final_eight or cal.apri_final_eight(ordine)   # lettura: non lo salva
     turni = [[vista_serie(car, s, f"f{i}-{s.alta}-{s.bassa}", [f"f{i}-{r.casa}-{r.ospite}" for r in s.gare])
               for s in turno] for i, turno in enumerate(t.turni, start=1)]
     mvp = st.premi.get("mvp_final_eight") if st.premi else None
-    return {"attiva": True, "nome": f.coppa, "qualificate": [club(car, k) for k in st.classifica_meta[:f.squadre_coppa]],
+    return {"attiva": True, "nome": f.coppa, "girone": girone_coppa(car),
+            "qualificate": [club(car, k) for k in ordine[:f.squadre_coppa]],
             "nomi": list(t.nomi), "turni": turni, "vincente": club(car, t.vincente) if t.finito else None,
-            "bracket": bracket(car, t.nomi, t.turni, [[(k, st.classifica_meta[k - 1]) for k in coppia]
+            "bracket": bracket(car, t.nomi, t.turni, [[(k, ordine[k - 1]) for k in coppia]
                                                       for coppia in f.accoppiamenti_coppa], "f", st.dettagli),
             "mvp": giocatore_premio(car, mvp)}
 
@@ -2216,6 +2244,94 @@ def periodo_premio(tipo, voce, giornate):
     if dal.month == al.month:
         return f"{dal.day}–{al.day} {cal.MESI[al.month - 1]}"
     return f"{dal.day} {cal.MESI[dal.month - 1]} – {al.day} {cal.MESI[al.month - 1]}"
+
+
+# ---------------------------------------------------------------- graduatorie degli esperti (DEC127, DEC128)
+
+def quando_esce(car, uscita):
+    """Il momento di un'uscita a parole: «prima della stagione», «fine novembre», «fine regular season», «dopo la
+    lotteria»."""
+    giornate = len(car.lega.stagione.calendario)
+    if uscita.get("uscita") == "lotteria":
+        return "dopo la lotteria"
+    if not uscita["giornata"]:
+        return "prima della stagione"
+    if uscita["giornata"] >= giornate:
+        return "fine regular season"
+    return f"fine {cal.MESI[cal.data_giornata(uscita['giornata'], giornate).month - 1]}"
+
+
+def ultime_uscite(car, tipo):
+    """L'ultima uscita di una graduatoria e quella prima (None se non ci sono)."""
+    st = car.lega.stagione
+    fatte = st.graduatorie.get(tipo, []) if st is not None else []
+    return (fatte[-1] if fatte else None), (fatte[-2] if len(fatte) > 1 else None)
+
+
+def posti_di(ordine):
+    return {k: i for i, k in enumerate(ordine, start=1)}
+
+
+def classifica_forza(car):
+    """DEC127, LEG275: le squadre dalla più forte secondo gli esperti, con il posto dell'uscita prima, le vittorie di quel
+    momento e i due giocatori più quotati."""
+    ultima, prima = ultime_uscite(car, gd.FORZA)
+    if ultima is None:
+        return {"righe": [], "quando": None}
+    L, prima = car.lega, posti_di(prima["ordine"]) if prima else {}
+    conto = {k: [0, 0] for k in ultima["ordine"]}
+    for r in L.stagione.risultati:
+        if r.giornata <= ultima["giornata"]:
+            conto[r.vincente][0] += 1
+            conto[r.ospite if r.vincente == r.casa else r.casa][1] += 1
+    righe = []
+    for posizione, k in enumerate(ultima["ordine"], start=1):
+        stelle = sorted(L.per_numero[k].rosa, key=lambda g: (-cn.pubblico(g), g.id))[:2]
+        righe.append({"posizione": posizione, "prima": prima.get(k), "club": club(car, k), "vinte": conto[k][0],
+                      "perse": conto[k][1], "stelle": [g.nome for g in stelle]})
+    return {"righe": righe, "quando": quando_esce(car, ultima), "giornata": ultima["giornata"]}
+
+
+def posto_esperti(car):
+    """DEC127: il posto dell'utente nell'ultima classifica di forza, per l'Ufficio."""
+    ultima, _ = ultime_uscite(car, gd.FORZA)
+    return ultima["ordine"].index(car.numero) + 1 if ultima and car.numero in ultima["ordine"] else None
+
+
+def corsa_mvp(car):
+    """DEC127, LEG276: i primi 10 per l'MVP all'ultima uscita, con le cifre e il posto di quella prima (None: è entrato
+    adesso)."""
+    ultima, prima = ultime_uscite(car, gd.MVP)
+    if ultima is None:
+        return {"righe": [], "quando": None}
+    posti = posti_di(v["id"] for v in prima["voci"]) if prima else {}
+    return {"quando": quando_esce(car, ultima), "prima_uscita": prima is None, "righe": [
+        {**giocatore_premio(car, v["id"], v["club"]), "colori": club(car, v["club"]), "posizione": n, "cifre": v["cifre"],
+         "squadra": [v["vinte"], v["perse"]], "prima": posti.get(v["id"])} for n, v in enumerate(ultima["voci"], start=1)]}
+
+
+def mock_draft(car):
+    """DEC128, LEG277: ogni scelta del prossimo draft con il giovane che gli esperti si aspettano, la stima dell'utente, il
+    numero che aveva nell'uscita prima e, dal draft in poi, chi è stato preso davvero. indovinate: le scelte azzeccate."""
+    L, st = car.lega, car.lega.stagione
+    ultima, prima = ultime_uscite(car, gd.MOCK)
+    if ultima is None:
+        return {"scelte": [], "quando": None}
+    posti = posti_di(x[3] for x in prima["scelte"]) if prima else {}
+    fatte = st.draft.fatte if st.draft is not None else []
+    presi = {x[3]: (n, x[2]) for n, x in enumerate(fatte, start=1) if x[3] is not None}
+    righe = []
+    for n, (giro, origine, chi, gid) in enumerate(ultima["scelte"], start=1):
+        g = L.giocatori[gid]
+        r = {"numero": n, "giro": giro, "club": club(car, chi), "origine": club(car, origine) if origine != chi else None,
+             "giocatore": {"id": gid, "nome": g.nome, "pos": g.posizione, "eta": g.eta, "stima": round(stima(car, g)[0])},
+             "prima": posti.get(gid)}
+        if gid in presi:
+            r["vera"] = {"numero": presi[gid][0], "club": club(car, presi[gid][1])}
+        righe.append(r)
+    return {"scelte": righe, "quando": quando_esce(car, ultima), "prima_uscita": prima is None, "fatte": len(fatte),
+            "indovinate": sum(1 for r in righe if r.get("vera") and (r["vera"]["numero"], r["vera"]["club"]["numero"])
+                              == (r["numero"], r["club"]["numero"]))}
 
 
 def premi_in_corso(car):
@@ -3567,6 +3683,7 @@ LETTURE = {
     "mercato_cerca": mercato_cerca, "movimenti": movimenti, "contratti": contratti, "stipendi": stipendi,
     "bilancio": bilancio,
     "rapporto": rapporto, "statistiche_squadre": statistiche_squadre,
+    "classifica_forza": classifica_forza, "corsa_mvp": corsa_mvp, "mock_draft": mock_draft,
     "albo": albo_lega, "confronto": confronto, "cerca_giocatori": cerca_giocatori, "rotazione": rotazione,
     "schemi": schemi, "piano": piano, "all_star": all_star, "summer": summer, "summer_liberi": summer_liberi,
 }

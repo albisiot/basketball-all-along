@@ -39,6 +39,7 @@ import draft
 import espansione as es
 import formazione as fm
 import giocatori as gm
+import graduatorie as gd
 import intesa as it
 import lega as lg
 import mercato as mc
@@ -2383,6 +2384,7 @@ def inizio(lega):
     st.obiettivi = {s.numero: s.direttore.obiettivo for s in lega.squadre}
     st.calendario, st.neutre = cal.calendario_gironi(numeri(lega), lega.rnd, gironi(lega))
     st.record = {s.numero: [0, 0] for s in lega.squadre}
+    estrai_coppa(lega)
     piani_inizio(lega)
     rv.prepara(lega.rivali, lega.seme, numeri(lega))   # LEG265
     rv.estate(lega.rivali, {g.id for s in lega.squadre for g in s.tutti} | {g.id for g in lega.liberi}, st.numero)
@@ -2394,6 +2396,73 @@ def inizio(lega):
     if lega.regole.motore:
         st.imparati = schemi_inizio(lega)
     apri_finestra_stagione(lega)
+    apri_graduatorie(lega)
+
+
+def apri_graduatorie(lega):
+    """DEC127, DEC128: la prima uscita, prima della stagione (solo con il motore, come i premi)."""
+    lega.stagione.graduatorie = gd.vuote()
+    if lega.regole.motore:
+        aggiorna_graduatorie(lega)
+
+
+def aggiorna_graduatorie(lega):
+    """LEG275-LEG277: classifica di forza, corsa all'MVP (quando si è giocato) e mock draft con la stagione di oggi."""
+    st = lega.stagione
+    st.graduatorie[gd.FORZA].append(gd.classifica_forza(lega.squadre, st))
+    if st.giornata:
+        st.graduatorie[gd.MVP].append(gd.corsa_mvp(st.statistiche[REGULAR], lega.giocatori, st.giornata, quota_premi(lega)))
+    aggiorna_mock(lega)
+
+
+def aggiorna_mock(lega):
+    """LEG277: il mock draft: dopo la lotteria con l'ordine vero; prima con quello che darebbe la classifica di oggi senza
+    lotteria, o quella di forza finché non si gioca."""
+    st = lega.stagione
+    if st.draft is not None:
+        turni, uscita = st.draft.turni, "lotteria"
+    else:
+        f = formato(lega)
+        ordine = (sorted(st.provvisoria, key=lambda k: (st.provvisoria[k], k)) if st.giornata
+                  else st.graduatorie[gd.FORZA][-1]["ordine"])
+        dentro = {k for g in f.gruppi(ordine) for k in g[:f.per_gruppo]}
+        o = draft.ordine_annuale([lega.per_numero[k] for k in ordine], dentro, draft.NESSUNA, None)
+        premio = [st.final_eight[-1][0].vincente] if premia_con_scelta(lega) else []
+        turni = gd.turni_previsti(lega.squadre, draft.prossimo_draft(lega.squadre),
+                                  [o.primo, o.secondo, o.secondo][:lega.regole.giri_annuali], premio)
+        uscita = st.giornata
+    st.graduatorie[gd.MOCK].append(gd.mock_draft(turni, lega.squadre, st, lega.seme, uscita))
+
+
+def premia_con_scelta(lega):
+    """LEG256: vero se chi ha vinto la coppa di questa stagione ha una scelta in più."""
+    st = lega.stagione
+    return (lega.regole.premio_coppa == rg.SCELTA and st.tabellone_final_eight is not None
+            and st.tabellone_final_eight.finito)
+
+
+def estrai_coppa(lega):
+    """LEG274: prima della prima giornata si estraggono le giornate della coppa, con un caso suo (seme della carriera e
+    stagione): il resto della lega non cambia."""
+    st = lega.stagione
+    if lega.regole.coppa:   # LEG256
+        st.giornate_coppa = cal.estrai_coppa(st.calendario, meta(lega), random.Random(f"{lega.seme}|coppa|{st.numero}"))
+
+
+def ordine_coppa(lega):
+    """LEG274: la classifica che dà i posti nella coppa: quella delle sue giornate, provvisoria finché non si sono giocate
+    tutte. Nelle stagioni cominciate prima di DEC126 è quella di metà stagione."""
+    st = lega.stagione
+    if not st.giornate_coppa:
+        return st.classifica_meta
+    return st.classifica_coppa or tabella_coppa(lega)[0]
+
+
+def tabella_coppa(lega):
+    """La classifica della coppa di oggi, con le vittorie e i punti (LEG274)."""
+    st = lega.stagione
+    ordine = st.classifica_meta or sorted(numeri(lega), key=lambda k: (st.provvisoria.get(k, 0), k))
+    return cal.classifica_coppa(st.risultati, set(st.giornate_coppa), ordine)
 
 
 def dividi_tassa(lega):
@@ -2450,6 +2519,8 @@ def gioca_giornate(lega, fino):
             settimana(lega)
             umore_giornata(lega)
             asg.chiudi(st.periodi, st.premi_periodi, st.giornata, len(st.calendario))
+            if asg.MESE not in st.periodi:   # è finito il mese
+                aggiorna_graduatorie(lega)
         mercato_giornata(lega)
 
 
@@ -2458,6 +2529,8 @@ def andata(lega):
     stagione e, con il motore, i convocati per l'All-Star Game (DEC76, LEG176)."""
     gioca_giornate(lega, meta(lega))
     lega.stagione.classifica_meta = cal.classifica(numeri(lega), lega.stagione.risultati, lega.rnd)[0]
+    if lega.stagione.giornate_coppa:   # LEG274
+        lega.stagione.classifica_coppa = tabella_coppa(lega)[0]
     if lega.regole.motore:
         lega.stagione.all_star = asg.convoca(lega.stagione.statistiche[REGULAR], lega.giocatori)
 
@@ -2484,7 +2557,7 @@ def all_star(lega):
 def apri_final_eight(lega):
     st = lega.stagione
     if st.tabellone_final_eight is None:
-        st.tabellone_final_eight = cal.apri_final_eight(st.classifica_meta)
+        st.tabellone_final_eight = cal.apri_final_eight(ordine_coppa(lega))
         st.final_eight = st.tabellone_final_eight.turni
     return st.tabellone_final_eight
 
@@ -2498,14 +2571,14 @@ def giornata_final_eight(lega):
 
 
 def final_eight(lega):
-    """3. Final Eight (LEG007), un turno alla volta."""
+    """3. Final Eight (LEG007, LEG274), un turno alla volta."""
     if not lega.regole.coppa:   # LEG256: la lega l'ha tolta
         return
     st = lega.stagione
     t = apri_final_eight(lega)
     while not t.finito:
         giornata_final_eight(lega)
-    st.problemi += cal.controlla_final_eight(st.final_eight, st.classifica_meta)
+    st.problemi += cal.controlla_final_eight(st.final_eight, ordine_coppa(lega))
     if lega.regole.premio_coppa == rg.CREDITI:   # LEG256
         cs.muovi(lega.per_numero[t.vincente], round(PREMIO_CREDITI * lega.regole.cassa.livello, 2), "Premio della coppa")
 
@@ -3083,9 +3156,11 @@ def apri_draft(lega):
         st.estratte = [s.numero for s in o.estratte]
         st.anno_draft = draft.prossimo_draft(lega.squadre)
         # LEG256: chi ha vinto la coppa, se la lega l'ha votato, sceglie ancora in fondo al primo giro
-        premio = [st.final_eight[-1][0].vincente] if lega.regole.premio_coppa == rg.SCELTA and st.final_eight else []
+        premio = [st.final_eight[-1][0].vincente] if premia_con_scelta(lega) else []
         possessori, st.esiti_scelte = draft.risolvi_scelte(lega.squadre, st.anno_draft, *giri, in_piu=len(premio))
         st.draft = draft.apri_annuale(giri, possessori, st.classe, premio)
+        if lega.regole.motore:
+            aggiorna_mock(lega)
     return st.draft
 
 

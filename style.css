@@ -761,6 +761,11 @@ button.voce[disabled] { opacity: 0.5; cursor: default; }
 .classifica .club-riga > span:last-child { max-width: 118px; white-space: normal; line-height: 1.15; text-align: left; }
 .classifica .club-riga .num { min-width: 18px; text-align: right; }
 .classifica td, .classifica th { white-space: nowrap; }
+.sotto-nome { display: block; font-size: 12px; font-weight: 400; color: var(--tenue); font-variant-numeric: tabular-nums; }   /* DEC127: la seconda riga sotto un nome */
+.tabella td.stretta, .tabella td .sotto-nome { white-space: nowrap; }
+.tabella td .club-riga .sotto-nome { white-space: normal; }
+.voce > .num { flex: none; min-width: 20px; text-align: right; font-variant-numeric: tabular-nums; }
+.voce .valore .sale, .voce .valore .scende { font-size: 11px; }
 .classifica tr.z-playoff td:first-child { box-shadow: inset 3px 0 0 var(--verde); }
 .classifica tr.z-playin td:first-child { box-shadow: inset 3px 0 0 var(--giallo); }
 .zona { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; }

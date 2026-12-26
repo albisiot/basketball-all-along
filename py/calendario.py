@@ -9,7 +9,8 @@ Final Eight e playoff sono un Tabellone che si gioca una giornata alla volta (DE
 del turno gioca la sua gara successiva, e quando il turno è finito si apre il successivo. Il play-in si gioca in due
 giornate. Così l'app può fermarsi dopo ogni gara e la simulazione gioca tutto con le stesse funzioni.
 
-La coppa dipende dal numero di squadre (DEC35): da 16 in su Final Eight, sotto Final Four. I playoff si scelgono a
+La coppa dipende dal numero di squadre (DEC35): da 16 in su Final Eight, sotto Final Four. Ci va chi è davanti nella
+classifica della coppa (DEC126, LEG274): 4 giornate della prima metà, estratte prima della stagione. I playoff si scelgono a
 inizio carriera (DEC51, LEG158): 4, 8 o 16 squadre, con o senza il play-in per gli ultimi due posti; se non si sceglie,
 come prima, da 16 squadre in su prime 6 ai playoff e play-in tra 7ª e 10ª, sotto prime 2 e play-in tra 3ª e 6ª. Con un
 numero dispari di squadre ogni giornata una riposa. Le funzioni che ricevono una classifica (di tutte le squadre) ne
@@ -466,17 +467,58 @@ def giornata(t, gioca):
     return fatte
 
 
-def apri_final_eight(classifica_meta):
-    """LEG007: le prime 8 (4 nella Final Four, DEC35) a metà stagione, gare secche in campo neutro, tabellone
-    fisso."""
-    f = formato(len(classifica_meta))
-    return apri_tabellone(f.turni_coppa, classifica_meta, [(classifica_meta[a - 1], classifica_meta[b - 1])
-                                                           for a, b in f.accoppiamenti_coppa], 1, True)
+# LEG274 (DEC126): come i gironi della NBA Cup, alcune giornate della prima metà valgono anche per la coppa
+GIORNATE_COPPA = 4
 
 
-def final_eight(classifica_meta, gioca):
+def estrai_coppa(calendario, fino, rnd):
+    """LEG274: le giornate (da 1) che valgono anche per la coppa: 4 a caso tra le prime «fino», uguali per tutti. Con un
+    numero dispari di squadre nessuno riposa in due di queste, e due club non si incontrano due volte, se si può."""
+    club = {k for coppia in calendario[0] for k in coppia} | {k for coppia in calendario[1] for k in coppia}
+    ordine = rnd.sample(range(1, fino + 1), fino)
+    scelte, coppie, riposi = [], set(), set()
+    for g in ordine:
+        qui = {frozenset(x) for x in calendario[g - 1]}
+        fermi = club - {k for x in qui for k in x}
+        if len(scelte) < GIORNATE_COPPA and not qui & coppie and not fermi & riposi:
+            scelte.append(g)
+            coppie |= qui
+            riposi |= fermi
+    scelte += [g for g in ordine if g not in scelte][:GIORNATE_COPPA - len(scelte)]
+    return sorted(scelte)
+
+
+def classifica_coppa(risultati, giornate, ordine):
+    """LEG274: la classifica della coppa: percentuale di vittorie nelle sue giornate (chi riposa ne gioca una di meno), poi
+    differenza punti e punti fatti a partita, poi il posto in campionato («ordine»: i club dal primo). Restituisce i club
+    in ordine e {club: vinte, perse, fatti, subiti}."""
+    t = {k: {"vinte": 0, "perse": 0, "fatti": 0, "subiti": 0} for k in ordine}
+    for r in risultati:
+        if r.giornata in giornate:
+            for k, pf, ps in ((r.casa, r.punti_casa, r.punti_ospite), (r.ospite, r.punti_ospite, r.punti_casa)):
+                t[k]["vinte" if pf > ps else "perse"] += 1
+                t[k]["fatti"] += pf
+                t[k]["subiti"] += ps
+    posto = {k: i for i, k in enumerate(ordine)}
+
+    def chiave(k):
+        x = t[k]
+        gare = max(1, x["vinte"] + x["perse"])
+        return -x["vinte"] / gare, (x["subiti"] - x["fatti"]) / gare, -x["fatti"] / gare, posto[k]
+    return sorted(ordine, key=chiave), t
+
+
+def apri_final_eight(ordine):
+    """LEG007, LEG274: le prime 8 della classifica della coppa (4 nella Final Four, DEC35) a metà stagione, gare secche in
+    campo neutro, tabellone fisso."""
+    f = formato(len(ordine))
+    return apri_tabellone(f.turni_coppa, ordine, [(ordine[a - 1], ordine[b - 1]) for a, b in f.accoppiamenti_coppa],
+                          1, True)
+
+
+def final_eight(ordine, gioca):
     """La Final Eight (o Four) intera. Restituisce i turni: [quarti (4 serie), semifinali (2), finale (1)]."""
-    t = apri_final_eight(classifica_meta)
+    t = apri_final_eight(ordine)
     while not t.finito:
         giornata(t, gioca)
     return t.turni
@@ -616,11 +658,11 @@ def controlla_regular(numeri, risultati, gironi=2):
     return problemi
 
 
-def controlla_final_eight(turni, classifica_meta):
+def controlla_final_eight(turni, ordine):
     """Problemi del tabellone della Final Eight o Four (elenco vuoto se è corretto)."""
-    f = formato(len(classifica_meta))
-    attese = [(classifica_meta[a - 1], classifica_meta[b - 1]) for a, b in f.accoppiamenti_coppa]
-    return controlla_tabellone(turni, attese, f.coppa, classifica_meta, secche=True, neutro=True)
+    f = formato(len(ordine))
+    attese = [(ordine[a - 1], ordine[b - 1]) for a, b in f.accoppiamenti_coppa]
+    return controlla_tabellone(turni, attese, f.coppa, ordine, secche=True, neutro=True)
 
 
 def controlla_playoff(gare_play_in, settima, ottava, turni, classifica_finale, f=None, avversari=None):

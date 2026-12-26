@@ -47,17 +47,11 @@ def soglia(d, numero, squadre):
     return max(1, prime_scelte(d).get(numero, len(d.turni) + 1) - squadre // MARGINE)
 
 
-def interesse(s, g):
-    """Quanto il club è interessato a un giovane, con la sua stima (come club.stima, senza toccare il caso)."""
-    anni = s.direttore.orizzonte if s.direttore is not None else 1
-    return g.proiezione(anni) + s.conoscenza.vista(g) + club.potenziale_atteso(s, g)
-
-
 def dello_staff(s, classe, posti, dal, gia=()):
     """LEG263: gli inviti che il capo osservatore aggiunge a quelli già scelti (gia: id), fino a 6: i più interessanti
     tra chi accetta e si conosce meno di 80."""
     vengono = [g for g in classe if posti[g.id] >= dal and g.id not in gia]
-    return cn.da_osservare(s.conoscenza, vengono, lambda g: interesse(s, g), max(0, INVITI - len(gia)))
+    return cn.da_osservare(s.conoscenza, vengono, lambda g: club.interesse(s, g), max(0, INVITI - len(gia)))
 
 
 def provino(s, g):

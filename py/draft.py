@@ -106,11 +106,11 @@ def bacino_oggi(giocatori, oggi, rnd):
 
 
 class Candidati:
-    """Giocatori ancora liberi, per posizione, ordinati per stima pubblica."""
+    """Giocatori ancora liberi, per posizione, ordinati per stima pubblica (o per un altro voto)."""
 
-    def __init__(self, giocatori):
+    def __init__(self, giocatori, voto=club.stima_pubblica):
         self.per_posizione = {p: sorted((g for g in giocatori if g.posizione == p),
-                                        key=lambda g: (-club.stima_pubblica(g), g.id)) for p in c.POSIZIONI}
+                                        key=lambda g: (-voto(g), g.id)) for p in c.POSIZIONI}
         self.presi = set()
 
     def migliori(self, ruolo, n=CANDIDATI_PER_POSIZIONE, esclusi=()):
@@ -230,14 +230,18 @@ def apri_iniziale(ordine, bacino):
     return Draft(turni=turni, candidati=Candidati(bacino), iniziale=True)
 
 
-def apri_annuale(giri_ordine, possessori, classe, in_piu=()):
+def turni_annuali(giri_ordine, possessori, in_piu=()):
     """LEG021: ogni scelta la usa il club che la possiede ({(origine, giro): numero}, da risolvi_scelte). in_piu: i club
     con una scelta in più in fondo al primo giro (LEG256)."""
     turni = [(giro, s.numero, possessori[(s.numero, giro)])
              for giro, ordine in enumerate(giri_ordine, start=1) for s in ordine if (s.numero, giro) in possessori]
     prime = sum(1 for t in turni if t[0] == 1)
     turni[prime:prime] = [(1, k, k) for k in in_piu]
-    return Draft(turni=turni, candidati=Candidati(classe))
+    return turni
+
+
+def apri_annuale(giri_ordine, possessori, classe, in_piu=()):
+    return Draft(turni=turni_annuali(giri_ordine, possessori, in_piu), candidati=Candidati(classe))
 
 
 def posti(d, s):

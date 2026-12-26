@@ -193,6 +193,14 @@ def valutazioni(stat):
     return {i: per_partita(x, "valutazione") for i, x in concorrenti(stat).items()} if stat is not None else {}
 
 
+def classifica_mvp(stat, giocatori, quota=QUOTA_PREMI):
+    """LEG120: chi concorre ai premi, dal voto più alto per l'MVP: valutazione media × (0,5 + quota di vittorie della
+    squadra). Con questa classifica si danno l'MVP e i quintetti, e durante la stagione la corsa all'MVP (LEG276)."""
+    voti = {i: per_partita(x, "valutazione") * (0.5 + percentuale(stat, x["squadra"]))
+            for i, x in concorrenti(stat, quota).items() if i in giocatori}
+    return sorted(voti, key=lambda i: (voti[i], i), reverse=True)
+
+
 def premi(stat, giocatori, matricole, prima=None, quota=QUOTA_PREMI):
     """LEG120: premi della regular season: {premio: id} (primo, secondo quintetto e quintetto difensivo: elenchi di id).
     Primo e secondo quintetto (DEC77) sono i posti 1-5 e 6-10 della classifica per l'MVP, di qualsiasi ruolo.
@@ -215,19 +223,18 @@ def premi(stat, giocatori, matricole, prima=None, quota=QUOTA_PREMI):
         return per36 + PESO_DIFESA_SQUADRA * (media_subiti - subiti[x["squadra"]])
 
     valutazione = lambda x: per_partita(x, "valutazione")   # noqa: E731
-    voti_mvp = {i: valutazione(x) * (0.5 + percentuale(stat, x["squadra"])) for i, x in ammessi.items()}
-    classifica_mvp = sorted(ammessi, key=lambda i: (voti_mvp[i], i), reverse=True)
+    corsa = classifica_mvp(stat, giocatori, quota)
     migliorati = [i for i in ammessi if i in prima and valutazione(ammessi[i]) > prima[i]]
     esito = {
-        "mvp": classifica_mvp[0],
+        "mvp": corsa[0],
         "marcatore": migliore(ammessi, lambda x: per_partita(x, "punti")),
         "difensore": migliore(ammessi, difesa),
         "matricola": migliore((i for i in ammessi if i in matricole), valutazione),
         "sesto_uomo": migliore((i for i, x in ammessi.items() if 2 * x["partenze"] < x["partite"]), valutazione),
         "migliorato": max(migliorati, key=lambda i: (valutazione(ammessi[i]) - prima[i], i)) if migliorati else None,
     }
-    esito["quintetto"] = classifica_mvp[:c.IN_CAMPO]
-    esito["quintetto_2"] = classifica_mvp[c.IN_CAMPO:2 * c.IN_CAMPO]
+    esito["quintetto"] = corsa[:c.IN_CAMPO]
+    esito["quintetto_2"] = corsa[c.IN_CAMPO:2 * c.IN_CAMPO]
     esito["quintetto_difensivo"] = [i for ruolo, n in QUINTETTO.items() for i in sorted(
         (i for i in ammessi if giocatori[i].ruolo == ruolo), key=lambda i: (difesa(ammessi[i]), i), reverse=True)[:n]]
     return esito
