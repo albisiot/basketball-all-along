@@ -184,6 +184,23 @@ body.si-gioca .cima { z-index: 41; pointer-events: none; }   /* sopra il velo de
   border-radius: calc(var(--raggio) - 1px) calc(var(--raggio) - 1px) 0 0;
   background: var(--banda); color: var(--sul-accento); overflow-wrap: anywhere;
 }
+/* DEC123: le carte a tendina, una sotto l'altra in un blocco solo: una riga con il dato principale, che si apre */
+.gruppo { margin-bottom: 14px; }
+.gruppo > h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--tenue); margin: 0 2px 6px; }
+.tendine { background: var(--carta); border: 1px solid var(--bordo); border-radius: var(--raggio); box-shadow: var(--ombra); overflow: hidden; }
+.carta.tendina { margin: 0; padding: 0; border: 0; border-bottom: 1px solid var(--bordo); border-radius: 0; box-shadow: none; }
+.carta.tendina:last-child { border-bottom: 0; }
+.tendina > summary { display: flex; align-items: center; gap: 10px; min-height: 46px; padding: 6px 14px; list-style: none; }
+.tendina > summary::-webkit-details-marker { display: none; }
+.tendina > summary h3 { flex: none; max-width: 62%; margin: 0; font-size: 15px; overflow-wrap: anywhere; }
+.tendina > summary .nota { flex: 1; min-width: 0; text-align: right; font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tendina > summary .nota:not([class*="t-"]) { color: var(--tenue); }
+.tendina > summary::after { content: ""; flex: none; width: 7px; height: 7px; margin: 0 3px 3px 0; border: solid var(--tenue); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.tendina[open] > summary { background: var(--carta2); }
+.tendina[open] > summary::after { margin: 4px 3px 0 0; transform: rotate(-135deg); }
+.tendina > summary:focus-visible { outline-offset: -3px; }
+.tendina > .dentro { padding: 12px 14px 14px; }
+.parti-scheda { clear: both; margin: 4px 0 14px; }
 .carta.avvertenza { border-color: var(--giallo); background: #fffaf0; }
 .voce { display: flex; align-items: center; gap: 10px; padding: 8px 0; min-width: 0; }
 .voce .corpo { flex: 1; min-width: 0; }
@@ -299,6 +316,57 @@ body.conferma-aperta { overflow: hidden; }
   background: var(--rosso); color: #fff; font-weight: 600; box-shadow: var(--ombra);
 }
 .avviso.ok { background: var(--verde); }
+/* DEC125: gli avvisi dei trofei: la striscia sotto alla testata e la schermata */
+.striscia {
+  position: fixed; left: 14px; right: 14px; z-index: 29; max-width: 520px; margin: 0 auto; display: flex; align-items: center;
+  background: var(--carta); border: 1px solid var(--bordo-forte); border-left: 4px solid var(--giallo); border-radius: var(--raggio);
+  box-shadow: 0 8px 26px rgba(11, 18, 32, 0.22); animation: scende 0.28s ease-out;
+}
+.striscia.mio { border-color: var(--accento); background: var(--accento-tenue); }
+.striscia button { border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.striscia button:first-child { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 10px 4px 10px 12px; text-align: left; }
+.striscia span { min-width: 0; }
+.striscia b, .striscia small { display: block; overflow-wrap: anywhere; }
+.striscia b { font-size: 14px; line-height: 1.25; }
+.striscia small { color: var(--tenue); font-size: 13px; }
+.striscia.mio small { color: var(--testo); }
+.striscia .coppa { flex: none; width: 26px; height: 26px; }
+.chiudi-striscia { flex: none; width: 44px; min-height: 44px; }
+.coppa { color: var(--giallo); }
+@keyframes scende { from { transform: translateY(-14px); opacity: 0; } to { transform: none; opacity: 1; } }
+.foglio-corpo:has(.trofei) { top: 0; max-height: none; border-radius: 0; padding-top: calc(18px + env(safe-area-inset-top)); }
+.trofeo { position: relative; overflow: hidden; text-align: center; padding-top: 28px; }
+.trofeo .coppa { width: 64px; height: 64px; }
+.trofeo h3 { margin: 6px 0 10px; font-size: 21px; }
+.fascia-trofeo { position: absolute; top: 0; left: 0; right: 0; height: 10px; }
+.vince { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 4px 0 10px; font-size: 19px; }
+.vince b { min-width: 0; overflow-wrap: anywhere; text-align: left; }
+.mvp-trofeo span:first-child { display: block; color: var(--tenue); font-size: 13px; font-weight: 600; }
+.mvp-trofeo small { display: block; }
+.mvp-trofeo .link { font-size: 17px; }
+.trofeo .intero { white-space: nowrap; }
+.trofeo .lista { text-align: left; }
+.trofeo.mio { border: 2px solid var(--giallo); }
+.coriandoli { position: absolute; inset: 0; pointer-events: none; }
+.coriandoli i { position: absolute; top: -12px; width: 7px; height: 12px; border-radius: 2px; background: var(--giallo); opacity: 0; animation: coriandolo 2.6s ease-in 1 both; }
+.coriandoli i:nth-child(3n) { background: var(--accento); }
+.coriandoli i:nth-child(3n + 1) { background: var(--pallone); }
+.coriandoli i:nth-child(1) { left: 6%; animation-delay: 0s; }
+.coriandoli i:nth-child(2) { left: 14%; animation-delay: 0.5s; }
+.coriandoli i:nth-child(3) { left: 21%; animation-delay: 0.2s; }
+.coriandoli i:nth-child(4) { left: 28%; animation-delay: 0.9s; }
+.coriandoli i:nth-child(5) { left: 35%; animation-delay: 0.1s; }
+.coriandoli i:nth-child(6) { left: 42%; animation-delay: 0.7s; }
+.coriandoli i:nth-child(7) { left: 49%; animation-delay: 0.35s; }
+.coriandoli i:nth-child(8) { left: 56%; animation-delay: 0.05s; }
+.coriandoli i:nth-child(9) { left: 63%; animation-delay: 0.8s; }
+.coriandoli i:nth-child(10) { left: 70%; animation-delay: 0.25s; }
+.coriandoli i:nth-child(11) { left: 77%; animation-delay: 0.6s; }
+.coriandoli i:nth-child(12) { left: 84%; animation-delay: 0.15s; }
+.coriandoli i:nth-child(13) { left: 90%; animation-delay: 0.95s; }
+.coriandoli i:nth-child(14) { left: 95%; animation-delay: 0.4s; }
+@media (prefers-reduced-motion: reduce) { .coriandoli { display: none; } .striscia { animation: none; } }
+@keyframes coriandolo { 0% { transform: none; opacity: 1; } 100% { transform: translateY(420px) rotate(520deg); opacity: 0; } }
 .aggiorna {
   position: fixed; top: calc(8px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); z-index: 46;
   display: flex; align-items: center; gap: 8px; white-space: nowrap;
@@ -348,6 +416,7 @@ button.voce {
 .fascia.f-C { background: #e5e9f0; color: #475467; border-color: #cbd3df; }
 .t-rossa { color: var(--rosso); }
 .t-verde { color: var(--verde); }
+.t-accento { color: var(--accento-testo); }
 .link {
   background: none; border: 0; padding: 0; font: inherit; color: var(--accento-testo); font-weight: 700;
   cursor: pointer; text-align: left;
@@ -364,8 +433,13 @@ button.voce {
 .bottoni + .campo { margin-top: 14px; }
 .importanza.centro { text-align: center; }
 .chip.attiva { background: var(--accento); border-color: var(--accento); color: var(--sul-accento); }
-.cerca { display: grid; grid-template-columns: 1fr auto; gap: 8px; margin: 10px 0 6px; }
-.cerca input, .cerca select, .due > select, .carta > select {
+.cerca { display: grid; gap: 8px; margin: 10px 0 6px; }
+.ordina { display: flex; align-items: center; gap: 8px; margin: 8px 0 6px; }
+.ordina label { flex: none; color: var(--tenue); font-size: 13px; font-weight: 600; }
+.ordina select { flex: 1; min-width: 0; }
+.ordina select + select { flex: none; width: 74px; }
+@media (max-width: 350px) { .ordina { flex-wrap: wrap; gap: 4px 8px; } .ordina label { width: 100%; } }
+.cerca input, .ordina select, .due > select, .carta > select {
   min-width: 0; font-size: 16px; padding: 9px 10px; border: 1px solid var(--bordo-forte); border-radius: var(--raggio-piccolo);
   background: var(--carta); width: 100%;
 }
@@ -433,9 +507,6 @@ button.risultato { cursor: pointer; border-color: var(--bordo-forte); }
 .forma { scroll-margin-top: 56px; border: 1px solid var(--bordo); border-radius: var(--raggio); padding: 10px; margin-top: 8px; }
 .carta h4 { margin: 12px 0 6px; }
 .forma h4 { margin: 0 0 4px; }
-.scelte-rosa { margin-top: 12px; }
-.scelte-rosa h4 { margin: 0 0 4px; }
-.scelte-rosa p { margin: 2px 0; }
 .pallina-estratta {
   display: flex; align-items: center; gap: 10px; padding: 10px; border-radius: var(--raggio); background: var(--carta);
   border: 1px solid var(--bordo); animation: entra 0.4s ease-out;

@@ -83,7 +83,12 @@ RAPPORTO_MINUTI = 15.0        # minuti a partita, oltre al 60% delle gare della 
 RAPPORTO_RUOLO = 5            # giocatori per ruolo che servono al confronto
 RAPPORTO_RUMORE = 0.25        # errore della lettura (in percentile) con analisi dei dati zero
 COMPETIZIONI = {"regular": sg.REGULAR, "final_eight": sg.FINAL_EIGHT, "play_in": sg.PLAY_IN, "playoff": sg.PLAYOFF}
-ORDINI = ("stima", "eta", "pubblico", "nome", "stipendio")
+ORDINI = ("stima", "potenziale", "eta", "pubblico", "nome", "stipendio")
+# DEC124, LEG273: gli elenchi si ordinano anche per le medie di questa stagione o della scorsa; prima chi ha giocato
+# abbastanza partite della sua squadra e, per il tiro da tre, ha tentato abbastanza
+STATISTICHE_ELENCHI = ("punti", "rimbalzi", "assist", "recuperi", "stoppate", "3p", "valutazione")
+QUOTA_ELENCHI = 0.3
+TENTATI_ELENCHI = 2.0         # tiri da tre a partita
 ORDINI_LEADER = ("media", "totale")   # DEC109
 TIPI_MOVIMENTO = ("draft", "firma", "rinnovo", "scambio", "espansione", "taglio", "rinuncia", "giovane", "promozione", "scadenza",
                   "ritiro")
@@ -859,13 +864,14 @@ def summer(car):
                           for n, i, _, _, descrizione, _ in t.infortuni if n == u.numero]}
 
 
-def summer_liberi(car, pos=None, testo=None, ordine="stima"):
+def summer_liberi(car, pos=None, testo=None, ordine="stima", stagione=None):
     """LEG198, LEG203: gli svincolati che accettano un invito, con i filtri degli elenchi; non chi l'utente ha tagliato
     (LEG268)."""
     adatti = [g for g in car.lega.liberi if sm.invitabile(g) and not cb.ha_tagliato(car.u, g)]
-    scelti = ordina(filtra(car, adatti, pos, None, testo), ordine)
-    return {"giocatori": [{**breve(car, g, s=s), "partecipazioni": g.summer} for g, s in scelti[:RIGHE]],
-            "totale": len(scelti)}
+    scelti = filtra(car, adatti, pos, None, testo)
+    aggiunte, testa = in_ordine(car, scelti, ordine, stagione)
+    return {"giocatori": [{**breve(car, g, s=s), **aggiunte(g, s), "partecipazioni": g.summer} for g, s in scelti[:RIGHE]],
+            "totale": len(scelti), **testa}
 
 
 # ---------------------------------------------------------------- formazione e intesa
@@ -1341,18 +1347,24 @@ def costo_taglio(u, g):
     return {"subito": round(sum(pesi[:1]), 2), "totale": round(sum(pesi), 2), "stagioni": len(pesi),
             "pieno": u.limiti.tagli_pieni}
 
-def rosa(car, club=None):
+def rosa(car, club=None, ordine=None, stagione=None):
     """Rosa di un club (dell'utente se manca): tecnico, staff, formazione prevista per ogni livello di importanza
-    della partita (DEC74), conteggi per ruolo, giocatori e
-    scelte dei prossimi 7 draft (per gli scambi, DEC57), il progetto del club del computer (LEG182); in regular season anche vinte e perse e il posto in
-    classifica."""
+    della partita (DEC74), conteggi per ruolo, giocatori (per posizione o, con ordine e stagione, come negli elenchi:
+    DEC124; per stipendio dal più alto) e scelte dei prossimi 7 draft (per gli scambi, DEC57), il progetto del club del
+    computer (LEG182); in regular season anche vinte e perse e il posto in classifica."""
     L = car.lega
     s = L.per_numero[numero(club, "Club")] if club is not None else car.u
     stat = statistiche(car)
-    ordine = {p: i for i, p in enumerate(c.POSIZIONI)}
-    giocatori = sorted((breve(car, g, stat) for g in s.rosa), key=lambda d: (ordine[d["pos"]], -d["stima"], d["id"]))
+    posti = {p: i for i, p in enumerate(c.POSIZIONI)}
+    testa = {}
+    if ordine:
+        scelti = [(g, stima(car, g)) for g in s.rosa]
+        aggiunte, testa = in_ordine(car, scelti, ordine, stagione, {g.id: -(g.contratto.stipendio if g.contratto else 0) for g in s.rosa})
+        giocatori = [{**breve(car, g, stat, x), **aggiunte(g, x)} for g, x in scelti]
+    else:
+        giocatori = sorted((breve(car, g, stat) for g in s.rosa), key=lambda d: (posti[d["pos"]], -d["stima"], d["id"]))
     st = L.stagione
-    esito = {"club": car.club(s), "utente": s.numero == car.numero, "tecnico": tecnico_breve(s.tecnico),
+    esito = {**testa, "club": car.club(s), "utente": s.numero == car.numero, "tecnico": tecnico_breve(s.tecnico),
              "staff": {r: persona(p) for r, p in s.staff.items()}, "monte": round(s.monte(), 2), "tetto": tetto(L),
              "ruoli": {r: s.conta(r) for r in c.RUOLI}, "minimi": dict(c.MINIMI), "massimi": dict(c.MASSIMI),
              "rosa_minima": c.ROSA_MINIMA, "rosa_massima": s.posti,
@@ -2454,6 +2466,14 @@ def giocatore_premio(car, gid, numero_club=None):
     return {"id": gid, "nome": g.nome, "numero": numero_club, "club": car.nome(numero_club)}
 
 
+def mvp_competizione(car, competizione, numero):
+    """DEC125: il migliore del club che ha vinto una competizione, con le sue cifre lì: lo stesso che a fine stagione
+    ne sarà l'MVP."""
+    stat = statistiche(car, competizione)
+    gid = sts.mvp_squadra(stat, numero) if stat is not None else None
+    return {**giocatore_premio(car, gid, numero), "cifre": sts.cifre_premio(stat.giocatori[gid])} if gid else None
+
+
 def cifra_notizia(k, voce):
     """Nella notizia dei premi: i punti del miglior marcatore e la crescita del più migliorato."""
     x = voce.get("cifre") or {}
@@ -2730,10 +2750,85 @@ def filtra(car, fonte, pos=None, ruolo=None, testo=None, eta_max=None, stima_min
     return esito
 
 
-def ordina(righe, ordine, prezzo=None):
-    if ordine not in ORDINI:
+def stagioni_elenchi(car):
+    """DEC124: le stagioni con le statistiche che gli elenchi possono usare, dalla più recente: quella di oggi, se si è
+    già giocato, e quella prima."""
+    st = car.lega.stagione
+    if st is None:
+        return []
+    stat, prima = statistiche(car), st.numero - 1
+    return ([st.numero] if stat is not None and stat.giocatori else []) \
+        + ([prima] if any(r[0] == prima for righe in car.carriere.values() for r in righe) else [])
+
+
+def medie_elenco(car, righe, voce, stagione):
+    """LEG273: per ogni giocatore di righe che in quella stagione ha giocato: la sua media (o la percentuale da tre, con
+    i tentati a partita), le partite e se bastano. Con le partite che servono per tutti."""
+    st = car.lega.stagione
+    if stagione == st.numero:
+        stat = statistiche(car)
+        somme = {g.id: stat.giocatori[g.id] for g, _ in righe if g.id in stat.giocatori}
+        gare = {gid: stat.squadre[x["squadra"]]["giocate"] for gid, x in somme.items()}
+        massimo = max((s["giocate"] for s in stat.squadre.values()), default=0)
+    else:
+        massimo = max((r[2][0] for passate in car.carriere.values() for r in passate if r[0] == stagione and r[2]), default=0)
+        somme = {g.id: dict(zip(VOCI_CARRIERA, r[2])) for g, _ in righe for r in car.carriere.get(g.id, ())
+                 if r[0] == stagione and r[2]}
+        gare = dict.fromkeys(somme, massimo)
+    esito = {}
+    for gid, x in somme.items():
+        if not x["partite"]:
+            continue
+        basta = x["partite"] >= QUOTA_ELENCHI * gare[gid]
+        if voce == "3p":
+            if not x["t3t"]:
+                continue
+            tentati = per_partita(x, ("t3t",))
+            esito[gid] = {"valore": round(100.0 * x["t3f"] / x["t3t"], 1), "partite": x["partite"], "tentati": tentati,
+                          "basta": basta and tentati >= TENTATI_ELENCHI}
+        else:
+            esito[gid] = {"valore": per_partita(x, VOCI_LEADER[voce]), "partite": x["partite"], "basta": basta}
+    return esito, math.ceil(QUOTA_ELENCHI * massimo - 1e-9)
+
+
+def in_ordine(car, scelti, ordine, stagione=None, prezzi=None):
+    """DEC124: mette in ordine un elenco e dice che cosa aggiungere a ogni riga (la voce per cui è in ordine) e
+    all'elenco (la stagione e le partite che servono). Senza stagioni giocate le statistiche non ci sono e resta
+    l'ordine per stima; una stagione che non c'è vale come la più recente."""
+    if ordine in STATISTICHE_ELENCHI:
+        stagioni = stagioni_elenchi(car)
+        scelta = numero(stagione, "Stagione") if stagione not in (None, "") else None
+        scelta = scelta if scelta in stagioni else next(iter(stagioni), None)
+        medie, minimo = medie_elenco(car, scelti, ordine, scelta) if scelta is not None else ({}, 0)
+        ordina(scelti, ordine, medie=medie)
+        return lambda g, s: {"voce": medie.get(g.id)}, {"ordine": ordine, "stagione": scelta, "minimo": minimo}
+    ordina(scelti, ordine, prezzi)
+    if ordine == "potenziale":
+        return (lambda g, s: {"potenziale": p} if (p := potenziale(car, g, s[0] - g.valore)) else {}), {"ordine": ordine}
+    return (lambda g, s: {}), {"ordine": ordine}
+
+
+def per_potenziale(g, s):
+    """Prima chi può ancora crescere, dal massimo più alto come lo vede l'utente (LEG028); poi gli altri, per stima."""
+    if not g.potenziale_aperto:
+        return (1, 0, 0, -s[0], g.id)
+    errore = s[0] - g.valore
+    return (0, -round(g.potenziale[1] + errore), -round(g.potenziale[0] + errore), -s[0], g.id)
+
+
+def per_media(x, g, s):
+    """Prima chi ha giocato abbastanza, dalla media più alta, poi chi ha giocato poco, poi chi non ha giocato (LEG273)."""
+    return (2, 0.0, -s[0], g.id) if x is None else (0 if x["basta"] else 1, -x["valore"], -s[0], g.id)
+
+
+def ordina(righe, ordine, prezzo=None, medie=None):
+    if ordine not in ORDINI + STATISTICHE_ELENCHI:
         raise ValueError(f"Ordine sconosciuto: {ordine}")
+    if ordine in STATISTICHE_ELENCHI:
+        righe.sort(key=lambda x: per_media((medie or {}).get(x[0].id), *x))
+        return righe
     chiavi = {"stima": lambda x: (-x[1][0], x[0].id), "eta": lambda x: (x[0].eta, -x[1][0], x[0].id),
+              "potenziale": lambda x: per_potenziale(*x),
               "pubblico": lambda x: (-cn.chiave_pubblica(x[0]), x[0].id),
               "nome": lambda x: (semplice(x[0].nome), x[0].id),
               "stipendio": lambda x: ((prezzo or {}).get(x[0].id, 0.0), -x[1][0], x[0].id)}
@@ -2741,9 +2836,10 @@ def ordina(righe, ordine, prezzo=None):
     return righe
 
 
-def elenco(car, pos=None, ruolo=None, testo=None, ordine="stima"):
+def elenco(car, pos=None, ruolo=None, testo=None, ordine="stima", stagione=None):
     """Candidati del draft (prima del draft iniziale, il bacino) o svincolati, con la stima dell'utente; sul mercato
-    degli svincolati anche richiesta, durata e offerta (LEG097)."""
+    degli svincolati anche richiesta, durata e offerta (LEG097). stagione: quella delle statistiche, se l'ordine è
+    una di quelle (DEC124)."""
     L, u = car.lega, car.u
     d = draft_in_corso(car)
     if car.fase in FASI_DRAFT or car.fase in FASI_INIZIALI:
@@ -2758,13 +2854,13 @@ def elenco(car, pos=None, ruolo=None, testo=None, ordine="stima"):
     # le richieste di tutti servono solo per metterli in ordine di stipendio: se no bastano quelle di chi si vede
     prezzi = {g.id: richiesta_offerta(car, g, s[0]) for g, s in scelti} \
         if tipo == "svincolati" and ordine == "stipendio" else {}
-    ordina(scelti, ordine, prezzi)
+    aggiunte, testa = in_ordine(car, scelti, ordine, stagione, prezzi)
     turno = d is not None and not d.finito and car.tocca_utente(d)
     indice = indice_simili(car) if tipo == "draft" else None
     interesse = sg.mercato(L).interesse if car.fase == "svincolati" else {}
     righe = []
     for g, s in scelti[:RIGHE]:
-        r = breve(car, g, s=s)
+        r = {**breve(car, g, s=s), **aggiunte(g, s)}
         if tipo == "draft":
             r.update(prospetto(car, g, s, indice))
         if tipo == "svincolati":
@@ -2777,11 +2873,11 @@ def elenco(car, pos=None, ruolo=None, testo=None, ordine="stima"):
         if turno:
             r["ammesso"] = draft.perche_no(d, u, g) is None
         righe.append(r)
-    return {"tipo": tipo, "giocatori": righe, "totale": len(scelti)}
+    return {"tipo": tipo, "giocatori": righe, "totale": len(scelti), **testa}
 
 
 def mercato_cerca(car, ruolo=None, pos=None, eta_max=None, stima_min=None, club=None, prezzo_max=None, testo=None,
-                  ordine="stima"):
+                  ordine="stima", stagione=None):
     """Cerca nella lega: i giocatori degli altri club (club = numero) e gli svincolati (club = 0), o tutti (club
     vuoto). Il prezzo è lo stipendio, per gli svincolati la richiesta stimata (LEG097; in stagione con i rifiuti,
     LEG160)."""
@@ -2799,16 +2895,16 @@ def mercato_cerca(car, ruolo=None, pos=None, eta_max=None, stima_min=None, club=
     if prezzo_max not in (None, ""):
         limite = numero_scritto(prezzo_max, "Prezzo massimo non valido")
         scelti = [x for x in scelti if prezzi[x[0].id] <= limite + 1e-9]
-    ordina(scelti, ordine, prezzi)
+    aggiunte, testa = in_ordine(car, scelti, ordine, stagione, prezzi)
     finestra = L.stagione is not None and L.stagione.finestra is not None and L.stagione.finestra.aperta
     righe = []
     for g, s in scelti[:RIGHE]:
-        r = breve(car, g, s=s)
+        r = {**breve(car, g, s=s), **aggiunte(g, s)}
         r["prezzo"] = prezzi[g.id] if prezzi else prezzo(g, s)
         if g.squadra is None and car.fase == "svincolati":
             r["interesse"] = sg.mercato(L).interesse.get(g.id)   # LEG207
         righe.append(r)
-    return {"giocatori": righe, "totale": len(scelti), "finestra": finestra}
+    return {"giocatori": righe, "totale": len(scelti), "finestra": finestra, **testa}
 
 
 def nome_draft(car, anno):
@@ -3141,11 +3237,11 @@ def tabellone_draft(car, indice=None):
     return esito
 
 
-def prossima_classe(car):
+def prossima_classe(car, ordine="stima"):
     """La classe del prossimo draft annuale (visibile tutto l'anno), con le stime dell'utente."""
     st = car.lega.stagione
     fonte = [g for g in (st.classe if st is not None else []) if g.squadra is None]
-    scelti = ordina(filtra(car, fonte), "stima")
+    scelti = ordina(filtra(car, fonte), ordine)
     indice = indice_simili(car)
     return {"stagione": st.numero if st is not None else None,
             "giocatori": [{**breve(car, g, s=s), **prospetto(car, g, s, indice)} for g, s in scelti[:RIGHE]],

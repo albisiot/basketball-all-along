@@ -179,6 +179,7 @@ class Carriera:
         self.colori = colori              # numero → [primo colore, secondo colore]
         self.fase = "tecnico_iniziale"
         self.notizie = []                 # {s: stagione, t: testo, k: tipo}; tipo «utente» per le proprie
+        self.trofei = []                  # DEC125: quelli assegnati dall'ultima azione, per gli avvisi: non si salvano
         self.cambio_meta = None           # stagione in cui l'utente ha già cambiato tecnico a metà stagione
         self.riepilogo = None             # della stagione appena finita
         self.storia = []                  # una voce per stagione: campione, Final Eight, premi
@@ -272,6 +273,12 @@ class Carriera:
     def notizia(self, testo, tipo="lega"):
         self.notizie.append({"s": self.stagione, "t": testo, "k": tipo})
         del self.notizie[:-NOTIZIE_TENUTE]
+
+    def trofeo(self, tipo, club=None, **altro):
+        """DEC125: un premio appena assegnato, per l'avviso della pagina: quale, a quale club (del premiato, o che ha
+        vinto) e se è dell'utente."""
+        self.trofei.append({"tipo": tipo, "stagione": self.stagione, "club": vs.club(self, club),
+                            "mio": club == self.numero, **altro})
 
     @property
     def formato(self):
@@ -643,6 +650,8 @@ class Carriera:
         L, t = self.lega, self.lega.stagione.summer
         nome = lambda i: L.giocatori[i].nome
         if t.campione is not None:
+            self.trofeo("summer", t.campione, premiato=vs.giocatore_premio(self, t.mvp, next(
+                (n for n, ids in t.convocati.items() if t.mvp in ids), None)) if t.mvp else None)
             self.notizia(f"Summer League: vince {self.nome(t.campione)}"
                          + (f", MVP {nome(t.mvp)}" if t.mvp else "") + ".", "lega")
         for n, i, _, _, descrizione, durata in t.infortuni:
@@ -1004,6 +1013,7 @@ class Carriera:
             mio = v["club"] == self.numero
             quando = vs.periodo_premio(tipo, v, len(st.calendario))
             nome = self.lega.giocatori[v["id"]].nome
+            self.trofeo(tipo, v["club"], quando=quando, premiato={**vs.giocatore_premio(self, v["id"], v["club"]), "cifre": v["cifre"]})
             if tipo == asg.MESE:
                 self.notizia(f"Giocatore del mese ({quando}): {nome} ({self.nome(v['club'])}).",
                              "utente" if mio else "lega")
@@ -1017,6 +1027,8 @@ class Carriera:
             return
         if d["gara"] is None:
             capitani = " e ".join(f"{x['nome']} ({x['club']['nome']})" for x in d["capitani"])
+            self.trofeo("convocati", self.numero if d["miei"] else None, miei=[{"id": x["id"], "nome": x["nome"]} for x in d["miei"]],
+                        capitani=[{"id": x["id"], "nome": x["nome"], "club": x["club"]["nome"]} for x in d["capitani"]])
             self.notizia(f"All-Star Game, i convocati: in testa ai voti {capitani}.", "lega")
             if d["miei"]:
                 self.notizia("All-Star Game: " + (f"{len(d['miei'])} convocati tuoi: " if len(d["miei"]) > 1
@@ -1026,6 +1038,8 @@ class Carriera:
         g = d["gara"]
         prima, seconda = (0, 1) if g["punti"][0] > g["punti"][1] else (1, 0)
         nomi = (g["casa"]["nome"], g["ospite"]["nome"])
+        self.trofeo("all_star", d["mvp"]["numero"], squadre=list(nomi), punti=g["punti"], premiato=d["mvp"],
+                    miei=[{"id": x["id"], "nome": x["nome"]} for x in d["miei"]])
         self.notizia(f"All-Star Game: {nomi[prima]} batte {nomi[seconda]} {g['punti'][prima]}-{g['punti'][seconda]}. "
                      f"MVP {d['mvp']['nome']} ({d['mvp']['club']}).",
                      "utente" if d["mvp"]["numero"] == self.numero else "lega")
@@ -1074,6 +1088,7 @@ class Carriera:
             self.notizia(f"{self.nome(t.vincente)} vince la {coppa}" + (
                 f" e riceve {premio.format(ct.in_crediti(sg.PREMIO_CREDITI * L.regole.cassa.livello))}" if premio else "") + ".",
                 "utente" if premio and t.vincente == self.numero else "lega")
+            self.trofeo("coppa", t.vincente, nome=coppa, premiato=vs.mvp_competizione(self, sg.FINAL_EIGHT, t.vincente))
             self.meta_stagione()
 
     def meta_stagione(self):
@@ -1227,6 +1242,10 @@ class Carriera:
         premi = vs.premi_stagione(self)
         self.archivia_stagione()
         self.notizia_conti()
+        self.trofeo("titolo", st.campione, premiato=premi.get("mvp_finali"))
+        della_stagione = {k: v for k, v in premi.items() if k in st.premi and k not in ("mvp_finali", "mvp_final_eight")}
+        if della_stagione.get("mvp"):
+            self.trofeo("premi", della_stagione["mvp"]["numero"], premi=della_stagione)
         if premi:
             self.notizia("Premi della stagione: " + "; ".join(
                 f"{vs.nome_premio(k, self.formato)} {v['nome']} ({v['club']}{vs.cifra_notizia(k, v)})"
@@ -1815,7 +1834,7 @@ class Carriera:
                                                            self.formato.quanti),
             "club": self.club(u), "club_lega": [self.club(s) for s in L.squadre],
             "fiducia": 0 if self.fase == "esonerato" else round(u.direttore.fiducia),   # lì c'è già il dirigente dopo
-            "obiettivo": list(u.direttore.obiettivo),
+            "obiettivo": list(u.direttore.obiettivo), "stagioni_elenchi": vs.stagioni_elenchi(self),   # DEC124
             "tetto": round(L.contesto.tetto, 2) if L.contesto.tetto != float("inf") else None,
             "soglia_tassa": (round(ct.soglia_tassa(modo, L.contesto.tetto), 2)
                              if ct.soglia_tassa(modo, L.contesto.tetto) != float("inf") else None),
@@ -2036,7 +2055,10 @@ class Carriera:
         conti = (len(st.infortuni), len(st.squalifiche)) if st is not None else (0, 0)
         posto = self.u.posto_infortunio
         numero, rivali, ex = self.numero, self.livelli_rivali(), len(st.ex_in_campo) if st is not None else 0
+        self.trofei = []
         extra = metodo(**argomenti) or {}
+        if self.trofei:
+            extra = {**extra, "trofei": self.trofei}
         if self.numero == numero and self.u.limiti.infortuni and self.u.posto_infortunio and not posto:   # LEG254
             self.notizia(f"Un infortunio lungo: fino a fine stagione puoi avere {self.u.posti} giocatori in rosa.", "utente")
         nuovi = self.registra_movimenti(prima, fase, stagione)
@@ -2188,11 +2210,13 @@ class Carriera:
     def __getstate__(self):
         stato = dict(self.__dict__)
         stato.pop("fondo", None)
+        stato.pop("trofei", None)
         stato["lega"] = dataclasses.replace(self.lega, dati=None)
         return stato
 
     def __setstate__(self, stato):
         self.__dict__.update(stato)
+        self.trofei = []
         if SESSIONE.dati is None:
             raise ValueError("Dati del gioco non caricati")
         # salvataggi di prima dei giocatori inventati (DEC37): Regole è congelata, il campo si aggiunge nel __dict__
@@ -2382,7 +2406,8 @@ def opzioni():
                        "ruoli_staff": dict(sf.NOMI_RUOLI),
                        "competenze_staff": dict(sf.NOMI_COMPETENZE), "anni": list(sg.DURATE_UTENTE),
                        "anni_predefiniti": ct.DURATA_PROPOSTA, "variazioni": list(ct.VARIAZIONI), "gioca": list(GIOCA),
-                       "gioca_playoff": list(GIOCA_PLAYOFF), "ordini": list(vs.ORDINI), "premi": dict(vs.NOMI_PREMI),
+                       "gioca_playoff": list(GIOCA_PLAYOFF), "ordini": list(vs.ORDINI),
+                       "statistiche_elenchi": list(vs.STATISTICHE_ELENCHI), "premi": dict(vs.NOMI_PREMI),
                        "fasi_anticipato": list(FASI_ANTICIPATO), "leader": list(vs.VOCI_CLASSIFICHE),
                        "conferenze": {k: [v[0], v[1]] for k, v in sp.TONI.items()},
                        "competizioni": list(vs.COMPETIZIONI)}}
