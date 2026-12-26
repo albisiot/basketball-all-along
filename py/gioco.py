@@ -1655,6 +1655,62 @@ class Carriera:
         return {"offerte_scambio": {"dai": [x.id for x in pacchetto], "offerte": offerte, "interessati": len(trovate),
                                     "club": len(L.squadre) - 1}}
 
+    def chiedi_prezzo(self, club, ricevi=()):
+        """LEG278 (DEC129): «Che cosa volete per lui?». L'utente sceglie giocatori e scelte di un club («ricevi») e il club
+        risponde con al massimo sc.PREZZI richieste diverse, che accetterebbe con proponi_scambio, o dice perché non ne
+        ha. Non conta come proposta né come rifiuto. Ogni richiesta ha gli id delle due parti, quello che il club ci mette
+        in più per far quadrare gli stipendi e quello che cambia per l'utente (come anteprima_scambio)."""
+        self.finestra()
+        L, u = self.lega, self.u
+        numero = vs.numero(club, "Club")
+        s = L.per_numero[numero]
+        chiesti, crediti = self.elementi(ricevi)
+        trovate, motivo = sg.chiedi_prezzo(L, u, numero, chiesti, crediti)
+        q, impegni = sg.quadro_lettura(L), vs.impegni_scelte(self)
+        pacchetto = sg.elementi(L, s, chiesti, crediti)
+        dentro = {x.id for x in pacchetto}
+        richieste = []
+        for dai, da, _, _ in trovate:
+            effetti = vs.effetti_scambio(self, s, sg.elementi(L, u, *self.elementi(dai)),
+                                         sg.elementi(L, s, *self.elementi(da)), q, impegni)
+            richieste.append({**effetti, "ids": [dai, da], "in_piu": [i for i in da if i not in dentro]})
+        return {"prezzo_scambio": {"club": self.club(s), "motivo": motivo, "richieste": richieste,
+                                   "chiesti": [vs.elemento(self, x, q, impegni) for x in pacchetto]}}
+
+    def mosse(self, mosse):
+        """Le mosse di uno scambio a più squadre dalla pagina, [{id, da, a}]: (id, o crediti come numero, da, a)."""
+        esito = []
+        for m in mosse or ():
+            try:
+                i, da, a = m["id"], int(m["da"]), int(m["a"])
+            except (KeyError, TypeError, ValueError):
+                raise ValueError("Mossa non valida") from None
+            altri, crediti = self.elementi([i])
+            if altri or crediti > 0:
+                esito.append((altri[0] if altri else float(crediti), da, a))
+        return esito
+
+    def proponi_scambio_multiplo(self, club=(), mosse=()):
+        """LEG280 (DEC130): uno scambio a 3 o 4 squadre. club: gli altri 2 o 3; mosse: [{id, da, a}] con i numeri dei club
+        (i crediti come CR<importo>). Si fa se dicono tutti sì. La risposta ha che cosa dice ogni club e, dopo un no, le
+        mosse a cui direbbero tutti sì, se ci sono, con quello che cambia: «in_piu» e «in_meno»."""
+        self.finestra()
+        club, mosse = [vs.numero(n, "Club") for n in club], self.mosse(mosse)
+        L, u = self.lega, self.u
+        fatto, risposte, rilancio = sg.proponi_a_piu(L, u, club, mosse)
+        if fatto:
+            nomi = [self.nome(n) for n in club]
+            self.notizia(f"Scambio a {len(club) + 1} squadre fatto con {', '.join(nomi[:-1])} e {nomi[-1]}.", "utente")
+        nuovo = None
+        if rilancio is not None:
+            prima = {(f"CR{x:g}" if isinstance(x, float) else x, da, a) for x, da, a in mosse}
+            nuovo = {"mosse": [{"id": i, "da": da, "a": a} for i, da, a in rilancio],
+                     **{k: [vs.elemento_mosso(self, m) for m in elenco] for k, elenco in (
+                         ("in_piu", [m for m in rilancio if m not in prima]),
+                         ("in_meno", sorted(prima - set(rilancio))))}}
+        return {"risposta_multipla": {"accettato": fatto, "rilancio": nuovo, "risposte": [
+            {"club": self.club(L.per_numero[n]), "accetta": si, "motivo": motivo} for n, si, motivo in risposte]}}
+
     def accetta_controproposta(self, club):
         self.finestra()
         sg.accetta_controproposta(self.lega, self.u, int(club))
@@ -2520,7 +2576,7 @@ AZIONI = {
     "scegli_rotazione", "togli_rotazione", "scegli_schemi", "studia_schema", "scegli_gerarchie", "piano_avversario",
     "scegli_situazioni", "discorso", "prometti", "conferenza", "rispondi", "scegli_intensita", "assegna_piano",
     "togli_piano", "piani_automatici", "continua", "nuovo_club",
-    "rinnova", "conferma_rinnovi", "taglia", "rinnova_anticipato", "proponi_scambio", "cerca_offerte",
+    "rinnova", "conferma_rinnovi", "taglia", "rinnova_anticipato", "proponi_scambio", "cerca_offerte", "chiedi_prezzo", "proponi_scambio_multiplo",
     "accetta_controproposta", "rifiuta_controproposta", "accetta_proposta", "rifiuta_proposta", "chiudi_scambi", "offri",
     "ritira_offerta", "giornata_mercato", "chiudi_mercato", "firma_minimo", "completa_minimi", "inizia_stagione", "ritira_maglia",
 }

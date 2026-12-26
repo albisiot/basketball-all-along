@@ -3151,6 +3151,37 @@ def effetti_scambio(car, s, cede_u, cede_s, q=None, impegni=None):
             "forza": [forza(u.rosa), forza(dopo)]}
 
 
+def elemento_mosso(car, mossa, q=None, impegni=None):
+    """Un elemento di uno scambio a più squadre, dal suo id, con chi lo dà e chi lo riceve: {…elemento, da, a}."""
+    i, da, a = mossa
+    altri, crediti = car.elementi([i])
+    x = sg.elementi(car.lega, car.lega.per_numero[da], altri, crediti)[0]
+    return {**elemento(car, x, q, impegni), "da": da, "a": a}
+
+
+def anteprima_scambio_multiplo(car, club=(), mosse=()):
+    """LEG279 (DEC130): cosa succede con uno scambio a 3 o 4 squadre, prima di proporlo: ostacoli, per ogni club (l'utente
+    per primo) che cosa riceve, stipendi ceduti e ricevuti, monte, giocatori in rosa, crediti che può dare e no già detti;
+    e quello che cambia per l'utente, come in anteprima_scambio."""
+    L, u = car.lega, car.u
+    f = sg.finestra_aperta(L)
+    squadre, m = sg.tavolo(L, u, [numero(n, "Club") for n in club], car.mosse(mosse))
+    q, impegni = sg.quadro_lettura(L), impegni_scelte(car)
+    problemi = sc.ostacoli_tra(q, squadre, m)
+    parti = []
+    for s in squadre:
+        cede, riceve = sc.parte(s, m)
+        monte, ceduti, ricevuti = s.monte(), sc.stipendi(cede), sc.stipendi(riceve)
+        parti.append({"club": car.club(s), "dai": len(cede),
+                      "ricevi": [{**elemento(car, x, q, impegni), "da": da.numero} for x, da, a in m if a is s],
+                      "stipendi": [round(ceduti, 2), round(ricevuti, 2)],
+                      "monte": [round(monte, 2), round(monte - ceduti + ricevuti, 2)],
+                      "rosa": [len(s.rosa), len(s.rosa) - len(sc.giocatori(cede)) + len(sc.giocatori(riceve))],
+                      "crediti_massimi": sc.crediti_massimi(s), "rifiuti": f.rifiuti.get(s.numero, 0)})
+    return {"ammesso": not problemi, "problemi": problemi, "parti": parti, "rialzo": sc.RIALZO, "tetto": tetto(L),
+            "effetti": effetti_scambio(car, u, *sc.parte(u, m), q, impegni)}
+
+
 def movimenti(car, club=None, stagione=None, tipo=None):
     """I movimenti della lega, dal più recente: draft, firme, rinnovi, scambi, espansioni, tagli, scadenze e ritiri."""
     club = numero(club, "Club") if club not in (None, "") else None
@@ -3678,7 +3709,8 @@ LETTURE = {
     "riunioni": riunioni, "colloqui": colloqui, "espansione": espansione, "provini": provini, "provini_liberi": provini_liberi,
     "rosa": rosa, "scheda": scheda, "tecnico": tecnico, "classifica": classifica, "calendario": calendario,
     "final_eight": final_eight, "playoff": playoff, "partita": partita, "serie": serie, "leader": leader,
-    "premi": premi, "elenco": elenco, "anteprima_scambio": anteprima_scambio, "storia": storia, "notizie": notizie,
+    "premi": premi, "elenco": elenco, "anteprima_scambio": anteprima_scambio,
+    "anteprima_scambio_multiplo": anteprima_scambio_multiplo, "storia": storia, "notizie": notizie,
     "tabellone_draft": tabellone_draft, "prossima_classe": prossima_classe, "lotteria": lotteria, "osservati": osservati,
     "mercato_cerca": mercato_cerca, "movimenti": movimenti, "contratti": contratti, "stipendi": stipendi,
     "bilancio": bilancio,

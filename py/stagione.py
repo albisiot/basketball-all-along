@@ -1616,6 +1616,43 @@ def cerca_offerte(lega, u, ids, crediti_dati=0.0, nome=None):
     return [(s.numero, [x.id for x in cede], mio, pub) for s, cede, mio, pub in esito]
 
 
+def chiedi_prezzo(lega, u, numero, ids, crediti_chiesti=0.0, nome=None):
+    """LEG278 (DEC129): che cosa il club «numero» vorrebbe dall'utente u per un suo pacchetto (id di giocatori e scelte,
+    più crediti). Come la ricerca di offerte non conta come proposta né come rifiuto e non sposta il caso della lega.
+    Restituisce ([(id che l'utente cede, id che il club cede, guadagno del club, guadagno dell'utente secondo la stima
+    pubblica)], motivo se il club non chiede niente)."""
+    f = finestra_aperta(lega)
+    st, s = lega.stagione, lega.per_numero[numero]
+    q = dataclasses.replace(quadro_di(lega), rnd=random.Random(f"{lega.seme}|prezzo|{numero}|{st.numero}|{st.giornata}"))
+    trovate, motivo = sc.prezzi(q, u, s, elementi(lega, s, ids, crediti_chiesti), f, nome)
+    return [([x.id for x in cede], [x.id for x in da], mio, pub) for cede, da, mio, pub in trovate], motivo
+
+
+def tavolo(lega, u, numeri, mosse):
+    """LEG279: uno scambio a 3 o 4 squadre dell'utente u come oggetti del motore: ([u, gli altri club], [(elemento, chi lo
+    dà, chi lo riceve)]). numeri: gli altri club; mosse: (id, o crediti come numero, numero di chi dà, di chi riceve)."""
+    if any(n not in lega.per_numero for n in numeri):
+        raise ValueError("Club non valido")
+    squadre = [u] + [lega.per_numero[n] for n in numeri]
+    dentro = {s.numero: s for s in squadre}
+    if any(n not in dentro for _, da, a in mosse for n in (da, a)):
+        raise ValueError("Una delle squadre non è nello scambio")
+    return squadre, [(sc.Crediti(x) if isinstance(x, float) else elementi(lega, dentro[da], [x])[0], dentro[da], dentro[a])
+                     for x, da, a in mosse]
+
+
+def proponi_a_piu(lega, u, numeri, mosse):
+    """LEG280: proposta dell'utente u a 2 o 3 club insieme (come tavolo). Restituisce (fatto, [(numero del club, dice sì,
+    motivo)], mosse a cui direbbero tutti sì, con gli id, o None)."""
+    f = finestra_aperta(lega)
+    squadre, mosse = tavolo(lega, u, numeri, mosse)
+    fatto, risposte, rilancio = sc.proponi_tra(quadro_di(lega), u, squadre[1:], mosse, f)
+    if fatto:
+        dopo_scambio_utente(lega)
+    return (fatto, [(s.numero, si, motivo) for s, si, motivo in risposte],
+            None if rilancio is None else [(x.id, da.numero, a.numero) for x, da, a in rilancio])
+
+
 def accetta_controproposta(lega, u, numero):
     """L'utente accetta la controproposta aperta del club «numero»."""
     f = finestra_aperta(lega)

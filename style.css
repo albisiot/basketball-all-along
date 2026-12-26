@@ -697,6 +697,23 @@ button.voce[disabled] { opacity: 0.5; cursor: default; }
   display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--bordo-forte); border-radius: 999px;
   padding: 4px 10px; background: var(--accento-tenue); color: var(--testo); font-weight: 700; font-size: 13px; cursor: pointer;
 }
+/* DEC130: lo scambio a 3 o 4 squadre */
+.club-tavolo { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 0 10px; }
+.club-tavolo .campo { margin-bottom: 4px; }
+#tavolo > .link, .campo > .link { display: inline-block; align-self: flex-start; padding: 8px 0; }
+.parte-tavolo { padding: 8px 0; border-bottom: 1px solid var(--bordo); }
+.parte-tavolo:first-child { padding-top: 0; }
+.parte-tavolo .chi, .nota-prezzo { display: flex; align-items: center; gap: 6px; }
+.parte-tavolo .pillole { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.parte-tavolo p { margin: 4px 0 0; }
+.parte-tavolo ~ .effetti { margin-top: 10px; }
+.pillola-scambio small { color: var(--tenue); font-weight: 500; white-space: nowrap; }
+.parte-tavolo .pillola-scambio { text-align: left; }
+.voce-tavolo { border-bottom: 1px solid var(--bordo); background: var(--accento-tenue); }
+.voce-tavolo .voce { border-bottom: 0; }
+.voce-tavolo .chips { align-items: center; padding: 0 8px 10px; }
+.soldi-tavolo { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 0 10px; margin-top: 10px; align-items: end; }
+.da-chi { margin: -4px 0 8px; }
 /* DEC75: la rotazione decisa dall'utente. Il titolo resta fermo in alto, così la croce non copre i bottoni dei minuti */
 .testa-ferma {
   position: sticky; top: -18px; z-index: 2; margin: -18px -14px 0; padding: 18px 64px 14px 14px; background: var(--sfondo);
