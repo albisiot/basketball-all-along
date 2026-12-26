@@ -1178,6 +1178,20 @@ def dai_piano(lega, s, gid, tipo, pos=None):
     al.assegna(s, lega.giocatori[gid], tipo, lega.contesto.medie_tre, pos)
 
 
+def da_osservare(lega, s):
+    """LEG081: gli incarichi dell'utente che si possono ancora fare: non chi si è ritirato o è arrivato nel suo club."""
+    return [i for i in s.incarichi if i not in lega.giocatori
+            or not (lega.giocatori[i].ritirato or lega.giocatori[i].squadra == s.numero)]
+
+
+def osserva_giornata(lega):
+    """LEG272: a ogni giornata di regular season gli incarichi dell'utente vanno avanti di un pezzo, in parti uguali
+    fino all'ultima giornata: chi si osserva dalla prima ha il rapporto finito alla fine della regular season."""
+    for s in lega.squadre:
+        for i in da_osservare(lega, s):
+            draft.avanza_incarico(s, lega.giocatori[i], 1 / len(lega.stagione.calendario), lega.dati.nazioni)
+
+
 def scegli_incarichi(lega, s, ids):
     """LEG081: i giocatori che l'utente vuole far osservare a fine stagione (al massimo 20, fuori dalla sua rosa);
     gli incarichi che restano li sceglie il capo osservatore."""
@@ -2296,7 +2310,7 @@ def lascia_utente(s):
     s.offerte.clear()
     s.durate.clear()
     s.forme.clear()
-    s.incarichi = []
+    s.incarichi, s.osservazioni, s.rapporti = [], {}, []
     s.priorita = tt.NORMALE
     s.rotazioni = {}
     s.gerarchie = s.situazioni = None
@@ -2429,6 +2443,7 @@ def gioca_giornate(lega, fino):
         ordine = sorted(st.record, key=lambda k: (-st.record[k][0] / max(1, fatte[k]), -st.record[k][1], k))
         st.provvisoria = {k: i for i, k in enumerate(ordine, start=1)}
         piani_settimana(lega)
+        osserva_giornata(lega)
         if lega.regole.motore:
             for g in lega.liberi:
                 sl.da_svincolato(g)
@@ -2739,8 +2754,9 @@ def conoscenza(lega):
         hanno_giocato = [g for s in lega.squadre for g in s.tutti]
     osservati = 0
     for s in lega.squadre:
-        cn.fine_stagione(s.conoscenza, s.tutti, hanno_giocato, sf.valore(s, sf.ANALISTA, "analisi"), lega.giocatori)
-        scelti = [lega.giocatori[i] for i in s.incarichi if not lega.giocatori[i].ritirato]
+        cn.fine_stagione(s.conoscenza, s.tutti, hanno_giocato, sf.valore(s, sf.ANALISTA, "analisi"), lega.giocatori,
+                         s.osservazioni)
+        scelti = [lega.giocatori[i] for i in da_osservare(lega, s)]
         osservati += sum(1 for g in draft.incarichi(s, st.classe, lega.rnd, lega.dati.nazioni, scelti)
                          if g in st.classe)
         s.incarichi = []

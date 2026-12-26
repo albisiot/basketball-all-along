@@ -22,6 +22,7 @@ VOCI = ("minuti", "punti", "t2f", "t2t", "t3f", "t3t", "tlf", "tlt", "rimbalzi_o
 CONTEGGI = ("doppie_doppie", "triple_doppie")
 SOGLIE_PUNTI = (30, 40, 50, 60)     # DEC88: quante partite con almeno questi punti (una da 52 conta per 30, 40 e 50)
 CONTEGGI_PUNTI = tuple(f"da_{n}" for n in SOGLIE_PUNTI)
+VOCI_TRATTO = ("partite", "partenze") + VOCI + CONTEGGI    # DEC120: quello che serve a una riga di statistiche
 # DEC81, LEG185: percentuali: (segnati, tentati, quanti segnati servono per ogni gara della squadra). Nella NBA servono
 # 300 canestri, 82 triple o 125 liberi segnati in 82 partite
 PERCENTUALI = {"tiri_pct": (("t2f", "t3f"), ("t2t", "t3t"), 300 / 82), "3p": (("t3f",), ("t3t",), 1.0),
@@ -51,6 +52,11 @@ class Statistiche:
     giocatori: dict = field(default_factory=dict)
     squadre: dict = field(default_factory=dict)    # numero → {giocate, vinte, fatti, subiti, rating: {...}}
     partite: int = 0
+    cambi: dict = field(default_factory=dict)      # DEC120: id → [(club lasciato, le sue somme fin lì)] di chi ha cambiato
+
+    def __setstate__(self, stato):
+        self.__dict__.update(stato)
+        self.__dict__.setdefault("cambi", {})      # salvataggi di prima di DEC120
 
 
 def doppie(riga):
@@ -87,6 +93,8 @@ def registra(stat, esito, casa, ospite):
             g = stat.giocatori.get(i)
             if g is None:
                 g = stat.giocatori[i] = dict.fromkeys(VOCI + CONTEGGI + CONTEGGI_PUNTI, 0) | {"partite": 0, "partenze": 0, "squadra": numero}
+            elif g["squadra"] != numero:
+                stat.cambi.setdefault(i, []).append((g["squadra"], {v: g.get(v, 0) for v in VOCI_TRATTO}))
             g["partite"] += 1
             g["partenze"] += riga["titolare"]
             g["squadra"] = numero
@@ -99,6 +107,18 @@ def registra(stat, esito, casa, ospite):
             for v, soglia in zip(CONTEGGI_PUNTI, SOGLIE_PUNTI):
                 if riga["punti"] >= soglia:
                     g[v] = g.get(v, 0) + 1
+
+
+def tratti(stat, gid):
+    """DEC120: le somme di chi ha cambiato club divise per club, in ordine: [(numero, voci)]; vuoto per tutti gli altri."""
+    cambi = stat.cambi.get(gid)
+    if not cambi:
+        return []
+    x, esito, prima = stat.giocatori[gid], [], {}
+    for numero, somme in [*cambi, (x["squadra"], x)]:
+        esito.append((numero, {v: somme.get(v, 0) - prima.get(v, 0) for v in VOCI_TRATTO}))
+        prima = somme
+    return esito
 
 
 def percentuale(stat, numero):

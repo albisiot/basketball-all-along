@@ -184,6 +184,7 @@ class Carriera:
         self.storia = []                  # una voce per stagione: campione, Final Eight, premi
         self.archivio_draft = []          # draft annuali conclusi
         self.carriere = {}                # id → [(stagione, club, regular, playoff)], voci di viste.VOCI_CARRIERA
+        self.tratti = {}                  # DEC120: (id, stagione) → [(club, regular)], voci di statistiche.VOCI_TRATTO
         self.infortuni = {}               # id → [(stagione, descrizione, gravità, partite)] delle stagioni finite
         self.movimenti = []               # (stagione, fase, tipo, id, da, a, stipendio, anni), dal più vecchio
         self.albo = {}                    # DEC43: voce → record di gara delle stagioni finite (albo.unisci)
@@ -659,8 +660,8 @@ class Carriera:
         """Aggiunge (o toglie, se c'è già) un giocatore agli incarichi del capo osservatore (LEG081): nel draft iniziale
         prima che cominci, sul bacino; poi per la fine della stagione."""
         L, u = self.lega, self.u
-        ids = [i for i in u.incarichi if i != id]
-        if len(ids) == len(u.incarichi):
+        ids = [i for i in sg.da_osservare(L, u) if i != id]   # chi intanto è arrivato da te non conta più
+        if id not in u.incarichi:
             ids.append(id)
         if not lg.creata(L):
             if self.fase != "draft_iniziale" or L.inizio.get("draft") is not None:
@@ -921,7 +922,8 @@ class Carriera:
             self.notizie_mercato()
             if avanzamento is not None:
                 avanzamento(st.giornata, len(st.calendario), f"Giornata {st.giornata} di {len(st.calendario)}",
-                            json.dumps(vs.gara_calendario(self, st.giornata), ensure_ascii=False))
+                            json.dumps({**vs.gara_calendario(self, st.giornata), "record": vs.record_club(self)},
+                                       ensure_ascii=False))
             if richieste and st.giornata < fine and self.richiesta_nuova():
                 break
         if st.giornata >= fine and andata:
@@ -1218,6 +1220,9 @@ class Carriera:
                 self.valori.setdefault(g.id, []).append((st.numero, round(10 * g.valore)))
         vincitori = self.vincitori()
         sg.esegui(L, "tecnici")
+        if chiesti := sum(x["tuo"] for x in u.rapporti):   # DEC122
+            self.notizia(f"Il capo osservatore ha finito {'il rapporto che gli avevi chiesto' if chiesti == 1 else f'i {chiesti} rapporti che gli avevi chiesto'}: "
+                         "li trovi nella Lega, sotto Draft, in «Osservati».", "utente")
         posizione = st.classifica.index(self.numero) + 1
         premi = vs.premi_stagione(self)
         self.archivia_stagione()
@@ -1260,6 +1265,8 @@ class Carriera:
             self.carriere.setdefault(gid, []).append(
                 (st.numero, x["squadra"], tuple(x.get(v, 0) for v in vs.VOCI_CARRIERA),
                  tuple(p.get(v, 0) for v in vs.VOCI_CARRIERA) if p else None))
+            if tratti := sts.tratti(regular, gid):   # DEC120: ha cambiato club a stagione in corso
+                self.tratti[gid, st.numero] = [(k, tuple(t[v] for v in sts.VOCI_TRATTO)) for k, t in tratti]
         for x in st.infortuni:
             self.infortuni.setdefault(x[2], []).append((st.numero, x[6] or x[5], x[4], x[7]))
 
@@ -1819,7 +1826,7 @@ class Carriera:
             "staff": {r: self.persona(p, sf.stipendio(p, L.regole.cassa)) for r, p in u.staff.items()},
             "allenamento": {"intensita": u.intensita, "piani": [{"id": gid, "nome": L.giocatori[gid].nome,
                                                                  "tipo": p.tipo} for gid, p in u.piani.items()]},
-            "incarichi": list(u.incarichi), "rosa": len(u.rosa), "rosa_massima": u.posti,
+            "incarichi": sg.da_osservare(L, u), "rapporti": len(u.rapporti), "rosa": len(u.rosa), "rosa_massima": u.posti,
             "posto_infortunio": u.limiti.infortuni and u.posto_infortunio,
             "giovani": [vs.giovane(self, g, vs.statistiche(self)) for g in u.giovani], "posti_giovani": u.limiti.due_vie,
             "tagli_pieni": u.limiti.tagli_pieni, "medio": vs.medio(self), "ruoli": {r: u.conta(r) for r in c.RUOLI},
@@ -1833,7 +1840,8 @@ class Carriera:
                           "rotazione": vs.rotazione_breve(self), "schemi": vs.schemi_breve(self),
                           "contromosse": vs.contromosse_breve(self),
                           "mandato": dataclasses.asdict(u.mandato) if u.mandato is not None else None,
-                          "posizione": st.provvisoria.get(self.numero), "puo_parlare": self.puo_parlare()})
+                          "posizione": st.provvisoria.get(self.numero), "puo_parlare": self.puo_parlare(),
+                          "record": vs.record_club(self)})
         if self.fase in ("tecnico_iniziale", "staff_iniziale", "draft_iniziale", "draft"):
             esito["draft"] = self.stato_draft()
         esito["con_coppa"] = L.regole.coppa
@@ -2211,7 +2219,7 @@ class Carriera:
                     p.giudizi = {k: 0.5 if x else -0.5 for k, x in p.voti.items()} if p.approvata is None else {}
         migra_margine(self.lega)
         # salvataggi del blocco 1 della fase 10
-        for nome, vuoto in (("carriere", {}), ("infortuni", {}), ("movimenti", []), ("albo", {}), ("hall", []),
+        for nome, vuoto in (("carriere", {}), ("tratti", {}), ("infortuni", {}), ("movimenti", []), ("albo", {}), ("hall", []),
                             ("valutati", set()), ("maglie", {}), ("valori", {}), ("presentato", None)):
             self.__dict__.setdefault(nome, vuoto)
         st = self.lega.stagione
@@ -2266,6 +2274,8 @@ class Carriera:
             s.__dict__.setdefault("contro", {})   # DEC96
             s.__dict__.setdefault("rapporto", pd.RAPPORTO_INIZIO)   # DEC85
             s.__dict__.setdefault("giovani", [])  # DEC111
+            s.__dict__.setdefault("osservazioni", {})   # LEG272
+            s.__dict__.setdefault("rapporti", [])
         lg.applica_regole(self.lega)              # DEC111: tetto e limiti dei club con le regole in vigore
         migra_scelte(self.lega)
         if sg.completa_classe(self.lega):   # DEC95: carriere già ferme, o quasi, con la riserva finita

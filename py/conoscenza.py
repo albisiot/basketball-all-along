@@ -9,6 +9,7 @@ la conoscenza cresce. I giovani hanno un margine in più: il loro futuro non è 
 - LEG080: fine stagione: i propri giocatori quasi esatti, chi ha giocato nella lega un poco (secondo l'analista), chi
   non si vede perde conoscenza fino alla partenza;
 - LEG081: incarichi del capo osservatore (valutazione attuale, specialità, valutazione dello sviluppo);
+- LEG272: gli incarichi dell'utente vanno avanti a ogni giornata e si finiscono a fine stagione;
 - LEG082: cosa vede l'utente;
 - LEG028: BOOM e BUST del potenziale dei giovani come li vede il club.
 
@@ -189,21 +190,65 @@ def punti_incarico(attuale, specialita, aree_giocatore):
     return punti * SPECIALITA if specialita in aree_giocatore else punti
 
 
-def incarico(con, g, attuale, sviluppo, specialita, aree_giocatore):
-    """LEG081: un incarico del capo osservatore su g."""
-    con.osserva(g, punti_incarico(attuale, specialita, aree_giocatore), sviluppo=sviluppo)
+def lavoro_nuovo(con, g):
+    """LEG272: un incarico che comincia: quanto è fatto (da 0 a 1), i punti di conoscenza dati e quanti sono
+    serviti (sopra 100 non si va), il fattore giovani di questo rapporto e il migliore dei rapporti di prima (None se non ce n'erano), e che cosa si sapeva prima
+    (conoscenza, minimo e massimo della stima, come li mostra l'app)."""
+    valore, dev = g.valore + con.vista(g), con.deviazione(g)
+    return {"quota": 0.0, "punti": 0.0, "serviti": 0.0, "rapporto": 1.0, "migliore": con.giovani.get(g.id), "prima": [round(con.livello(g)), round(valore - dev), round(valore + dev)]}
 
 
-def fine_stagione(con, propri, hanno_giocato, analisi, per_id):
+def avanza(con, g, lavoro, pezzo, attuale, sviluppo, specialita, aree_giocatore):
+    """LEG081, LEG272: un pezzo di un incarico su g (1 = un incarico intero, tutto in una volta)."""
+    pezzo = min(pezzo, 1 - lavoro["quota"])
+    if pezzo <= 0:
+        return
+    prima, punti = con.livello(g), punti_incarico(attuale, specialita, aree_giocatore) * pezzo
+    con.osserva(g, punti)
+    quota = lavoro["quota"] + pezzo
+    lavoro["quota"] = 1.0 if quota > 1 - 1e-9 else quota
+    lavoro["punti"] += punti
+    lavoro["serviti"] += con.livello(g) - prima
+    f = fattore_giovani(sviluppo)
+    if lavoro["quota"] < 1:   # il rapporto sullo sviluppo è ancora a metà
+        f = 1 + lavoro["quota"] * (f - 1)
+    lavoro["rapporto"] = f
+    con.giovani[g.id] = f if lavoro["migliore"] is None else min(f, lavoro["migliore"])
+
+
+def da_finire(ids, lavori):
+    """LEG272: in una stagione il capo osservatore fa il lavoro di 20 incarichi interi, contando anche i pezzi fatti su
+    chi non si osserva più. Restituisce quanto fa ancora su ognuno degli incarichi (id → pezzo, nell'ordine in cui sono
+    stati dati) e quanti incarichi interi gli restano per i giocatori che sceglie lui."""
+    resto = INCARICHI - sum(x["quota"] for x in lavori.values())
+    esito = {}
+    for i in ids[:INCARICHI]:
+        esito[i] = max(0.0, min(1 - lavori[i]["quota"] if i in lavori else 1.0, resto))
+        resto -= esito[i]
+    return esito, int(resto + 1e-6)
+
+
+def dopo_oblio(livello, di_partenza, lavoro=None):
+    """LEG080, LEG272: la conoscenza di chi non è in rosa dopo l'oblio, che non tocca quella guadagnata osservandolo
+    nella stagione."""
+    x = lavoro or {"serviti": 0.0, "punti": 0.0}
+    return min(100.0, max(di_partenza, livello - x["serviti"] - OBLIO) + x["punti"])
+
+
+def fine_stagione(con, propri, hanno_giocato, analisi, per_id, lavori=None):
     """LEG080: oblio per chi non è in rosa (mai sotto la partenza), poi partite e rosa.
     propri: giocatori della rosa; hanno_giocato: giocatori della lega scesi in campo nella stagione; analisi: valore
-    dell'analista."""
+    dell'analista; lavori: gli incarichi già cominciati nella stagione (LEG272), id → lavoro."""
     ids_propri = {g.id for g in propri}
+    lavori = lavori or {}
     for gid in list(con.livelli):
         if gid in ids_propri:
             continue
         g = per_id[gid]
-        con.livelli[gid] -= OBLIO
+        x = lavori.get(gid)
+        if x and con.livelli[gid] - x["serviti"] - OBLIO <= partenza(g):   # dei rapporti di prima non resta niente
+            x["migliore"], con.giovani[gid] = None, x["rapporto"]
+        con.livelli[gid] = dopo_oblio(con.livelli[gid], partenza(g), x)
         if con.livelli[gid] <= partenza(g):
             del con.livelli[gid]
             con.giovani.pop(gid, None)

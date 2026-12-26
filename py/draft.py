@@ -133,18 +133,32 @@ class Candidati:
 def incarichi(s, candidati, rnd, nazioni, scelti=()):
     """LEG081: i 20 incarichi del capo osservatore del club: prima i giocatori scelti dall'utente, poi quelli che il
     club ritiene più interessanti (con la sua stima) tra i candidati che conosce meno di 80. Senza capo osservatore
-    lavorano i suoi aiutanti, con i valori di un posto vuoto. Restituisce gli osservati."""
-    o = s.staff.get(sf.OSSERVATORE)
-    attuale, sviluppo = sf.valore(s, sf.OSSERVATORE, "attuale"), sf.valore(s, sf.OSSERVATORE, "sviluppo")
-    specialita = o.specialita if o is not None else ""
-    osservati = list(scelti)[:cn.INCARICHI]
-    gia = {g.id for g in osservati}
-    altri = [g for g in candidati if g.id not in gia and g.squadra != s.numero]
-    osservati += cn.da_osservare(s.conoscenza, altri, lambda g: club.stima(s, g, rnd),
-                                 cn.INCARICHI - len(osservati))
+    lavorano i suoi aiutanti, con i valori di un posto vuoto. Quelli già cominciati nella stagione si finiscono
+    (LEG272). Il club dell'utente si ricorda che cosa sapeva prima (Squadra.rapporti). Restituisce gli osservati."""
+    pezzi, liberi = cn.da_finire([g.id for g in scelti], s.osservazioni)
+    osservati = [g for g in scelti if g.id in pezzi]
+    altri = [g for g in candidati if g.id not in pezzi and g.squadra != s.numero]
+    osservati += cn.da_osservare(s.conoscenza, altri, lambda g: club.stima(s, g, rnd), liberi)
+    s.rapporti = []
     for g in osservati:
-        cn.incarico(s.conoscenza, g, attuale, sviluppo, specialita, cn.aree(nazioni.get(g.id, ())))
+        x = avanza_incarico(s, g, pezzi.get(g.id, 1.0), nazioni)
+        if s.utente:
+            s.rapporti.append({"id": g.id, "prima": x["prima"], "quota": x["quota"], "tuo": g.id in pezzi})
+    s.osservazioni = {}
     return osservati
+
+
+def avanza_incarico(s, g, pezzo, nazioni):
+    """LEG081, LEG272: il capo osservatore del club fa un pezzo (1 = tutto) dell'incarico su g. Restituisce il lavoro
+    fatto fin qui."""
+    o = s.staff.get(sf.OSSERVATORE)
+    if g.id not in s.osservazioni:
+        s.osservazioni[g.id] = cn.lavoro_nuovo(s.conoscenza, g)
+    lavoro = s.osservazioni[g.id]
+    cn.avanza(s.conoscenza, g, lavoro, pezzo, sf.valore(s, sf.OSSERVATORE, "attuale"),
+              sf.valore(s, sf.OSSERVATORE, "sviluppo"), o.specialita if o is not None else "",
+              cn.aree(nazioni.get(g.id, ())))
+    return lavoro
 
 
 def osservatori_iniziali(squadre, bacino, rnd, nazioni):

@@ -64,7 +64,11 @@ worker.onmessage = (ev) => {
   if (m.tipo === "avvio") return notaAvvio(m.testo);
   if (m.tipo === "errore_avvio") return notaAvvio(`Errore all'avvio: ${m.errore}. La prima volta serve la connessione.`, true);
   if (m.tipo === "pronto") return segnalaPronto(m);
-  if (m.tipo === "avanzamento") return suAvanzamento ? suAvanzamento(m) : barra(m.n / m.tot, m.testo);
+  if (m.tipo === "avanzamento") {
+    if (suAvanzamento) return suAvanzamento(m);
+    segnaGiornata(m);
+    return barra(m.n / m.tot, m.testo);
+  }
   segnaSalvataggio(m.nonSalvata || null);
   const p = attese.get(m.id);
   if (!p) return;
@@ -143,9 +147,11 @@ function attesa(testo) {
 function barra(quota, testo) {
   attesa(testo || "Un momento…");
   $("#attesa-barra").hidden = false;
+  document.body.classList.add("si-gioca");
   $("#attesa-barra div").style.width = Math.round(Math.max(0, Math.min(1, quota)) * 100) + "%";
 }
 function fineAttesa() {
+  document.body.classList.remove("si-gioca");
   $("#attesa").hidden = true;
   $("#attesa-barra").hidden = true;
   $("#attesa-barra div").style.width = "0";
@@ -264,7 +270,7 @@ function applicaTema(colori) {
 
 // ------------------------------------------------------------ testata e schede
 function sottotitolo(s) {
-  const parti = [`Stagione ${s.stagione}`];
+  const parti = [];
   const p = s.playoff;
   if (s.fase === "playoff" && p && p.play_in) parti.push("Play-in");
   else if (s.fase === "playoff" && p && p.torneo) parti.push("Torneo per la prima scelta");
@@ -280,11 +286,30 @@ function sottotitolo(s) {
     if (FASI_GIORNATA.includes(s.fase) && s.giornate) parti.push(`${s.giornata}/${s.giornate}`);
     if (s.fase === "summer" && s.summer.confermata) parti.push(`${s.summer.giocate}/${s.summer.totale}`);
   }
-  return parti.join(" · ");
+  // DEC121: accanto al record c'è meno posto: la stagione va in fondo, dove sui telefoni stretti si taglia
+  return (s.record ? [...parti, `stagione ${s.stagione}`] : [`Stagione ${s.stagione}`, ...parti]).join(" · ");
 }
 
 // La proprietà dice l'obiettivo in pre-stagione: fino ad allora un dirigente appena arrivato non ne ha uno
 const obiettivoDato = () => (stato.obiettivo && stato.obiettivo[1] <= stato.club_lega.length ? stato.obiettivo : []);
+
+// DEC121: vinte e perse e il posto in classifica, in verde se va bene per l'obiettivo e in rosso se è sotto
+function segnaRecord(b) {
+  const el = $("#record");
+  el.hidden = !b;
+  if (!b) return;
+  const ultimo = obiettivoDato()[1];
+  const come = !b.posto || !ultimo ? "" : b.posto <= ultimo ? "dentro" : "fuori";
+  el.innerHTML = `<b>${b.vinte}–${b.perse}</b>${b.posto ? `<span class="${come}">${b.posto}°</span>` : ""}`;
+  el.title = `${b.vinte} vinte e ${b.perse} perse${b.posto ? `, ${b.posto}° posto in classifica` : ""}`;
+}
+// Mentre si giocano più giornate di fila la testata segue ogni giornata, prima che arrivi lo stato nuovo
+function segnaGiornata(m) {
+  if (!stato || !m.dati || !m.dati.record) return;
+  stato = { ...stato, giornata: m.n, record: m.dati.record };
+  segnaRecord(stato.record);
+  $("#sottotitolo").textContent = sottotitolo({ ...stato, fase: "stagione", nome_fase: "Regular season" });   // anche partendo dalla pre-stagione
+}
 
 function testata() {
   const h = $("#testata");
@@ -299,6 +324,7 @@ function testata() {
   const [alto, basso] = obiettivoDato();
   const ob = alto ? `${alto}°–${basso}°` : "fiducia";
   $("#fiducia").innerHTML = `<div class="anello" style="--f:${f}"><b>${f}</b></div><span>${ob}</span>`;
+  segnaRecord(stato.record);
   $("#fiducia").title = alto ? `Fiducia della proprietà; obiettivo ${dalN(alto)} ${alN(basso)} posto` : "Fiducia della proprietà";
   document.querySelectorAll("#schede button").forEach((b) => b.classList.toggle("attiva", b.dataset.scheda === scheda));
 }
@@ -1027,7 +1053,7 @@ function voceGiocatore(g, destra = null, nota = "") {
     g.infortunio && `<span class="etichetta rossa">${esc(g.infortunio.descrizione)}</span>`,
     g.squalifica && `<span class="etichetta rossa">squalificato</span>`,
     g.piano && `<span class="etichetta">piano: ${esc((SC().piani[g.piano] || g.piano).toLowerCase())}</span>`,
-    g.osservato && `<span class="etichetta">osservato</span>`,
+    g.osservato && `<span class="etichetta">osservato${g.lavoro ? ` · ${g.lavoro}%` : ""}</span>`,
     g.provino && `<span class="etichetta verde">provino fatto</span>`,
     g.giovane && `<span class="etichetta">posto per i giovani</span>`,
     g.offerta != null && `<span class="etichetta verde">offerta ${cr(g.offerta)}${g.anni_offerta ? ` per ${stagioni(g.anni_offerta)}` : ""}</span>`,
@@ -1097,12 +1123,12 @@ function cartaCassa() {
 
 function cartaStaff() {
   const s = stato;
-  const righe = [["Tecnico", s.tecnico, true], ...Object.entries(SC().ruoli_staff).map(([r, n]) => [n, s.staff[r], false])];
-  return `<div class="carta"><h3>Staff</h3><div class="lista">${righe.map(([ruolo, p, tecnico]) => {
+  const righe = [["Tecnico", s.tecnico, true], ...Object.entries(SC().ruoli_staff).map(([r, n]) => [n, s.staff[r], false, r === "osservatore"])];
+  return `<div class="carta"><h3>Staff</h3><div class="lista">${righe.map(([ruolo, p, tecnico, osserva]) => {
     const nome = !p ? "nessuno" : tecnico ? `<button class="link" data-tecnico="${esc(p.id)}">${esc(p.nome)}</button>` : esc(p.nome);
     const k = p && p.contratto;
     return `<div class="voce"><div class="corpo"><div class="nome">${nome}</div>
-      <div class="dett">${esc(ruolo)}${k ? ` · ${crediti1(k.stipendio)} · ${k.anni > 0 ? `ancora ${stagioni(k.anni)}` : "contratto scaduto"}` : ""}</div></div></div>`;
+      <div class="dett">${esc(ruolo)}${k ? ` · ${crediti1(k.stipendio)} · ${k.anni > 0 ? `ancora ${stagioni(k.anni)}` : "contratto scaduto"}` : ""}${osserva ? ` · <button class="link" data-azione="osservati">${s.incarichi.length ? `osserva ${giocatori(s.incarichi.length)}` : "chi osserva"}</button>` : ""}</div></div></div>`;
   }).join("")}</div></div>`;
 }
 
@@ -2749,7 +2775,7 @@ function azioniGiocatore(g) {
   if (a.includes("promuovi")) parti.push(`<button class="bottone" data-azione="promuovi" data-id="${esc(g.id)}" data-nome="${esc(g.nome)}">Portalo in rosa al minimo (${cr(stato.stipendio_minimo)})</button>`);
   if (a.includes("osserva")) {
     parti.push(`<button class="bottone secondario" data-azione="osserva" data-id="${esc(g.id)}">${g.osservato ? "Togli dagli osservati" : "Osserva"}</button>
-      <span class="tenue piccolo">Incarichi: ${stato.incarichi.length} di ${SC().incarichi}</span>`);
+      <button class="link piccolo" data-azione="osservati">Osservati: ${stato.incarichi.length} di ${SC().incarichi}</button>`);
   }
   if (a.includes("piano")) {
     const tipi = SC().piani;
@@ -3053,20 +3079,31 @@ function tabellaStatistiche(righe) {
   return `<div class="scorre"><table class="tabella statistiche"><thead>
     <tr><th class="sx fisso"></th>${GRUPPI_STATISTICHE.map(([nome, voci]) => `<th class="gruppo" colspan="${voci.length}"><span>${nome}</span></th>`).join("")}</tr>
     <tr><th class="sx fisso"></th>${VOCI_STATISTICHE.map(([n, nome, , cls]) => `<th class="${cls}" title="${nome}">${n}</th>`).join("")}</tr></thead>
-    <tbody>${righe.map(([nome, r]) => `<tr><td class="sx fisso">${nome}</td>${VOCI_STATISTICHE.map(([, , f, cls]) => `<td class="${cls}">${f(r)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+    <tbody>${righe.map(([nome, r, classe]) => `<tr${classe ? ` class="${classe}"` : ""}><td class="sx fisso">${nome}</td>${VOCI_STATISTICHE.map(([, , f, cls]) => `<td class="${cls}">${f(r)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
 }
 const SIGLE_STATISTICHE = `<details class="sigle"><summary>Che cosa vogliono dire le sigle</summary>
   <p class="tenue piccolo">${VOCI_STATISTICHE.filter(([, nome]) => nome).map(([n, nome]) => `<b>${n}</b> ${nome}`).join(" · ")}.</p></details>`;
 
+// DEC120: ogni riga dice con quale squadra; chi ha cambiato club a stagione in corso ha la riga di tutta la stagione e,
+// sotto, una riga per club
+const conSquadra = (c) => `<span class="club-riga" title="${esc(c.nome)}">${mini(c)}<span>${esc(c.sigla)}</span></span>`;
+function righeStagione(nome, r, squadra, divise) {
+  if (!r) return [];
+  if (!divise) return [[nome + conSquadra(squadra), r]];
+  return [[`${nome} · totale`, r], ...divise.map((t) => [conSquadra(t.squadra), t, "tratto"])];
+}
 function cartaStatistiche(g) {
   const st = Object.entries(g.statistiche || {}).filter(([, r]) => r);
   const car = g.carriera || [];
   if (!st.length && !car.length) return "";
-  const righeCarriera = car.flatMap((x) => [[`<span title="${esc(x.club)}">S${x.stagione} ${esc(x.sigla)}</span>`, x.regular],
-    ...(x.playoff ? [[`S${x.stagione} playoff`, x.playoff]] : [])]).filter(([, r]) => r);
+  const righeOra = st.flatMap(([k, r]) => righeStagione(k === "regular" ? "Regular" : esc(nomeCompetizione(k)), r, r.squadra, r.divise));
+  const righeCarriera = car.flatMap((x) => [...righeStagione(`S${x.stagione}`, x.regular, x.squadra, x.divise),
+    ...righeStagione(`S${x.stagione} playoff`, x.playoff, x.squadra)]);
+  const club = new Map([...st.flatMap(([, r]) => r.divise || [r]), ...car.flatMap((x) => x.divise || [x])].map((x) => [x.squadra.numero, x.squadra]));
   return `<div class="carta"><h3>Statistiche</h3>
-    ${st.length ? `<p class="tenue piccolo">Questa stagione</p>${tabellaStatistiche(st.map(([k, r]) => [k === "regular" ? "Regular" : esc(nomeCompetizione(k)), r]))}` : ""}
+    ${st.length ? `<p class="tenue piccolo">Questa stagione</p>${tabellaStatistiche(righeOra)}` : ""}
     ${righeCarriera.length ? `<p class="tenue piccolo sotto">Carriera nella lega</p>${tabellaStatistiche(righeCarriera)}` : ""}
+    <p class="tenue piccolo sotto">${[...club.values()].map((c) => `<b>${esc(c.sigla)}</b> ${esc(c.nome)}`).join(" · ")}</p>
     ${SIGLE_STATISTICHE}</div>`;
 }
 
@@ -3078,6 +3115,46 @@ function cartaPalmares(g) {
   return righe ? `<div class="carta"><h3>Palmarès nella lega</h3>${righe}</div>` : "";
 }
 
+// DEC122: a che punto è il rapporto del capo osservatore su un giocatore
+const QUANDO_RAPPORTO = {
+  corso: "Va avanti a ogni giornata e si completa a fine stagione.",
+  fine: "La regular season è finita: il rapporto si completa a fine stagione.",
+  prossima: "Comincia con la prossima stagione e va avanti a ogni giornata.",
+  draft: "Il capo osservatore lo guarda appena cominci il draft.",
+};
+const barraRapporto = (quota) => `<div class="barra"><div style="width:${Number(quota)}%"></div></div>`;
+function cartaOsservazione(g) {
+  const o = g.osservazione;
+  if (!o) return "";
+  const [prima, ora, fine] = o.conoscenza, dopo = o.quando === "draft" ? "al draft" : "a fine stagione";
+  const cambiata = o.prima[0] !== g.min || o.prima[1] !== g.max;
+  return `<div class="carta"><h3>Rapporto dell'osservatore <span class="tenue piccolo">${o.quota ? `fatto al ${o.quota}%` : "non ancora cominciato"}</span></h3>${barraRapporto(o.quota)}
+    <div class="cifre tre">${cifra("conoscenza prima", prima)}${cifra("adesso", ora)}${cifra(`${dopo}, circa`, fine)}</div>
+    <p class="piccolo">${cambiata ? `La stima era <b>${o.prima[0]}–${o.prima[1]}</b>, adesso è <b>${g.min}–${g.max}</b>.` : `La stima è ${g.min}–${g.max}.`}
+      Il margine è ±${num(o.margine[0])}${o.margine[1] < o.margine[0] ? `, ${dopo} circa ±${num(o.margine[1])}` : ""}.</p>
+    <p class="tenue piccolo">${QUANDO_RAPPORTO[o.quando]}${o.quota_fine < 100 ? ` Arriverà al ${o.quota_fine}%, perché hai cambiato spesso chi osservare: in una stagione si fanno ${SC().incarichi} rapporti interi.` : ""}</p></div>`;
+}
+function voceRapporto(g, prima, ora, quota, nota) {
+  return `<button class="voce" data-giocatore="${esc(g.id)}">${posB(g.pos)}<div class="corpo"><div class="nome">${esc(g.nome)} ${fasciaB(g.fascia)}</div>
+      <div class="dett">conoscenza ${prima[0]}${quota ? ` → ${ora}` : ""}${nota}</div>${quota && quota < 100 ? barraRapporto(quota) : ""}</div>
+    <div class="valore">${g.min}–${g.max}<small>${quota ? `era ${prima[1]}–${prima[2]}` : "stima"}</small></div></button>`;
+}
+function apriOsservati() {
+  return chiediFoglio("osservati", () => chiama("osservati"), (d) => {
+    const chi = d.osservatore ? `Il capo osservatore ${esc(d.osservatore)}` : "Senza un capo osservatore, il suo aiutante";
+    const inCorso = d.giocatori.map((g) => {
+      const o = g.osservazione;
+      return voceRapporto(g, [o.conoscenza[0], ...o.prima], o.conoscenza[1], o.quota, ` · ${o.quando === "draft" ? "al draft" : "a fine stagione"} circa ${o.conoscenza[2]}${o.quota ? ` · fatto al ${o.quota}%` : ""}`);
+    });
+    const finiti = (tuoi) => d.rapporti.filter((g) => g.tuo === tuoi).map((g) => voceRapporto(g, g.prima, g.conoscenza, 100, g.quota < 100 ? ` · fatto al ${g.quota}%` : ""));
+    const blocco = (titolo, righe) => (righe.length ? `<div class="carta"><h3>${titolo}</h3><div class="lista">${aPezzi(righe, 10)}</div></div>` : "");
+    apriFoglio(`<h2>Osservati</h2>
+      <p class="tenue piccolo">${chi} può seguire per te ${d.incarichi} giocatori: apri la scheda di un giocatore e tocca «Osserva». ${inCorso.length ? QUANDO_RAPPORTO[d.giocatori[0].osservazione.quando].replace("Va avanti", "Ogni rapporto va avanti").replace("Il capo osservatore lo guarda", "Li guarda") : "I posti che lasci liberi li usa lui, per i giovani del prossimo draft."}</p>
+      ${blocco(`In corso: ${d.giocatori.length} di ${d.incarichi}`, inCorso)}
+      ${blocco("Ultimi rapporti finiti", finiti(true))}${blocco("Giovani scelti da lui", finiti(false))}`);
+  });
+}
+
 // DEC66: le cifre della stagione in cima alla scheda, grandi: la regular season in corso o, se non ha ancora giocato,
 // l'ultima stagione giocata nella lega
 const VOCI_IN_ALTO = [["punti", (r) => num(r.punti)], ["rimbalzi", (r) => num(r.rimbalzi)], ["assist", (r) => num(r.assist)],
@@ -3085,8 +3162,8 @@ const VOCI_IN_ALTO = [["punti", (r) => num(r.punti)], ["rimbalzi", (r) => num(r.
 function statisticheInAlto(g) {
   const ora = (g.statistiche || {}).regular;
   const ultima = (g.carriera || []).filter((x) => x.regular).slice(-1)[0];
-  const [titolo, dett, r] = ora ? [`Stagione ${g.stagione_statistiche}`, "regular season, a partita", ora]
-    : ultima ? [`Stagione ${ultima.stagione}`, `${ultima.club}, regular season, a partita`, ultima.regular] : [];
+  const [titolo, dett, r] = ora ? [`Stagione ${g.stagione_statistiche}`, `${ora.divise ? `${ora.divise.length} squadre` : ora.squadra.nome}, regular season, a partita`, ora]
+    : ultima ? [`Stagione ${ultima.stagione}`, `${ultima.divise ? `${ultima.divise.length} squadre` : ultima.club}, regular season, a partita`, ultima.regular] : [];
   if (!r) return "";
   return `<div class="carta in-alto"><h3>${esc(titolo)} <span class="tenue piccolo">${esc(dett)}</span></h3>
     <div class="cifre tre">${VOCI_IN_ALTO.map(([n, f]) => cifra(n, f(r))).join("")}</div></div>`;
@@ -3150,7 +3227,7 @@ function htmlGiocatore(g) {
       <div class="bottoni"><button class="bottone secondario piccolo" data-azione="confronta" data-id="${esc(g.id)}" data-nome="${esc(g.nome)}">Confronta con…</button></div></div>
     <div class="stima-grande"><b>${g.min}–${g.max}</b><span>la tua stima</span></div>
     <div class="conoscenza"><span>Conoscenza ${g.conoscenza}</span><div class="barra"><div style="width:${g.conoscenza}%"></div></div></div>
-    ${g.rapporto_provino ? `<div class="carta"><h3>Provino</h3>${testoRapportoProvino(g, g.rapporto_provino)}</div>` : ""}
+    ${cartaOsservazione(g)}${g.rapporto_provino ? `<div class="carta"><h3>Provino</h3>${testoRapportoProvino(g, g.rapporto_provino)}</div>` : ""}
     ${statisticheInAlto(g)}${salute}${azioniGiocatore(g)}${cartaOfferteOggi(g)}${cartaStatistiche(g)}${cartaPalmares(g)}
     ${p ? `<div class="carta"><h3>Potenziale</h3><div class="cifre">${cifra("minimo", p.minimo)}${cifra("massimo", p.massimo)}${cifra("BOOM", `${p.boom}%`)}${cifra("BUST", `${p.bust}%`)}</div>
       <p class="tenue piccolo">Il picco che può raggiungere, come lo vedi tu. BOOM: probabilità di avvicinarsi al massimo; BUST: di restare vicino al minimo. Dove arriva davvero dipende anche da quanto e come gioca fino a 25 anni.</p></div>` : ""}
@@ -4961,6 +5038,7 @@ async function simulaCalendario() {
       calAppena = m.dati.data;
       calMese = { stagione: stato.stagione, mese: m.dati.data.slice(0, 7) };
       ridisegnaMese();
+      segnaGiornata(m);
       await pausa(RITMO_CALENDARIO);
     });
   };
@@ -5102,7 +5180,8 @@ const SEZIONI_LEGA_F = {
       : lo.attiva && !(lo.provvisoria && !stato.giornata) ? `<div class="carta"><h3>Lotteria${lo.provvisoria ? " (con la classifica di oggi)" : ""}</h3>
         <p class="tenue piccolo">${esc(lo.nome)}: ${lo.modo === "1985" ? "si estrae tutto l'ordine delle squadre fuori dai playoff" : lo.modo === "2027" ? `si estrae tutto l'ordine delle ${lo.scelte} squadre in lotteria` : `le prime ${lo.scelte} scelte si estraggono tra le squadre fuori dai playoff`}.${lo.estratte.length ? ` Estratte: ${lo.estratte.map((c, i) => `${i + 1}ª ${esc(c.nome)}`).join(", ")}.` : ""}</p>
         ${tabellaLotteria(lo)}</div>` : "";
-    const tabellone = tb.avviato || tb.ordine || tb.archivio ? `<div class="bottoni"><button class="bottone secondario" data-azione="tabellone">${tb.avviato ? "Tabellone del draft" : "Ultimo tabellone"}</button></div>` : "";
+    const tabellone = `<div class="bottoni"><button class="bottone secondario" data-azione="osservati">Osservati${stato.incarichi.length ? ` (${stato.incarichi.length})` : ""}</button>${tb.avviato || tb.ordine || tb.archivio
+      ? `<button class="bottone secondario" data-azione="tabellone">${tb.avviato ? "Tabellone del draft" : "Ultimo tabellone"}</button>` : ""}</div>`;
     return `${lotteria}<div class="carta"><h3>Prossimo draft${pc.stagione ? ` · stagione ${pc.stagione}` : ""}</h3>${tabellone}
       ${pc.giocatori.length ? `<div class="lista">${aPezzi(pc.giocatori.map((g) => voceGiocatore(g)), 15)}</div>` : '<p class="tenue piccolo">La classe del prossimo draft si conosce con la stagione.</p>'}</div>`;
   },
@@ -5721,6 +5800,7 @@ const AZIONI_PAGINA = {
   "rinnova-contratto": (el) => fatto("rinnova_contratto", { chi: el.dataset.chi, anni: durata ?? SC().anni_predefiniti }, "Contratto rinnovato"),
   "tieni-tecnico": () => azione("tieni_tecnico"),
   // draft e lotteria
+  osservati: () => apriOsservati(),
   "avvia-draft": () => azione("avvia_draft", {}, "Gli osservatori fanno il loro lavoro…"),
   "avanza-draft": (el) => azione("avanza_draft", { modo: el.dataset.modo }, el.dataset.modo === "una" ? null : "Il draft va avanti…"),
   calma: avanzaConCalma,

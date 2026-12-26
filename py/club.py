@@ -150,6 +150,8 @@ class Squadra:
     intensita: str = "normale"                   # degli allenamenti (LEG077)
     conoscenza: cn.Conoscenza = field(default_factory=cn.Conoscenza)   # dei giocatori (LEG079-LEG081)
     incarichi: list = field(default_factory=list)   # id da osservare scelti dall'utente (LEG081)
+    osservazioni: dict = field(default_factory=dict)   # id → lavoro fatto nella stagione (conoscenza.lavoro_nuovo, LEG272)
+    rapporti: list = field(default_factory=list)    # dell'utente: gli ultimi incarichi finiti (draft.incarichi, LEG272)
     cassa: float = 0.0                           # crediti (LEG090)
     pagata: bool = False                         # stipendi della stagione di tecnico e staff già pagati
     movimenti: list = field(default_factory=list)   # (voce, importo) della cassa nella stagione

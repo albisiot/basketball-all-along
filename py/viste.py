@@ -215,8 +215,10 @@ def breve(car, g, stat=None, s=None):
         d["squalifica"] = g.disciplina.squalifica
     if g.squadra == u.numero and g.id in u.piani:
         d["piano"] = u.piani[g.id].tipo
-    if g.id in u.incarichi:
+    if g.id in u.incarichi and g.squadra != u.numero:
         d["osservato"] = True
+        if g.id in u.osservazioni:   # DEC122: a che punto è il rapporto
+            d["lavoro"] = round(100 * u.osservazioni[g.id]["quota"])
     if provino_fatto(car, g):
         d["provino"] = True
     x = stat.giocatori.get(g.id) if stat is not None else None
@@ -224,6 +226,57 @@ def breve(car, g, stat=None, s=None):
         d["partite"] = x["partite"]
         d.update({k: per_partita(x, voci) for k, voci in VOCI_LEADER.items()})
     return d
+
+
+def osservazione(car, g):
+    """DEC122, LEG272: a che punto è il rapporto del capo osservatore su un giocatore tra gli incarichi dell'utente:
+    quanto è fatto e quanto lo sarà a fine stagione (in centesimi), la conoscenza prima, oggi e come sarà circa, la
+    stima di prima, il margine di oggi e quello previsto. «quando»: in corso, «fine» (la regular season è finita e si
+    completa a fine stagione), «prossima» (comincia con la prossima stagione), «draft» (prima del draft iniziale)."""
+    L, u, st = car.lega, car.u, car.lega.stagione
+    con = u.conoscenza
+    creata = st is not None
+    chiusa = creata and "incarichi_classe" in st.conteggi
+    x = u.osservazioni.get(g.id) or cn.lavoro_nuovo(con, g)
+    pezzo = cn.da_finire(sg.da_osservare(L, u), u.osservazioni)[0].get(g.id, 0.0)
+    o = u.staff.get(sf.OSSERVATORE)
+    dopo = cn.Conoscenza(livelli={g.id: con.livello(g)}, giovani=dict(con.giovani), seme=con.seme)
+    if creata:   # fine stagione: l'oblio, poi le partite viste
+        dopo.livelli[g.id] = cn.dopo_oblio(con.livello(g), cn.partenza(g), x)
+        regular = st.statistiche.get(sg.REGULAR)
+        if not chiusa and regular is not None and regular.giocatori.get(g.id, {}).get("minuti"):
+            dopo.osserva(g, cn.PARTITE * cn.resa(sf.valore(u, sf.ANALISTA, "analisi")))
+    cn.avanza(dopo, g, dict(x), pezzo, sf.valore(u, sf.OSSERVATORE, "attuale"),
+              sf.valore(u, sf.OSSERVATORE, "sviluppo"), o.specialita if o is not None else "",
+              cn.aree(L.dati.nazioni.get(g.id, ())))
+    return {"quota": round(100 * x["quota"]), "quota_fine": round(100 * min(1.0, x["quota"] + pezzo)),
+            "conoscenza": [x["prima"][0], round(con.livello(g)), round(dopo.livello(g))], "prima": x["prima"][1:],
+            "margine": [round(con.deviazione(g), 1), round(dopo.deviazione(g), 1)],
+            "quando": ("draft" if not creata else "prossima" if chiusa
+                       else "fine" if st.giornata >= len(st.calendario) else "corso")}
+
+
+def osservati(car):
+    """DEC122: chi il capo osservatore sta seguendo per l'utente, con i progressi, e gli ultimi rapporti finiti con
+    quello che si sapeva prima: prima quelli chiesti dall'utente, poi quelli dei giovani scelti da lui."""
+    L, u = car.lega, car.u
+    o = u.staff.get(sf.OSSERVATORE)
+    return {"incarichi": cn.INCARICHI, "osservatore": o.nome if o is not None else None,
+            "giocatori": [{**breve(car, g), "osservazione": osservazione(car, g)}
+                          for g in (L.giocatori[i] for i in sg.da_osservare(L, u))],
+            "rapporti": [{**breve(car, L.giocatori[x["id"]]), "prima": x["prima"], "tuo": x["tuo"],
+                          "quota": round(100 * x["quota"])} for x in sorted(u.rapporti, key=lambda x: not x["tuo"])]}
+
+
+def record_club(car):
+    """DEC121: vinte e perse del club dell'utente in regular season e il posto nella classifica della lega (quello
+    dell'obiettivo), per la testata; niente prima della prima partita."""
+    st, k = car.lega.stagione, car.numero
+    giocate = sg.giocate(car.lega, k)
+    if not giocate:
+        return None
+    vinte = st.record[k][0]
+    return {"vinte": vinte, "perse": giocate - vinte, "posto": st.provvisoria.get(k)}
 
 
 def provino_fatto(car, g):
@@ -1385,6 +1438,8 @@ def scheda(car, id):
         dr = draft_in_corso(car)
         if dr is not None and not dr.finito and car.tocca_utente(dr):
             d["draft"] = {"motivo": draft.perche_no(dr, u, g)}
+    if d.get("osservato"):   # DEC122
+        d["osservazione"] = osservazione(car, g)
     d["azioni"] = car.azioni_giocatore(g)
     return d
 
@@ -1459,8 +1514,11 @@ def statistiche_giocatore(car, g):
         stat = st.statistiche.get(k)
         x = stat.giocatori.get(g.id) if stat is not None else None
         if x is not None and x["partite"]:
-            esito[nome] = riga_statistiche(x, uso_squadra(y for y in stat.giocatori.values()
-                                                          if y["squadra"] == x["squadra"]))
+            def uso(numero):
+                return uso_squadra(y for y in stat.giocatori.values() if y["squadra"] == numero)
+            esito[nome] = {**riga_statistiche(x, uso(x["squadra"])), "squadra": club(car, x["squadra"])}
+            if nome == "regular" and (tratti := sts.tratti(stat, g.id)):   # DEC120: una riga per club
+                esito[nome]["divise"] = [{**riga_statistiche(t, uso(n)), "squadra": club(car, n)} for n, t in tratti]
     return esito
 
 
@@ -1470,6 +1528,8 @@ def carriera_giocatore(car, g):
     righe = car.carriere.get(g.id, [])
     voci = lambda riga: dict(zip(VOCI_CARRIERA, riga))    # noqa: E731
     squadre = {(stagione, numero_club): ([], []) for stagione, numero_club, _, _ in righe}
+    divise = {r[0]: car.tratti[g.id, r[0]] for r in righe if (g.id, r[0]) in car.tratti}
+    squadre.update({(stagione, k): ([], []) for stagione, tratti in divise.items() for k, _ in tratti})
     if squadre:
         for elenco in car.carriere.values():
             for stagione, numero_club, regular, playoff in elenco:
@@ -1481,9 +1541,13 @@ def carriera_giocatore(car, g):
     esito = []
     for stagione, numero_club, regular, playoff in righe:
         della_regular, dei_playoff = squadre[stagione, numero_club]
-        esito.append({"stagione": stagione, "club": car.nome(numero_club), "sigla": club(car, numero_club)["sigla"],
-                      "regular": riga_statistiche(voci(regular), uso_squadra(della_regular)),
-                      "playoff": riga_statistiche(voci(playoff), uso_squadra(dei_playoff)) if playoff else None})
+        riga = {"stagione": stagione, "club": car.nome(numero_club), "squadra": club(car, numero_club),
+                "regular": riga_statistiche(voci(regular), uso_squadra(della_regular)),
+                "playoff": riga_statistiche(voci(playoff), uso_squadra(dei_playoff)) if playoff else None}
+        if stagione in divise:   # DEC120: una riga per club a chi lo ha cambiato a stagione in corso
+            riga["divise"] = [{**riga_statistiche(dict(zip(sts.VOCI_TRATTO, t)), uso_squadra(squadre[stagione, n][0])),
+                               "squadra": club(car, n)} for n, t in divise[stagione]]
+        esito.append(riga)
     return esito
 
 
@@ -3403,7 +3467,7 @@ LETTURE = {
     "rosa": rosa, "scheda": scheda, "tecnico": tecnico, "classifica": classifica, "calendario": calendario,
     "final_eight": final_eight, "playoff": playoff, "partita": partita, "serie": serie, "leader": leader,
     "premi": premi, "elenco": elenco, "anteprima_scambio": anteprima_scambio, "storia": storia, "notizie": notizie,
-    "tabellone_draft": tabellone_draft, "prossima_classe": prossima_classe, "lotteria": lotteria,
+    "tabellone_draft": tabellone_draft, "prossima_classe": prossima_classe, "lotteria": lotteria, "osservati": osservati,
     "mercato_cerca": mercato_cerca, "movimenti": movimenti, "contratti": contratti, "stipendi": stipendi,
     "bilancio": bilancio,
     "rapporto": rapporto, "statistiche_squadre": statistiche_squadre,
