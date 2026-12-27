@@ -56,6 +56,7 @@ import summer as sm
 import tattica as tt
 import tecnici as tc
 import umore as um
+import weekend as wk
 
 RIVALI = 5                    # DEC114: rivali mostrati nella pagina di un club
 RIGHE = 80                    # righe al massimo negli elenchi, più il totale
@@ -103,12 +104,18 @@ FASI_STAGIONE = ("prestagione", "stagione", "final_eight", "meta", "playoff")   
 VOCI_CARRIERA = albo.VOCI_CARRIERA   # righe delle stagioni passate (gioco.Carriera.carriere)
 NOMI_PREMI = {"mvp": "MVP", "marcatore": "Miglior marcatore", "difensore": "Difensore dell'anno",
               "matricola": "Matricola dell'anno", "sesto_uomo": "Sesto uomo", "migliorato": "Giocatore più migliorato",
+              "allenatore": "Allenatore dell'anno",
               "quintetto": "Quintetto ideale", "quintetto_2": "Secondo quintetto",
               "quintetto_difensivo": "Quintetto difensivo", "mvp_final_eight": "MVP della Final Eight",
               "mvp_finali": "MVP delle finali", "all_star": "All-Star", "mvp_all_star": "MVP dell'All-Star Game",
-              asg.MESE: "Giocatore del mese", asg.SETTIMANA: "Giocatore della settimana"}   # gli ultimi 4: DEC76
+              "mvp_giovani": "MVP della partita dei giovani", wk.TRE: "Gara del tiro da tre",
+              wk.SCHIACCIATE: "Gara delle schiacciate", wk.ABILITA: "Gara di abilità",   # DEC135
+              asg.MESE: "Giocatore del mese", asg.SETTIMANA: "Giocatore della settimana"}   # DEC76
+PREMI_WEEKEND = ("mvp_giovani", *wk.GARE)
 PREMI_LUNGHI = ("all_star", asg.SETTIMANA)   # nella storia non si mandano all'app: li dà la lettura «premi»
-CHIAVE_ALL_STAR = "a1"                       # la partita dell'All-Star Game, come le chiavi di stagione.chiave_gara
+CHIAVE_ALL_STAR, CHIAVE_GIOVANI = "a1", "a2"   # le partite delle stelle e dei giovani, come stagione.chiave_gara
+PROGRAMMA_WEEKEND = ((cal.DATA_GIOVANI, "Partita dei giovani"), (cal.DATA_GARE, "Tiro da tre, schiacciate e abilità"),
+                     (cal.DATA_ALL_STAR, "All-Star Game"))
 COLORI_ALL_STAR = (["#1d4ed8", "#f8fafc"], ["#b91c1c", "#f8fafc"])
 TRADUZIONI = str.maketrans({"đ": "d", "ð": "d", "ł": "l", "ø": "o", "æ": "ae", "œ": "oe", "ı": "i", "þ": "th"})
 
@@ -1466,8 +1473,10 @@ def scheda(car, id):
               "intesa": intesa(car, g), "statistiche": statistiche_giocatore(car, g),
               "stagione_statistiche": L.stagione.numero if L.stagione is not None else None,   # DEC66
               "carriera": carriera_giocatore(car, g), "infortuni": infortuni_giocatore(car, g),
-              "andamento": andamento_giocatore(car, g), "palmares": palmares_giocatore(car, g.id)})
+              "andamento": andamento_giocatore(car, g), "palmares": palmares_giocatore(car, g.id),
+              "aree_ruolo": aree_del_ruolo(car, g)})
     if mio:
+        d["ultime_partite"] = ultime_partite(car, g.id)
         d["umore_dettaglio"] = umore_giocatore(g)
         if g in u.rosa and g.contratto is not None:
             d["taglio"] = costo_taglio(u, g)
@@ -1832,7 +1841,8 @@ def storia_e_oggi(car):
 
 
 def palmares_giocatore(car, gid):
-    """DEC76: titoli, coppe e premi vinti nella lega, stagione in corso compresa: [{premio, volte, stagioni}]."""
+    """DEC76: titoli, coppe e premi vinti nella lega, stagione in corso compresa: [{premio, volte, stagioni}]. Vale anche per
+    un tecnico (DEC136)."""
     vinti = albo.stagioni_premi(storia_e_oggi(car), gid)
     return [{"premio": k, "volte": len(vinti[k]), "stagioni": sorted(set(vinti[k]))}
             for k in ("titoli", "coppe", *NOMI_PREMI) if k in vinti]
@@ -1915,6 +1925,7 @@ def tecnico(car, id):
          "compiti": [compiti.get(k, {}).get("nome", k) for k in t.compiti], "giovani": round(t.giovani),
          "rotazione": t.rotazione, "contratto": contratto(t), "tuo": t.squadra == u.numero}
     noti, adatti = sk.conosce(t), adatti_utente(car)   # LEG209, LEG211: il repertorio e quanto serve alla tua rosa
+    d["palmares"] = palmares_giocatore(car, t.id)
     d["repertorio"] = [riga_schema(n, noti[n], adatti.get(n)) for a in (True, False) for n in sk.noti(t, a)]
     if t in tc.liberi(L.tecnici):
         stipendio = tc.stipendio(t, L.contesto.media_tecnici, L.regole.cassa)
@@ -1993,7 +2004,8 @@ def calendario(car):
     if st is None:
         return {"gare": [], "giornata": 0, "altre": [], "eventi": [], "simula": None}
     giocate = {(r.giornata, r.casa, r.ospite): r for r in st.risultati}
-    gare = [gara_calendario(car, k, giocate) for k in range(1, len(st.calendario) + 1)]
+    tappe = sg.programmi(L) if L.regole.motore else {}
+    gare = [gara_calendario(car, k, giocate, tappe) for k in range(1, len(st.calendario) + 1)]
     simula = None
     if car.fase in ("prestagione", "stagione"):
         andata = car.prossimo_passo() == "andata"
@@ -2002,15 +2014,34 @@ def calendario(car):
             simula = {"da": st.giornata + 1, "a": fine, "data": gare[fine - 1]["data"],
                       "ferma": "playoff" if not andata else "coppa" if L.regole.coppa else "meta"}
     return {"gare": gare, "giornata": st.giornata, "meta": sg.meta(L), "altre": gare_dopo(car),
-            "eventi": eventi_calendario(car), "simula": simula}
+            "eventi": eventi_calendario(car), "simula": simula, "viaggi": viaggi_stagione(car, tappe)}
 
 
-def gara_calendario(car, k, giocate=None):
-    """La riga del calendario dell'utente per la giornata k (da 1) della regular season, con la data (LEG156): la gara
-    giocata (risultato e chiave) o da giocare, o il riposo (DEC35)."""
+def viaggi_stagione(car, tappe):
+    """DEC134: le partite in due giorni di fila e i chilometri dell'utente e, in media, dei club; la sua città per i viaggi
+    e se è quella del nome (LEG288). None senza il motore partita."""
+    if not tappe:
+        return None
+    fila = {k: sum(t.riposo == 1 for t in x.values()) for k, x in tappe.items()}
+    km = {k: sum(t.km for t in x.values()) for k, x in tappe.items()}
+    n = car.numero
+    citta, del_nome = sg.citta_club(car.lega, n)
+    return {"citta": citta, "del_nome": del_nome, "fila": fila[n], "fila_media": round(sum(fila.values()) / len(fila), 1),
+            "km": km[n], "km_media": round(sum(km.values()) / len(km), -2), "piu_km": 1 + sum(x > km[n] for x in km.values()),
+            "club": len(km)}
+
+
+def riposo_gara(tappa):
+    """LEG287, LEG288: i giorni passati dalla gara prima (None: è la prima di un girone) e i chilometri del viaggio."""
+    return {"giorni": tappa.riposo, "km": tappa.km}
+
+
+def gara_calendario(car, k, giocate=None, tappe=None):
+    """La riga del calendario dell'utente per la giornata k (da 1) della regular season, con la data (LEG286): la gara
+    giocata (risultato e chiave) o da giocare, con riposo e viaggio suoi e dell'avversario (DEC134), o il riposo (DEC35)."""
     st = car.lega.stagione
     n = car.numero
-    data = cal.data_giornata(k, len(st.calendario)).isoformat()
+    data = sg.data_gara(st, k, n).isoformat()
     coppia = next(((casa, ospite) for casa, ospite in st.calendario[k - 1] if n in (casa, ospite)), None)
     if coppia is None:
         return {"giornata": k, "data": data, "riposo": True, "giocata": k <= st.giornata}
@@ -2022,6 +2053,10 @@ def gara_calendario(car, k, giocate=None):
         d["neutro"] = True
     if k in st.giornate_coppa:                 # LEG274: vale anche per la coppa
         d["coppa"] = True
+    if tappe is None:
+        tappe = sg.programmi(car.lega) if car.lega.regole.motore else {}
+    if tappe:
+        d["tu"], d["loro"] = riposo_gara(tappe[n][k]), riposo_gara(tappe[ospite if casa == n else casa][k])
     if giocate is None:
         r = next((r for r in st.risultati if (r.giornata, r.casa, r.ospite) == (k, casa, ospite)), None)
     else:
@@ -2101,16 +2136,18 @@ def gare_dopo(car):
 
 
 def eventi_calendario(car):
-    """DEC46, LEG156: i giorni della coppa di metà stagione, dell'All-Star Game (DEC76), del play-in e dei playoff
-    (tutte le gare possibili)."""
+    """DEC46, LEG156: i giorni della coppa di metà stagione, dell'All-Star Weekend (DEC76, DEC135), del play-in e dei
+    playoff (tutte le gare possibili)."""
     f = sg.formato(car.lega)
     eventi = [{"data": cal.data_coppa(i, len(f.turni_coppa)).isoformat(), "tipo": "coppa",
                "testo": f"{f.coppa}: {nome}"} for i, nome in enumerate(f.turni_coppa, start=1)
               if car.lega.regole.coppa]
     if car.lega.regole.motore:
-        a = car.lega.stagione.all_star
-        giocato = {"chiave": CHIAVE_ALL_STAR} if a is not None and a.gara is not None else {}
-        eventi.append({"data": cal.DATA_ALL_STAR.isoformat(), "tipo": "all_star", "testo": "All-Star Game", **giocato})
+        for (giorno, nome), chiave in zip(PROGRAMMA_WEEKEND, (CHIAVE_GIOVANI, None, CHIAVE_ALL_STAR)):
+            a = stelle_in_campo(car.lega.stagione, chiave)
+            giocato = {"chiave": chiave} if a is not None and a.gara is not None else {}
+            eventi.append({"data": giorno.isoformat(), "tipo": "all_star" if chiave == CHIAVE_ALL_STAR else "weekend",
+                           "testo": nome, **giocato})
     eventi += [{"data": cal.data_play_in(k).isoformat(), "tipo": "play_in", "testo": cal.PLAYIN_NOME}
                for k in ((1, 3) if f.con_play_in else ())]
     eventi += [{"data": cal.data_playoff(i, j).isoformat(), "tipo": "playoff",
@@ -2402,20 +2439,33 @@ def mock_draft(car):
 
 
 def premi_in_corso(car):
-    """DEC76: i premi che si danno durante la stagione: gli All-Star (con chi è entrato al posto degli infortunati),
-    l'MVP dell'All-Star Game, i giocatori del mese e della settimana, con il club di quel momento e le cifre."""
+    """DEC76, DEC135: i premi che si danno durante la stagione: gli All-Star (con chi è entrato al posto degli
+    infortunati), l'MVP dell'All-Star Game e chi ha vinto le gare del weekend, i giocatori del mese e della settimana, con
+    il club di quel momento e le cifre."""
     st = car.lega.stagione
     esito, a = {}, st.all_star
     if a is not None:
         esito["all_star"] = [giocatore_premio(car, i, a.club[i]) for i in (*a.convocati, *a.sostituti.values())]
         if a.mvp is not None:
             esito["mvp_all_star"] = mvp_all_star(car, a)
+        esito.update({x["premio"]: x["premiato"] for x in vincitori_weekend(car, a)})
     for tipo in (asg.MESE, asg.SETTIMANA):
         voci = st.premi_periodi.get(tipo)
         if voci:
             esito[tipo] = [{**giocatore_premio(car, v["id"], v["club"]), "cifre": v["cifre"],
                             "quando": periodo_premio(tipo, v, len(st.calendario)),
                             "squadra": [v["vinte"], v["perse"]]} for v in voci]
+    return esito
+
+
+def vincitori_weekend(car, a):
+    """DEC135: l'MVP della partita dei giovani e chi ha vinto le gare: [{premio, premiato}]; vuoto se non si è giocato."""
+    w = a.weekend or {"giovani": None, "gare": []}
+    esito = [{"premio": "mvp_giovani", "premiato": mvp_all_star(car, w["giovani"])}] if w["giovani"] is not None else []
+    for x in w["gare"]:
+        r = x["righe"][0]
+        esito.append({"premio": x["tipo"], "premiato": {**giocatore_premio(car, r["id"], r["club"]),
+                                                       "cifre": {"finale": r["turni"][wk.FINALE]["punti"]}}})
     return esito
 
 
@@ -2437,52 +2487,80 @@ def squadre_all_star(car, a):
     return esito
 
 
-def all_star(car):
-    """DEC76: l'All-Star Game della stagione in corso: i 24 convocati (titolare, capitano, infortunato, chi lo
-    sostituisce, squadra), le due squadre con il tecnico, il risultato (si apre con partita «a1») e l'MVP."""
-    L, st = car.lega, car.lega.stagione
-    a = st.all_star if st is not None else None
-    data = cal.DATA_ALL_STAR.isoformat()
-    if a is None:
-        return {"attivo": False, "data": data}
-    lato = {i: k for k, squadra in enumerate(a.squadre) for i in squadra}
+def stella(car, a, i):
+    g = car.lega.giocatori[i]
+    return {"id": i, "nome": g.nome, "pos": g.posizione, "ruolo": g.ruolo, "club": club(car, a.club[i]),
+            "titolare": i in a.titolari, "capitano": i in a.capitani,
+            "squadra": next((k for k, squadra in enumerate(a.squadre) if i in squadra), None),
+            "utente": a.club[i] == car.numero}
 
-    def uno(i):
-        g = L.giocatori[i]
-        return {"id": i, "nome": g.nome, "pos": g.posizione, "ruolo": g.ruolo, "club": club(car, a.club[i]),
-                "titolare": i in a.titolari, "capitano": i in a.capitani, "squadra": lato.get(i),
-                "utente": a.club[i] == car.numero}
+
+def partita_stelle(car, a, chiave):
+    """Una partita del weekend giocata: le due squadre con il tecnico, il risultato (si apre con la chiave) e l'MVP."""
+    squadre = squadre_all_star(car, a)
+    return {"squadre": [{"club": s, "tecnico": {"nome": t, "club": club(car, k)},
+                         "giocatori": [stella(car, a, i) for i in ids]}
+                        for s, (t, k), ids in zip(squadre, a.tecnici, a.squadre)],
+            "gara": {"chiave": chiave, "casa": squadre[0], "ospite": squadre[1], "punti": list(a.gara["punti"]),
+                     "supplementari": a.gara["supplementari"], "dettaglio": True},
+            "mvp": mvp_all_star(car, a)}
+
+
+def gara_weekend(car, x):
+    """LEG290: una gara del sabato: chi ha partecipato, dal primo all'ultimo, con i punti (o i secondi) di ogni turno e i
+    voti delle schiacciate; il terzo turno e i seguenti sono spareggi."""
+    righe = []
+    for r in x["righe"]:
+        g = car.lega.giocatori[r["id"]]
+        righe.append({"id": g.id, "nome": g.nome, "pos": g.posizione, "club": club(car, r["club"]),
+                      "utente": r["club"] == car.numero, "turni": r["turni"]})
+    return {"tipo": x["tipo"], "nome": NOMI_PREMI[x["tipo"]], "righe": righe}
+
+
+def all_star(car):
+    """DEC76, DEC135: l'All-Star Weekend della stagione in corso: il programma; i 24 convocati (titolare, capitano,
+    infortunato, chi lo sostituisce, squadra); poi le due squadre con il tecnico, il risultato (si apre con partita «a1») e
+    l'MVP, la partita dei giovani (partita «a2», None se non si è giocata) e le gare del sabato."""
+    st = car.lega.stagione
+    a = st.all_star if st is not None else None
+    esito = {"attivo": a is not None, "data": cal.DATA_ALL_STAR.isoformat(),
+             "programma": [{"data": d.isoformat(), "nome": nome} for d, nome in PROGRAMMA_WEEKEND]}
+    if a is None:
+        return esito
     convocati = []
     for i in a.convocati:
         nuovo = a.sostituti.get(i)
-        convocati.append({**uno(i), "fuori": nuovo is not None or a.gara is None and L.giocatori[i].salute.fuori > 0,
-                          "sostituto": uno(nuovo) if nuovo else None})
-    esito = {"attivo": True, "data": data, "convocati": convocati, "gara": None, "squadre": [], "mvp": None}
+        convocati.append({**stella(car, a, i),
+                          "fuori": nuovo is not None or a.gara is None and car.lega.giocatori[i].salute.fuori > 0,
+                          "sostituto": stella(car, a, nuovo) if nuovo else None})
+    esito.update(convocati=convocati, gara=None, squadre=[], mvp=None, giovani=None, gare=[])
     if a.gara is not None:
-        squadre = squadre_all_star(car, a)
-        esito["squadre"] = [{"club": s, "tecnico": {"nome": t, "club": club(car, k)}, "giocatori": [uno(i) for i in ids]}
-                            for s, (t, k), ids in zip(squadre, a.tecnici, a.squadre)]
-        esito["gara"] = {"chiave": CHIAVE_ALL_STAR, "casa": squadre[0], "ospite": squadre[1],
-                         "punti": list(a.gara["punti"]), "supplementari": a.gara["supplementari"], "dettaglio": True}
-        esito["mvp"] = mvp_all_star(car, a)
+        esito.update(partita_stelle(car, a, CHIAVE_ALL_STAR))
+    if a.weekend:
+        giovani = a.weekend["giovani"]
+        esito["giovani"] = partita_stelle(car, giovani, CHIAVE_GIOVANI) if giovani is not None else None
+        esito["gare"] = [gara_weekend(car, x) for x in a.weekend["gare"]]
     return esito
 
 
 def all_star_breve(car):
-    """DEC76: per l'Ufficio: i convocati del club dell'utente, i capitani e, giocata la partita, risultato e MVP."""
+    """DEC76: per l'Ufficio: i convocati del club dell'utente, i capitani e, giocata la partita, risultato, MVP e chi ha
+    vinto le gare del weekend (DEC135)."""
     d = all_star(car)
     if not d["attivo"]:
         return None
     tutti = d["convocati"] + [x["sostituto"] for x in d["convocati"] if x["sostituto"]]
-    capitani = (car.lega.stagione.all_star.capitani or [x["id"] for x in d["convocati"][:2]])
+    a = car.lega.stagione.all_star
+    capitani = a.capitani or [x["id"] for x in d["convocati"][:2]]
     return {"data": d["data"], "miei": [x for x in tutti if x["utente"]], "gara": d["gara"], "mvp": d["mvp"],
+            "weekend": vincitori_weekend(car, a),
             "capitani": [next(x for x in tutti if x["id"] == i) for i in capitani]}
 
 
 def titolo_gara(chiave, f, t=None):
     """Il titolo di una gara dalla sua chiave; t: il torneo per la prima scelta, se c'è."""
-    if chiave == CHIAVE_ALL_STAR:
-        return "All-Star Game"
+    if chiave in (CHIAVE_ALL_STAR, CHIAVE_GIOVANI):
+        return "All-Star Game" if chiave == CHIAVE_ALL_STAR else "Partita dei giovani"
     testa = chiave.split("-")
     k = int(testa[0][1:])
     if chiave.startswith("r"):
@@ -2498,14 +2576,22 @@ def titolo_gara(chiave, f, t=None):
     return f"{cal.PLAYOFF_NOME} · {f.turni[k - 1]} · gara {testa[3]}"
 
 
+def stelle_in_campo(st, chiave):
+    """L'AllStar della partita con questa chiave: quella delle stelle o quella dei giovani."""
+    a = st.all_star if st is not None and chiave in (CHIAVE_ALL_STAR, CHIAVE_GIOVANI) else None
+    return a.weekend["giovani"] if a is not None and chiave == CHIAVE_GIOVANI and a.weekend else \
+        a if chiave == CHIAVE_ALL_STAR else None
+
+
 def partita(car, chiave):
     """Il dettaglio di una gara: punteggio con i parziali, statistiche di squadra, tabellino per giocatore (MIN, PT,
     TIRI da due e da tre insieme, 3P, TL, RO, RIM, AST, REC, STO, PP, FAL, +/−, VAL), andamento del punteggio e
     cronaca, se tenuti (DEC32), e la fine di ogni periodo in secondi giocati (per il grafico dell'andamento). Con la
-    chiave «a1» l'All-Star Game (DEC76): le squadre sono dei capitani e ogni giocatore ha la sigla del suo club."""
+    chiave «a1» l'All-Star Game (DEC76), con «a2» la partita dei giovani (DEC135): le squadre sono dei capitani e ogni
+    giocatore ha la sigla del suo club."""
     L = car.lega
     st = L.stagione
-    a = st.all_star if st is not None and chiave == CHIAVE_ALL_STAR else None
+    a = stelle_in_campo(st, chiave)
     estiva = partita_summer(car, chiave)
     if a is not None and a.gara is not None:
         d, in_campo = {"competizione": "all_star", **a.gara}, squadre_all_star(car, a)
@@ -2639,6 +2725,98 @@ def statistiche_squadre(car, competizione="regular"):
     return {"competizione": competizione, "righe": righe, "lega": lega}
 
 
+# ---------------------------------------------------------------- grafici (DEC133)
+
+# le voci di squadra messe accanto a quelle degli altri club; falso: è meglio averne meno
+VOCI_CONFRONTO = (("offensivo", True), ("difensivo", False), ("efg", True), ("3p", True), ("tl", True), ("rimbalzi", True),
+                  ("assist", True), ("palle_perse", False))
+MARCATORI_GRAFICO = 10
+PARTITE_GRAFICO = 20
+
+
+def posti_per_giornata(car):
+    """DEC133: numero → il posto in classifica dopo ogni giornata giocata, con lo stesso ordine della classifica
+    provvisoria (percentuale di vittorie, poi differenza punti)."""
+    st = car.lega.stagione
+    conti = {k: [0, 0, 0] for k in st.record}            # vinte, giocate, differenza
+    posti = {k: [] for k in st.record}
+    per_giornata = [[] for _ in range(st.giornata)]
+    for r in st.risultati:
+        per_giornata[r.giornata - 1].append(r)
+    for gare in per_giornata:
+        for r in gare:
+            d = r.punti_casa - r.punti_ospite
+            for k, x in ((r.casa, d), (r.ospite, -d)):
+                conti[k][0] += x > 0
+                conti[k][1] += 1
+                conti[k][2] += x
+        for i, k in enumerate(sorted(conti, key=lambda k: (-conti[k][0] / max(1, conti[k][1]), -conti[k][2], k)), start=1):
+            posti[k].append(i)
+    return posti
+
+
+def grafici(car):
+    """DEC133: i dati dei grafici delle statistiche nella regular season: le partite dell'utente con lo scarto, il posto in
+    classifica di ogni club dopo ogni giornata, le voci di squadra contro la lega, attacco e difesa dei club, i marcatori
+    della rosa e il posto dell'utente nelle stagioni finite."""
+    L, st, n = car.lega, car.lega.stagione, car.numero
+    storia_ = [{"stagione": x["stagione"], "posizione": x["utente"]["posizione"], "campione": x["campione"] == x["utente"]["club"]}
+               for x in car.storia if x.get("utente")]
+    vuoti = {"partite": [], "posti": [], "voci": [], "squadre": [], "lega": None, "marcatori": [], "stagioni": storia_}
+    if st is None or not st.giornata:
+        return vuoti
+    partite = [gara_calendario(car, r.giornata, {(r.giornata, r.casa, r.ospite): r}, {}) for r in st.risultati
+               if n in (r.casa, r.ospite)]
+    q = statistiche_squadre(car)
+    mia = next((r for r in q["righe"] if r["club"]["numero"] == n), None)
+    voci = []
+    for voce, alto in VOCI_CONFRONTO if mia else ():
+        valori = [r[voce] for r in q["righe"]]
+        meglio = sum(v > mia[voce] if alto else v < mia[voce] for v in valori)
+        voci.append({"voce": voce, "alto": alto, "valore": mia[voce], "media": q["lega"][voce], "minimo": min(valori),
+                     "massimo": max(valori), "posto": meglio + 1, "club": len(valori)})
+    stat = statistiche(car)
+    marcatori = sorted(((per_partita(x, ("punti",)), gid, x["partite"]) for g in car.u.rosa
+                        if (x := stat.giocatori.get(gid := g.id)) and x["partite"]), key=lambda t: (-t[0], t[1])) if stat else []
+    return {**vuoti, "partite": partite,
+            "posti": [{"club": club(car, k), "posti": v} for k, v in posti_per_giornata(car).items()],
+            "voci": voci, "squadre": [{k: r[k] for k in ("club", "offensivo", "difensivo", "netto")} for r in q["righe"]],
+            "lega": {k: q["lega"][k] for k in ("offensivo", "difensivo")} if q["lega"] else None,
+            "marcatori": [{"id": gid, "nome": L.giocatori[gid].nome, "punti": v, "partite": p}
+                          for v, gid, p in marcatori[:MARCATORI_GRAFICO]]}
+
+
+def ultime_partite(car, gid):
+    """DEC133: le ultime partite di un giocatore tra quelle del club dell'utente, le sole di cui resta il tabellino (DEC32): punti,
+    minuti e valutazione, dalla più vecchia."""
+    st = car.lega.stagione
+    esito = []
+    for chiave, d in (st.dettagli if st is not None else {}).items():
+        if not d["utente"]:
+            continue
+        lato = 0 if d["casa"] == car.numero else 1
+        riga = next((r for r in d["tabellino"][lato] if r[0] == gid), None)
+        if riga is None or not riga[2]:
+            continue
+        x = dict(zip(sg.VOCI_TABELLINO, riga[2:]))
+        esito.append({"chiave": chiave, "avversario": club(car, d["ospite"] if lato == 0 else d["casa"]),
+                      "vinta": d["punti"][lato] > d["punti"][1 - lato],
+                      **{v: round(x[v]) for v in ("punti", "minuti", "valutazione", "assist")},
+                      "rimbalzi": x["rimbalzi_offensivi"] + x["rimbalzi_difensivi"]})
+    return esito[-PARTITE_GRAFICO:]
+
+
+def aree_del_ruolo(car, g):
+    """DEC133: le aree medie dei giocatori della lega nella stessa posizione, come le stima l'utente."""
+    altri = [x for s in car.lega.squadre for x in s.rosa if x.posizione == g.posizione]
+    if not altri:
+        return None
+    somme = collections.Counter()
+    for x in altri:
+        somme.update(aree(x, stima(car, x)[0] - x.valore))
+    return {a: round(v / len(altri)) for a, v in somme.items()}
+
+
 # ---------------------------------------------------------------- premi, storia, notizie
 
 def giocatore_premio(car, gid, numero_club=None):
@@ -2665,13 +2843,16 @@ def cifra_notizia(k, voce):
         return f", {virgola(x['punti'])} punti a partita"
     if k == "migliorato" and "valutazione_prima" in x:
         return f", valutazione da {virgola(x['valutazione_prima'])} a {virgola(x['valutazione'])}"
+    if k == "allenatore":
+        return f", {x['vinte']}-{x['perse']}"
     return ""
 
 
 def premi_stagione(car):
     """I premi della stagione in corso, con il club in cui il giocatore li ha vinti (quello della competizione) e le sue
     cifre a partita lì: regular season, Final Eight o finali; per il più migliorato anche la valutazione media della
-    stagione prima. In coda quelli dati durante la stagione (DEC76)."""
+    stagione prima; per l'allenatore dell'anno (LEG294) le vittorie, le sconfitte e le vittorie attese. In coda quelli dati
+    durante la stagione (DEC76)."""
     st = car.lega.stagione
     competizioni = {"mvp_final_eight": sg.FINAL_EIGHT, "mvp_finali": sg.FINALI}
 
@@ -2684,7 +2865,12 @@ def premi_stagione(car):
             if k == "migliorato" and gid in (st.valutazioni_prima or {}):
                 voce["cifre"]["valutazione_prima"] = round(st.valutazioni_prima[gid], 1)
         return voce
-    return {k: premio(v, k) if isinstance(v, str) else [premio(i, k) for i in v]
+
+    def tecnico_premiato(v):
+        t = next(t for t in car.lega.tecnici if t.id == v["id"])
+        return {"id": t.id, "nome": t.nome, "numero": v["club"], "club": car.nome(v["club"]), "tecnico": True,
+                "cifre": {k: v[k] for k in ("vinte", "perse", "attese")}}
+    return {k: premio(v, k) if isinstance(v, str) else tecnico_premiato(v) if isinstance(v, dict) else [premio(i, k) for i in v]
             for k, v in (st.premi or {}).items() if v} | premi_in_corso(car)
 
 
@@ -2808,7 +2994,11 @@ def albo_lega(car):
     L, st = car.lega, car.lega.stagione
     palmares = albo.palmares(storia_e_oggi(car))
 
+    tecnici = {t.id: t for t in L.tecnici}
+
     def chi(gid):
+        if gid in tecnici:      # DEC136: nel palmarès c'è anche l'allenatore dell'anno
+            return {"id": gid, "nome": tecnici[gid].nome, "ritirato": tecnici[gid].stato == tc.RITIRATO, "tecnico": True}
         g = L.giocatori.get(gid)
         return {"id": gid, "nome": g.nome if g else gid, "ritirato": bool(g is not None and g.ritirato)}
 
@@ -3784,7 +3974,7 @@ LETTURE = {
     "tabellone_draft": tabellone_draft, "prossima_classe": prossima_classe, "lotteria": lotteria, "osservati": osservati,
     "mercato_cerca": mercato_cerca, "movimenti": movimenti, "contratti": contratti, "stipendi": stipendi,
     "bilancio": bilancio,
-    "rapporto": rapporto, "statistiche_squadre": statistiche_squadre,
+    "rapporto": rapporto, "statistiche_squadre": statistiche_squadre, "grafici": grafici,
     "classifica_forza": classifica_forza, "corsa_mvp": corsa_mvp, "mock_draft": mock_draft,
     "albo": albo_lega, "confronto": confronto, "cerca_giocatori": cerca_giocatori, "rotazione": rotazione,
     "schemi": schemi, "piano": piano, "all_star": all_star, "summer": summer, "summer_liberi": summer_liberi,

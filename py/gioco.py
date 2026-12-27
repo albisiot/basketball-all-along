@@ -917,7 +917,7 @@ class Carriera:
                 giorno = date.fromisoformat(str(data))
             except ValueError:
                 raise ValueError("Data non valida") from None
-            obiettivo = cal.giornate_fino(giorno, len(st.calendario))
+            obiettivo = sg.giornate_fino(st, giorno, self.numero)
             if obiettivo <= st.giornata:
                 raise ValueError("Fino a quel giorno non c'è nessuna giornata da giocare")
         else:
@@ -1058,7 +1058,7 @@ class Carriera:
                          f"{quante}. Alla {self.formato.coppa} vanno le prime {self.formato.squadre_coppa}.", "utente")
 
     def notizie_all_star(self):
-        """DEC76: i convocati (dopo l'andata) o il risultato dell'All-Star Game (a metà stagione)."""
+        """DEC76, DEC135: i convocati (dopo l'andata) o i risultati dell'All-Star Weekend (a metà stagione)."""
         d = vs.all_star_breve(self)
         if d is None:
             return
@@ -1072,11 +1072,17 @@ class Carriera:
                                                   else "convocato ") + ", ".join(x["nome"] for x in d["miei"]) + ".",
                              "utente")
             return
+        if d["weekend"]:
+            mio = any(x["premiato"]["numero"] == self.numero for x in d["weekend"])
+            self.notizia("All-Star Weekend: " + "; ".join(
+                f"{vs.NOMI_PREMI[x['premio']].replace('Gara', 'gara')} {x['premiato']['nome']} ({x['premiato']['club']})"
+                for x in d["weekend"]) + ".",
+                "utente" if mio else "lega")
         g = d["gara"]
         prima, seconda = (0, 1) if g["punti"][0] > g["punti"][1] else (1, 0)
         nomi = (g["casa"]["nome"], g["ospite"]["nome"])
         self.trofeo("all_star", d["mvp"]["numero"], squadre=list(nomi), punti=g["punti"], premiato=d["mvp"],
-                    miei=[{"id": x["id"], "nome": x["nome"]} for x in d["miei"]])
+                    miei=[{"id": x["id"], "nome": x["nome"]} for x in d["miei"]], weekend=d["weekend"])
         self.notizia(f"All-Star Game: {nomi[prima]} batte {nomi[seconda]} {g['punti'][prima]}-{g['punti'][seconda]}. "
                      f"MVP {d['mvp']['nome']} ({d['mvp']['club']}).",
                      "utente" if d["mvp"]["numero"] == self.numero else "lega")
@@ -1288,6 +1294,8 @@ class Carriera:
                 f"{vs.nome_premio(k, self.formato)} {v['nome']} ({v['club']}{vs.cifra_notizia(k, v)})"
                 for k, v in premi.items() if isinstance(v, dict) and k in st.premi)
                 + ".", "lega")
+        if (premi.get("allenatore") or {}).get("numero") == self.numero:   # DEC136
+            self.notizia(f"Il tuo tecnico {premi['allenatore']['nome']} è l'allenatore dell'anno.", "utente")
         self.riepilogo = {"stagione": st.numero, "posizione": posizione, "obiettivo": list(st.obiettivi[self.numero]),
                           "fiducia_prima": round(fiducia), "fiducia": round(u.direttore.fiducia),
                           "campione": self.nome(st.campione), "final_eight": self.nome(st.final_eight[-1][0].vincente) if st.final_eight else None,
@@ -2438,6 +2446,8 @@ class Carriera:
             st.giornate_coppa, st.classifica_coppa = [], []
             if st.calendario and not st.giornata:
                 sg.estrai_coppa(self.lega)
+        if st is not None and "giorni" not in st.__dict__:   # DEC134
+            sg.fissa_giorni(self.lega)
         if st is not None and "graduatorie" not in st.__dict__:   # DEC127, DEC128: escono dalla fine del prossimo mese
             st.graduatorie = gd.vuote()
             if st.calendario and not st.giornata:
@@ -2458,7 +2468,7 @@ class Carriera:
         if st is not None and "importanze" not in st.__dict__:   # DEC74
             st.importanze = []
         if st is not None:   # DEC76: a stagione cominciata i premi partono dalla prossima giornata
-            for nome, vuoto in (("all_star", None), ("periodi", {}), ("premi_periodi", {})):
+            for nome, vuoto in (("all_star", None), ("periodi", {}), ("premi_periodi", {}), ("attese", {}), ("panchine", {})):
                 st.__dict__.setdefault(nome, vuoto)
         if st is not None:   # DEC54: mercato in stagione
             for nome, vuoto in (("rifiuti_svincolati", {}), ("coperti", set()), ("firme_stagione", [])):

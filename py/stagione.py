@@ -17,6 +17,7 @@ il suo dettaglio per l'app (registra_gara, DEC32); la simulazione senza utente n
 """
 import collections
 import dataclasses
+import functools
 import math
 import random
 import statistics
@@ -60,6 +61,8 @@ import statistiche as sts
 import tattica as tt
 import umore as um
 import tecnici as tc
+import viaggi as vg
+import weekend as wk
 
 # competizioni di cui si tengono le statistiche quando gioca il motore
 REGULAR, FINAL_EIGHT, PLAY_IN, PLAYOFF, FINALI = "regular", "final_eight", "play_in", "playoff", "finali"
@@ -498,11 +501,11 @@ def scegli_rotazione(s, quale, indicazioni):
     s.rotazioni[quale] = indicazioni
 
 
-def formazione_gara(lega, s, competizione, importanza=tt.NORMALE):
+def formazione_gara(lega, s, competizione, importanza=tt.NORMALE, tappa=None):
     """LEG061, LEG173: la formazione della gara secondo la sua importanza, con i soli disponibili meno chi riposa (solo
     in regular season). Si rifà solo quando cambiano i giocatori, il tecnico o l'importanza. Energia, bonus e rischio
     di ogni giocatore vengono dalla sua salute; al bonus si aggiungono adesione (LEG067) e morale (LEG072); la
-    formazione riceve l'intesa delle coppie (LEG064)."""
+    formazione riceve l'intesa delle coppie (LEG064). tappa: riposo e viaggio della gara (LEG287, LEG288)."""
     st = lega.stagione
     pronti = disponibili(s, competizione not in SENZA_SQUALIFICHE,
                          giovani_pronti(lega, s) if competizione == REGULAR else ())
@@ -526,13 +529,14 @@ def formazione_gara(lega, s, competizione, importanza=tt.NORMALE):
         st.chiavi[s.numero] = chiave
     f = st.formazioni[s.numero]
     richieste, comp, morale = st.richieste[s.numero], tecnico.competenze, tt.effetto_morale(s.morale)
+    gambe = vg.peso(tappa)
     for x in f.giocatori:
         g = lega.giocatori[x.id]
         x.energia, bonus, x.rischio, x.recidiva = sl.per_la_gara(g)
         x.tendenze = g.tendenze_attuali()
         riduzione = it.riduzione_stile(it.familiarita_con(lega.intesa, x.id, tecnico.id))
         adesione = tt.adesione(x.tendenze, richieste[x.id], comp, riduzione, campo.dissonanza)
-        x.bonus = bonus + adesione + morale + um.effetto(g.umore)   # DEC45, LEG151
+        x.bonus = bonus + adesione + morale + um.effetto(g.umore) - gambe   # DEC45, LEG151
         if competizione == REGULAR:
             st.adesioni[0] += adesione
             st.adesioni[1] += 1
@@ -552,18 +556,19 @@ def formazione_gara(lega, s, competizione, importanza=tt.NORMALE):
     return f
 
 
-def dopo_gara(lega, s, tabellino, competizione):
+def dopo_gara(lega, s, tabellino, competizione, tappe=None):
     """Dopo ogni gara della squadra: salute (LEG053-LEG058, con l'intensità degli allenamenti, LEG077) e disciplina
-    (LEG060)."""
+    (LEG060). tappe: il programma del club in regular season: da lì i giorni e il viaggio fino alla prossima gara."""
     st = lega.stagione
     f = st.formazioni[s.numero]
     carico = al.intensita(s.intensita)
+    giorni, km = fino_alla_prossima(st, tappe, st.giornata + 1) if tappe else (1.0, 0)
     eventi = sl.dopo_gara(s.tutti, {i: r["minuti"] for i, r in tabellino.items()},
                           {i for i, r in tabellino.items() if r["infortunio"]},
                           pt.intensita_difesa(f.dimensioni, f.difesa), preparazione(lega, s),
                           sf.valore(s, sf.MEDICO, "riabilitazione"), sf.valore(s, sf.MEDICO, "diagnosi"), lega.rnd,
                           squalifiche=competizione not in SENZA_SQUALIFICHE, recupero=carico.recupero,
-                          allenamento=carico.allenamento)
+                          allenamento=carico.allenamento, giorni=giorni, km=km)
     st.infortuni += [(competizione, s.numero) + e for e in eventi]
     conta = None if competizione in SENZA_SQUALIFICHE else "regular" if competizione == REGULAR else "playoff"
     for i, r in tabellino.items():
@@ -593,8 +598,11 @@ def gare(lega, competizione, playoff=False):
             return esito
         return da_forza
 
+    tappe = programmi(lega) if competizione == REGULAR else {}
+
     def gioca(casa, ospite, neutro=False, turno=None):
         a, b = lega.per_numero[casa], lega.per_numero[ospite]
+        ta, tb = tappe.get(casa, {}), tappe.get(ospite, {})
         sentita = rv.MORALE[rv.livello(lega.rivali, casa, ospite)]
         campo = 0.0 if neutro else cal.FATTORE_CAMPO / cal.PUNTI_PER_FORZA
         prevista = forza_gara(lega, a) - forza_gara(lega, b) + campo
@@ -608,8 +616,8 @@ def gare(lega, competizione, playoff=False):
                 giudizi[i] = (tt.con_priorita(giudizi[i][0], priorita, s.utente), giudizi[i][1])
         for s in (a, b):
             st.intensita.append((competizione, s.numero, intensita_gara(lega, s, competizione)))
-        fa = formazione_gara(lega, a, competizione, giudizi[0][0])
-        fb = formazione_gara(lega, b, competizione, giudizi[1][0])
+        fa = formazione_gara(lega, a, competizione, giudizi[0][0], ta.get(st.giornata + 1))
+        fb = formazione_gara(lega, b, competizione, giudizi[1][0], tb.get(st.giornata + 1))
         ritorni = ex_in_gara(lega, fa, b, False) + ex_in_gara(lega, fb, a, not neutro)
         diff = forza_formazione(lega, a) - forza_formazione(lega, b) + campo
         for f, s, d in ((fa, a, diff), (fb, b, -diff)):
@@ -627,8 +635,8 @@ def gare(lega, competizione, playoff=False):
             asg.registra(st.periodi, st.giornata + 1, esito, casa, ospite)
         if competizione == PLAYOFF and turno == cal.FINALE:
             sts.registra(st.statistiche.setdefault(FINALI, sts.Statistiche()), esito, casa, ospite)
-        dopo_gara(lega, a, esito.tabellino[0], competizione)
-        dopo_gara(lega, b, esito.tabellino[1], competizione)
+        dopo_gara(lega, a, esito.tabellino[0], competizione, ta)
+        dopo_gara(lega, b, esito.tabellino[1], competizione, tb)
         attesa = cal.probabilita_vittoria(diff, neutro=True)
         vinta = esito.punti[0] > esito.punti[1]
         a.morale = tt.dopo_gara(a.morale, vinta, attesa, sentita)
@@ -2428,6 +2436,7 @@ def inizio(lega):
     dr.fissa_obiettivi(lega.squadre, lambda s: s.rotazione.forza + tc.effetto(s.tecnico))
     st.obiettivi = {s.numero: s.direttore.obiettivo for s in lega.squadre}
     st.calendario, st.neutre = cal.calendario_gironi(numeri(lega), lega.rnd, gironi(lega))
+    fissa_giorni(lega)
     st.record = {s.numero: [0, 0] for s in lega.squadre}
     estrai_coppa(lega)
     piani_inizio(lega)
@@ -2449,6 +2458,19 @@ def apri_graduatorie(lega):
     lega.stagione.graduatorie = gd.vuote()
     if lega.regole.motore:
         aggiorna_graduatorie(lega)
+
+
+def apri_panchine(lega):
+    """LEG294: prima della prima giornata, quante gare si aspetta di vincere ogni club. In un salvataggio di prima di DEC136 si
+    fa al primo passaggio, e le gare già giocate vanno al tecnico di oggi."""
+    st = lega.stagione
+    if st.attese or not lega.regole.motore:
+        return
+    st.attese = gd.attese(lega.squadre)
+    for k, (vinte, _) in st.record.items():
+        t = lega.per_numero[k].tecnico
+        if t is not None and (n := giocate(lega, k)):
+            st.panchine[k] = {t.id: [n, vinte]}
 
 
 def aggiorna_graduatorie(lega):
@@ -2484,6 +2506,47 @@ def premia_con_scelta(lega):
     st = lega.stagione
     return (lega.regole.premio_coppa == rg.SCELTA and st.tabellone_final_eight is not None
             and st.tabellone_final_eight.finito)
+
+
+def fissa_giorni(lega):
+    """LEG286: il giorno di ogni gara della regular season, con un caso suo (seme della carriera e stagione): il resto della
+    lega non cambia. A stagione cominciata le giornate già giocate tengono la data che avevano."""
+    st = lega.stagione
+    st.giorni = cal.giorni_gare(st.calendario, random.Random(f"{lega.seme}|giorni|{st.numero}"), st.giornata)
+
+
+def citta_club(lega, numero):
+    """LEG288: (città, vero se è quella del nome) di un club, per i viaggi."""
+    return vg.citta(lega.seme, numero, lega.per_numero[numero].nome)
+
+
+def programmi(lega):
+    """LEG286-LEG288: numero → {giornata: viaggi.Tappa}: giorni, riposi e chilometri di ogni club nella regular season."""
+    st = lega.stagione
+    return vg.programmi(st, {k: citta_club(lega, k)[0] for k in st.record},
+                        lambda g, casa: vg.campo_neutro(lega.seme, st.numero, g, casa), meta(lega))
+
+
+def data_gara(st, k, numero):
+    """LEG286: la data della gara di un club nella giornata k (da 1); se riposa, quella della giornata."""
+    for coppia, giorno in zip(st.calendario[k - 1], st.giorni[k - 1]):
+        if numero in coppia:
+            return cal.data_da_giorno(giorno)
+    return cal.data_giornata(k, len(st.calendario))
+
+
+def giornate_fino(st, giorno, numero):
+    """LEG286: quante giornate il club ha giocato (o riposato) entro quel giorno compreso."""
+    return sum(1 for k in range(1, len(st.calendario) + 1) if data_gara(st, k, numero) <= giorno)
+
+
+def fino_alla_prossima(st, tappe, k):
+    """LEG287, LEG288: (giorni in rapporto alla media del girone, chilometri) dalla gara della giornata k alla prossima del club;
+    dopo l'ultima di un girone il riposo è lungo e il viaggio non conta."""
+    dopo = next((tappe[j] for j in range(k + 1, len(st.calendario) + 1) if j in tappe), None)
+    if dopo is None or dopo.riposo is None:
+        return sl.RECUPERO_GIORNI[1], 0
+    return dopo.riposo / cal.passo_medio(k, len(st.calendario)), dopo.km
 
 
 def estrai_coppa(lega):
@@ -2540,6 +2603,7 @@ def completa_classe(lega):
 
 def gioca_giornate(lega, fino):
     st = lega.stagione
+    apri_panchine(lega)
     gioca = gare(lega, REGULAR)
     while st.giornata < fino:
         st.giorno += 1
@@ -2552,6 +2616,8 @@ def gioca_giornate(lega, fino):
             for k, fatti, subiti in ((casa, pc, po), (ospite, po, pc)):
                 st.record[k][0] += fatti > subiti
                 st.record[k][1] += fatti - subiti
+                if st.attese:
+                    gd.conta_panchina(st.panchine, k, lega.per_numero[k].tecnico, fatti > subiti)
         st.giornata += 1
         fatte = {k: giocate(lega, k) for k in st.record}
         ordine = sorted(st.record, key=lambda k: (-st.record[k][0] / max(1, fatte[k]), -st.record[k][1], k))
@@ -2581,8 +2647,9 @@ def andata(lega):
 
 
 def all_star(lega):
-    """DEC76, LEG177: l'All-Star Game, tra la coppa e il girone di ritorno. Non cambia la lega: il suo caso viene dal
-    seme della carriera e dal numero della stagione, i giocatori non prendono stanchezza, infortuni o record."""
+    """DEC76, DEC135: l'All-Star Weekend, tra la coppa e il girone di ritorno: la partita dei giovani (LEG289), le gare
+    (LEG290-LEG293) e l'All-Star Game (LEG177). Non cambia la lega: il suo caso viene dal seme della carriera e dal numero
+    della stagione, i giocatori non prendono stanchezza, infortuni o record."""
     st = lega.stagione
     if not lega.regole.motore:
         return
@@ -2590,13 +2657,18 @@ def all_star(lega):
     a = st.all_star = st.all_star or asg.convoca(regular, lega.giocatori)
     if a is None or a.gara is not None:
         return
-    asg.sostituisci(a, regular, lega.giocatori, lambda g: sl.disponibile(g, squalifiche=False))
-    panchine = [s for s in (lega.per_numero[k] for k in st.classifica_meta) if s.tecnico is not None][:2]
-    while len(panchine) < 2:   # quasi tutti i club senza tecnico: i traghettatori
+    disponibile = functools.partial(sl.disponibile, squalifiche=False)
+    asg.sostituisci(a, regular, lega.giocatori, disponibile)
+    panchine = [s for s in (lega.per_numero[k] for k in st.classifica_meta) if s.tecnico is not None][:4]
+    while len(panchine) < 4:   # quasi tutti i club senza tecnico: i traghettatori
         panchine.append(next(s for s in lega.squadre if s not in panchine))
-    esito = asg.gioca(a, regular, lega.giocatori, [(tecnico_in_panchina(lega, s), s.numero) for s in panchine],
-                      lega.dati, f"{lega.seme}|all-star|{st.numero}")
-    a.gara = dettaglio(esito)
+    tecnici = [(tecnico_in_panchina(lega, s), s.numero) for s in panchine]
+    seme = f"{lega.seme}|all-star|{st.numero}"
+    a.gara = dettaglio(asg.gioca(a, regular, lega.giocatori, tecnici[:2], lega.dati, seme))
+    giovani = wk.giovani(regular, lega.giocatori, disponibile)
+    if giovani is not None:
+        giovani.gara = dettaglio(asg.gioca(giovani, regular, lega.giocatori, tecnici[2:], lega.dati, f"{seme}|giovani"))
+    a.weekend = {"giovani": giovani, "gare": wk.gare(regular, lega.giocatori, disponibile, lega.dati.formule, seme)}
 
 
 def apri_final_eight(lega):
@@ -2830,6 +2902,8 @@ def salute_e_premi(lega):
         if st.final_eight:
             st.premi["mvp_final_eight"] = sts.mvp_squadra(st.statistiche[FINAL_EIGHT], finale.vincente)
         st.premi["mvp_finali"] = sts.mvp_squadra(st.statistiche[FINALI], st.campione)
+        apri_panchine(lega)
+        st.premi["allenatore"] = gd.allenatore_anno(st.attese, st.panchine)
 
 
 def rendimenti(lega):

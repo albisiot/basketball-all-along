@@ -182,20 +182,27 @@ def formato(squadre, playoff=0, con_play_in=True, primo_turno=7, scelta=False, e
     return Formato(base.coppa, base.squadre_coppa, n, bool(con_play_in))
 
 
-# LEG156: date del calendario (DEC46). Servono solo per mostrare le gare, per «gioca fino a una data» e per i 60 giorni
-# della somma degli stipendi (LEG170): il motore gioca a giornate. Ogni stagione ha le stesse date, quelle di una
-# stagione di riferimento (2025-26, senza l'anno): andata dal martedì 21 ottobre alla domenica 11 gennaio e ritorno dal
-# giovedì 22 gennaio alla domenica 12 aprile, con le giornate sparse in modo uniforme in ogni girone; la coppa di metà
-# stagione tra i due gironi (quarti giovedì 15 gennaio, semifinali sabato 17, finale domenica 18; la Final Four solo le
-# ultime due), poi l'All-Star Game martedì 20 gennaio (DEC76); il play-in martedì 14 aprile (le prime due gare) e venerdì 17 (l'ultima); i playoff dalla domenica 19
-# aprile, una gara ogni 2 giorni e un turno ogni 16 (c'è posto per le 7 gare).
+# LEG156: date del calendario (DEC46). Il motore gioca a giornate: le date servono per mostrare le gare, per «gioca fino a
+# una data», per i 60 giorni della somma degli stipendi (LEG170) e per i giorni di riposo tra le gare (LEG286, LEG287). Ogni
+# stagione ha le stesse date, quelle di una stagione di riferimento (2025-26, senza l'anno): andata dal martedì 21 ottobre
+# alla domenica 11 gennaio e ritorno dal giovedì 22 gennaio alla domenica 12 aprile, con le giornate sparse in modo uniforme
+# in ogni girone; tra i due gironi la coppa di metà stagione (quarti martedì 13 gennaio, semifinali mercoledì 14, finale
+# giovedì 15; la Final Four solo le ultime due) e l'All-Star Weekend (DEC135: i giovani venerdì 16, le gare sabato 17,
+# l'All-Star Game domenica 18); il play-in martedì 14 aprile (le prime due gare) e venerdì 17 (l'ultima); i playoff dalla
+# domenica 19 aprile, una gara ogni 2 giorni e un turno ogni 16 (c'è posto per le 7 gare).
 INIZIO_ANDATA, FINE_ANDATA = date(2025, 10, 21), date(2026, 1, 11)
 INIZIO_RITORNO, FINE_RITORNO = date(2026, 1, 22), date(2026, 4, 12)
-DATE_COPPA = (date(2026, 1, 15), date(2026, 1, 17), date(2026, 1, 18))   # le ultime tante quanti i turni
-DATA_ALL_STAR = date(2026, 1, 20)   # DEC76: martedì, tra la finale di coppa e il girone di ritorno
+DATE_COPPA = (date(2026, 1, 13), date(2026, 1, 14), date(2026, 1, 15))   # le ultime tante quanti i turni
+DATA_GIOVANI, DATA_GARE, DATA_ALL_STAR = date(2026, 1, 16), date(2026, 1, 17), date(2026, 1, 18)   # DEC76, DEC135
 DATE_PLAY_IN = (date(2026, 4, 14), date(2026, 4, 17))
 INIZIO_PLAYOFF = date(2026, 4, 19)
 GIORNI_GARA, GIORNI_TURNO = 2, 16
+# LEG286: il giorno di una gara dentro la sua giornata
+QUOTA_STRETTE = 0.16           # quante gare, di solito, si giocano il giorno dopo un'altra (nella NBA circa il 17%)
+PESO_STRETTA = 5.0             # … più probabili per chi ne ha avute meno di così
+PESO_TROPPE = 0.6              # … meno per chi ne ha avute di più
+PESO_TERZA = 0.01              # la terza gara in tre giorni
+PESO_ULTIMO = 1.6              # l'ultimo giorno di una giornata, l'unico che può dare due gare in due giorni
 MESI = ("gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre", "ottobre",
         "novembre", "dicembre")
 
@@ -221,6 +228,56 @@ def data_giornata(k, giornate):
 def giornate_fino(giorno, giornate):
     """LEG156: quante giornate della regular season cadono entro quel giorno (compreso)."""
     return sum(1 for k in range(1, giornate + 1) if data_giornata(k, giornate) <= giorno)
+
+
+def giorno_da_data(d):
+    """LEG286: i giorni dall'inizio dell'andata: così stanno nei salvataggi i giorni delle gare."""
+    return (d - INIZIO_ANDATA).days
+
+
+def data_da_giorno(n):
+    return INIZIO_ANDATA + timedelta(days=n)
+
+
+def giorni_gare(calendario, rnd, fatte=0):
+    """LEG286: il giorno di ogni gara, per giornata e nell'ordine del calendario. Una giornata va dalla sua data (LEG156) al
+    giorno prima della giornata dopo; l'ultima di ogni girone si gioca tutta in un giorno. Nella finestra il giorno è a
+    caso, ma due gare in due giorni capitano più spesso a chi ne ha avute meno, e tre in tre giorni quasi mai.
+    fatte: le giornate già giocate nei salvataggi di prima di DEC134, che tengono la data che avevano."""
+    n = len(calendario)
+    meta, esito = n // 2, []
+    prima, strette, quante = {}, {}, {}
+    for k, gare in enumerate(calendario, start=1):
+        da = giorno_da_data(data_giornata(k, n))
+        fine = k in (meta, n) or k <= fatte
+        giorni = range(da, da + 1 if fine else giorno_da_data(data_giornata(k + 1, n)))
+        if k == meta + 1:
+            prima, strette = {}, {}
+        oggi = {}
+        for i in rnd.sample(range(len(gare)), len(gare)):
+            pesi = []
+            for g in giorni:
+                p = PESO_ULTIMO if g == giorni[-1] and len(giorni) > 1 else 1.0
+                for club in gare[i]:
+                    if g - prima.get(club, -9) == 1:
+                        ne_mancano = quante.get(club, 0) < QUOTA_STRETTE * (k - 1)
+                        p *= PESO_TERZA if strette.get(club) else PESO_STRETTA if ne_mancano else PESO_TROPPE
+                pesi.append(p)
+            oggi[i] = rnd.choices(giorni, pesi)[0]
+        for i, g in oggi.items():
+            for club in gare[i]:
+                strette[club] = g - prima.get(club, -9) == 1
+                quante[club] = quante.get(club, 0) + strette[club]
+                prima[club] = g
+        esito.append([oggi[i] for i in range(len(gare))])
+    return esito
+
+
+def passo_medio(k, giornate):
+    """LEG287: i giorni che passano in media tra due giornate del girone della giornata k."""
+    meta = giornate // 2
+    primo, ultimo, n = (INIZIO_ANDATA, FINE_ANDATA, meta) if k <= meta else (INIZIO_RITORNO, FINE_RITORNO, giornate - meta)
+    return (ultimo - primo).days / max(1, n - 1)
 
 
 def data_coppa(turno, turni):

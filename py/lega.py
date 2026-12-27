@@ -167,6 +167,7 @@ class Stagione:
     numero: int
     calendario: list = field(default_factory=list)
     neutre: set = field(default_factory=set)          # giornate (da 0) giocate in campo neutro (DEC60, LEG164)
+    giorni: list = field(default_factory=list)        # per giornata, il giorno di ogni gara del calendario (LEG286)
     giornata: int = 0
     risultati: list = field(default_factory=list)
     obiettivi: dict = field(default_factory=dict)
@@ -242,6 +243,8 @@ class Stagione:
     periodi: dict = field(default_factory=dict)       # DEC76, LEG178: settimana e mese in corso → [prima giornata,
                                                       #  statistiche.Statistiche]
     premi_periodi: dict = field(default_factory=dict)   # settimana e mese → premi già assegnati (all_star.chiudi)
+    attese: dict = field(default_factory=dict)        # LEG294: club → quota di vittorie che ci si aspetta dalla rosa
+    panchine: dict = field(default_factory=dict)      # LEG294: club → {id del tecnico: [gare in panchina, vinte]}
     classe: list = field(default_factory=list)
     ritirati: list = field(default_factory=list)
     ordine_draft: list = field(default_factory=list)

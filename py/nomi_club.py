@@ -24,6 +24,29 @@ LONGITUDINE = dict(zip(CITTA, (
     117, 122, 122, 81, 122, 117, 90, 82, 79,
     111, 96, 123, 77, 97, 97,
 )))
+# LEG288: latitudine e longitudine di ogni città, in gradi, per la lunghezza dei viaggi
+COORDINATE = {
+    "Albuquerque": (35.1, -106.7), "Anchorage": (61.2, -149.9), "Atlanta": (33.7, -84.4), "Austin": (30.3, -97.7),
+    "Baltimore": (39.3, -76.6), "Birmingham": (33.5, -86.8), "Boise": (43.6, -116.2), "Boston": (42.4, -71.1),
+    "Brooklyn": (40.65, -73.95), "Buffalo": (42.9, -78.9), "Calgary": (51.0, -114.1), "Charleston": (32.8, -79.9),
+    "Charlotte": (35.2, -80.8), "Chicago": (41.9, -87.6), "Cincinnati": (39.1, -84.5), "Cleveland": (41.5, -81.7),
+    "Columbus": (40.0, -83.0), "Dallas": (32.8, -96.8), "Denver": (39.7, -105.0), "Des Moines": (41.6, -93.6),
+    "Detroit": (42.3, -83.0), "Edmonton": (53.5, -113.5), "El Paso": (31.8, -106.5), "Fresno": (36.7, -119.8),
+    "Halifax": (44.6, -63.6), "Hartford": (41.8, -72.7), "Honolulu": (21.3, -157.9), "Houston": (29.8, -95.4),
+    "Indianapolis": (39.8, -86.2), "Jacksonville": (30.3, -81.7), "Kansas City": (39.1, -94.6), "Las Vegas": (36.2, -115.1),
+    "Little Rock": (34.7, -92.3), "Los Angeles": (34.1, -118.2), "Louisville": (38.3, -85.8), "Memphis": (35.1, -90.0),
+    "Miami": (25.8, -80.2), "Milwaukee": (43.0, -87.9), "Minneapolis": (45.0, -93.3), "Montreal": (45.5, -73.6),
+    "Nashville": (36.2, -86.8), "New Orleans": (30.0, -90.1), "New York": (40.75, -74.0), "Newark": (40.7, -74.2),
+    "Norfolk": (36.9, -76.3), "Oakland": (37.8, -122.3), "Oklahoma City": (35.5, -97.5), "Omaha": (41.3, -96.0),
+    "Orlando": (28.5, -81.4), "Ottawa": (45.4, -75.7), "Philadelphia": (40.0, -75.2), "Phoenix": (33.4, -112.1),
+    "Pittsburgh": (40.4, -80.0), "Portland": (45.5, -122.7), "Providence": (41.8, -71.4), "Quebec City": (46.8, -71.2),
+    "Raleigh": (35.8, -78.6), "Reno": (39.5, -119.8), "Richmond": (37.5, -77.4), "Rochester": (43.2, -77.6),
+    "Sacramento": (38.6, -121.5), "Salt Lake": (40.8, -111.9), "San Antonio": (29.4, -98.5), "San Diego": (32.7, -117.2),
+    "San Francisco": (37.8, -122.45), "San Jose": (37.3, -121.9), "Savannah": (32.1, -81.1), "Seattle": (47.6, -122.3),
+    "Spokane": (47.7, -117.4), "St. Louis": (38.6, -90.2), "Tampa": (28.0, -82.5), "Toronto": (43.7, -79.4),
+    "Tucson": (32.2, -110.9), "Tulsa": (36.2, -96.0), "Vancouver": (49.3, -123.1), "Washington": (38.9, -77.0),
+    "Wichita": (37.7, -97.3), "Winnipeg": (49.9, -97.1),
+}
 # soprannome → i due colori dello stemma. Nessuno è di una squadra NBA di oggi e le prime tre lettere sono tutte diverse:
 # sono la sigla del club
 COLORI = {
@@ -76,10 +99,15 @@ def soprannome(nome):
     return next((x for x in SOPRANNOMI if x.casefold() == ultima), None)
 
 
+def citta(nome):
+    """La città con cui comincia un nome, o None se non è una di quelle del gioco."""
+    x = nome.casefold()
+    return next((k for k in CITTA if x == k.casefold() or x.startswith(k.casefold() + " ")), None)
+
+
 def longitudine(nome):
     """La longitudine della città con cui comincia un nome, o None se non è una di quelle del gioco."""
-    x = nome.casefold()
-    return next((v for k, v in LONGITUDINE.items() if x == k.casefold() or x.startswith(k.casefold() + " ")), None)
+    return LONGITUDINE.get(citta(nome))
 
 
 def a_est(nomi):

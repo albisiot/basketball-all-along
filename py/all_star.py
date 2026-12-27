@@ -55,6 +55,7 @@ class AllStar:
     tecnici: list = field(default_factory=list)       # due (nome, club)
     gara: dict | None = None                          # il dettaglio della partita (stagione.dettaglio_gara)
     mvp: str | None = None
+    weekend: dict | None = None                       # DEC135: «giovani», un altro AllStar o None, e «gare» (weekend.gare)
 
 
 # ---------------------------------------------------------------- voto e convocati (LEG176)

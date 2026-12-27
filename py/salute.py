@@ -27,6 +27,9 @@ RECUPERO = 0.6                 # quota di ciò che manca a 100 recuperata fino a
 RECUPERO_RESISTENZA = (0.7, 0.6)      # × (0,7 + 0,6·CAP036/100)
 RECUPERO_PREPARAZIONE = (0.85, 0.3)   # × (0,85 + 0,3·preparazione/100)
 RECUPERO_ETA = (30, 0.04, 0.5)        # × max(0,5, 1 − 0,04·anni oltre i 30)
+RECUPERO_GIORNI = (0.2, 2.5)   # LEG287: giorni fino alla gara dopo, in rapporto alla media del girone; vale tra questi due
+VIAGGIO_CONDIZIONE = 0.6       # LEG288: punti di condizione persi ogni 1000 km …
+VIAGGIO_MASSIMO = 2.0          # … fino a qui
 # LEG054: ritmo partita
 RITMO_SALITA = 0.35            # quota di ciò che manca a 100 guadagnata con 36 minuti giocati
 RITMO_CALO = 6.0               # punti persi in una gara senza giocare
@@ -211,16 +214,20 @@ def nuovo_infortunio(g, rnd, riabilitazione=CENTRO_STAFF, diagnosi=CENTRO_STAFF)
 
 # ---------------------------------------------------------------- dopo la gara
 
-def recupera(g, prep, carico=1.0):
+def recupera(g, prep, carico=1.0, giorni=1.0, km=0):
     """LEG053: fino alla gara dopo la condizione risale una quota di ciò che manca a 100; carico: effetto
-    dell'intensità degli allenamenti sul recupero (LEG077)."""
+    dell'intensità degli allenamenti sul recupero (LEG077); giorni: quanti ne passano fino alla gara dopo, 1 = la media
+    (LEG287: chi rigioca il giorno dopo recupera molto meno); km: il viaggio fino a lì (LEG288)."""
     s = g.salute
     base, peso = RECUPERO_RESISTENZA
     p0, p1 = RECUPERO_PREPARAZIONE
     eta0, passo, minimo = RECUPERO_ETA
     r = (RECUPERO * (base + peso * g.capacita.get("CAP036", 50.0) / 100) * (p0 + p1 * prep / 100)
          * max(minimo, 1 - passo * max(0, g.eta - eta0)) * carico)
-    s.condizione += min(1.0, r) * (100 - s.condizione)
+    x = min(RECUPERO_GIORNI[1], max(RECUPERO_GIORNI[0], giorni))
+    s.condizione += (1.0 - (1.0 - min(1.0, r)) ** x) * (100 - s.condizione)
+    if km:
+        s.condizione = max(0.0, s.condizione - min(VIAGGIO_MASSIMO, VIAGGIO_CONDIZIONE * km / 1000.0))
 
 
 def gioca(g, minuti, intensita):
@@ -255,12 +262,13 @@ def da_svincolato(g):
 
 
 def dopo_gara(rosa, minuti, infortunati, intensita, prep, riabilitazione, diagnosi, rnd, squalifiche=True,
-              recupero=1.0, allenamento=1.0):
+              recupero=1.0, allenamento=1.0, giorni=1.0, km=0):
     """Una gara della squadra (LEG053-LEG058): condizione e ritmo, infortuni in partita, rientri, ricadute,
     giornate di squalifica scontate, recupero fino alla gara dopo e infortuni in allenamento.
     minuti: {id: minuti giocati}; infortunati: id che si sono fatti male in partita; squalifiche: la gara conta per
     le squalifiche (la Final Eight no); recupero e allenamento: effetti dell'intensità degli allenamenti sul recupero
-    e sugli infortuni in allenamento (LEG077). Restituisce [(id, causa, gravità, tipo, descrizione, durata)]."""
+    e sugli infortuni in allenamento (LEG077); giorni e km: quelli fino alla gara dopo (LEG287, LEG288).
+    Restituisce [(id, causa, gravità, tipo, descrizione, durata)]."""
     eventi = []
     fattore_prevenzione = prevenzione(prep)
     for g in rosa:
@@ -274,7 +282,7 @@ def dopo_gara(rosa, minuti, infortunati, intensita, prep, riabilitazione, diagno
             scala_assenza(s)
         if squalificato:
             g.disciplina.squalifica -= 1
-        recupera(g, prep, recupero)
+        recupera(g, prep, recupero, giorni, km)
         if s.fuori == 0 and rnd.random() < (INFORTUNIO_SETTIMANA * rischio(g) * fattore_prevenzione * allenamento
                                             * s.recidiva):
             eventi.append((g.id, "allenamento") + nuovo_infortunio(g, rnd, riabilitazione, diagnosi))

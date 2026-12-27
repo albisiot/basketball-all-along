@@ -25,7 +25,8 @@ VOCI_TOTALI = ("partite", "minuti", "punti", "rimbalzi", "assist", "recuperi", "
                *sts.CONTEGGI, *sts.CONTEGGI_PUNTI, "canestri", "t3f", "tlf", "rimbalzi_offensivi",
                "rimbalzi_difensivi", "palle_perse", "falli")
 VOCI_PALMARES = ("titoli", "coppe", "mvp", "mvp_finali", "quintetto", "quintetto_2", "quintetto_difensivo", "all_star",
-                 "marcatore", "difensore", "sesto_uomo", "mvp_final_eight", "mvp_all_star", "mese", "settimana")
+                 "marcatore", "difensore", "sesto_uomo", "allenatore", "mvp_final_eight", "mvp_all_star", "mvp_giovani",
+                 "gara_tre", "gara_schiacciate", "gara_abilita", "mese", "settimana")
 # righe delle stagioni passate; le voci nuove vanno in coda, così le righe salvate prima si leggono ancora
 VOCI_CARRIERA = ("partite", "partenze") + sts.VOCI + sts.CONTEGGI + sts.CONTEGGI_PUNTI
 INDICI = {v: i for i, v in enumerate(VOCI_CARRIERA)}
@@ -230,7 +231,7 @@ def stagioni_premi(storia, gid):
 def punteggio(righe, premi):
     """LEG154: punteggio di carriera nella lega: punti dei premi (MVP 8, MVP delle finali 5, quintetto e difensore 3,
     marcatore e MVP della coppa 2, sesto uomo, matricola e più migliorato 1), 3 per titolo, 1 per coppa e un punto
-    ogni 1000 di valutazione totale (regular season e playoff). I premi di DEC76 non danno punti."""
+    ogni 1000 di valutazione totale (regular season e playoff). I premi di DEC76 e DEC135 non danno punti."""
     valutazione = sum(_voce(r[2], "valutazione") + (_voce(r[3], "valutazione") if r[3] else 0) for r in righe)
     return (sum(PUNTI_PREMI.get(k, 0) * n for k, n in premi.items())
             + PUNTI_TITOLO * premi.get("titoli", 0) + PUNTI_COPPA * premi.get("coppe", 0)

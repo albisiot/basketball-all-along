@@ -7,6 +7,8 @@ draft»). Escono prima della stagione e si rifanno alla fine di ogni mese:
 - mock draft (LEG277): ogni scelta del prossimo draft abbinata a un giovane, per stima, voci sul club e ruolo che manca;
   si rifà anche dopo la lotteria, e può sbagliare.
 
+E a fine stagione l'allenatore dell'anno (DEC136, LEG294), che parte da quello che ci si aspettava prima della stagione.
+
 Le guarda solo l'utente: non cambiano niente nella lega e non usano il suo caso (gli errori del mock draft hanno un seme
 loro, dalla carriera e dalla stagione). Ogni uscita resta nella Stagione, così si vede chi sale e chi scende."""
 import random
@@ -28,6 +30,11 @@ SANI_MINIMO = 9             # con meno giocatori sani si guarda la rosa intera
 CORSA = 10                  # LEG276: i posti della corsa all'MVP
 # LEG277: gli errori degli esperti, in punti di stima: uno resta tutto l'anno, l'altro cambia a ogni uscita
 ERRORE_ANNO, ERRORE_USCITA = 1.0, 0.5
+# LEG294: l'allenatore dell'anno
+QUOTA_PER_PUNTO = 0.032     # quota di vittorie in più per ogni punto di scarto atteso
+ATTESE = (0.1, 0.9)         # nessuno è atteso sotto o sopra
+PESO_SORPRESA = 1.5         # nel voto, le vittorie oltre le attese contro la quota di vittorie
+QUOTA_PANCHINA = 0.6        # quante gare del suo club deve aver guidato
 VOCI = 0.5                  # quanto contano le voci su che cosa pensa il club (non per quello dell'utente)
 
 
@@ -88,6 +95,36 @@ def corsa_mvp(stat, giocatori, giornata, quota):
         voci.append({"id": i, "club": x["squadra"], "cifre": sts.cifre_premio(x), "vinte": s["vinte"],
                      "perse": s["giocate"] - s["vinte"]})
     return {"giornata": giornata, "voci": voci}
+
+
+# ---------------------------------------------------------------- allenatore dell'anno (DEC136, LEG294)
+
+def attese(squadre):
+    """LEG294: {club: quota di vittorie che ci si aspetta} dalla forza della rosa con il suo tecnico."""
+    minimo, massimo = ATTESE
+    return {k: min(massimo, max(minimo, 0.5 + QUOTA_PER_PUNTO * x)) for k, x in punti_forza(squadre, [], 0).items()}
+
+
+def conta_panchina(panchine, k, tecnico, vinta):
+    if tecnico is not None:
+        x = panchine.setdefault(k, {}).setdefault(tecnico.id, [0, 0])
+        x[0] += 1
+        x[1] += vinta
+
+
+def allenatore_anno(attesi, panchine):
+    """LEG294: tra chi ha guidato almeno il 60% delle gare del suo club, il voto più alto: quota di vittorie più 1,5 volte
+    quanto supera quella attesa. {id, club, vinte, perse, attese: vittorie attese nelle sue gare}, o None."""
+    totale = max((sum(n for n, _ in x.values()) for x in panchine.values()), default=0)
+    migliore = None
+    for k, chi in panchine.items():
+        for tid, (n, vinte) in chi.items():
+            if n < QUOTA_PANCHINA * totale:
+                continue
+            voto = vinte / n + PESO_SORPRESA * (vinte / n - attesi[k])
+            if migliore is None or (-voto, k) < migliore[0]:
+                migliore = (-voto, k), {"id": tid, "club": k, "vinte": vinte, "perse": n - vinte, "attese": round(attesi[k] * n)}
+    return migliore[1] if migliore else None
 
 
 # ---------------------------------------------------------------- mock draft (LEG277)
