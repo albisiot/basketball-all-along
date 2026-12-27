@@ -156,10 +156,13 @@ class Squadra:
     pagata: bool = False                         # stipendi della stagione di tecnico e staff già pagati
     movimenti: list = field(default_factory=list)   # (voce, importo) della cassa nella stagione
     morto: float = 0.0                           # metà degli stipendi dei tagliati nella stagione (LEG089)
-    rinnovi: dict = field(default_factory=dict)  # id → True: scadenze che l'utente vuole tenere (LEG084)
+    rinnovi: dict = field(default_factory=dict)  # id → True: chi l'utente tiene con un'opzione del club (LEG084,
+                                                 #  LEG282); un numero: le stagioni di un accordo (LEG206)
     offerte: dict = field(default_factory=dict)  # id → stipendio offerto dall'utente a uno svincolato (LEG088)
     durate: dict = field(default_factory=dict)   # id → stagioni di quell'offerta, scelte dall'utente (DEC41)
     forme: dict = field(default_factory=dict)    # id → di quanto cambia ogni stagione, per offerte e rinnovi (LEG236)
+    ultime: dict = field(default_factory=dict)   # id → chi decide l'ultima stagione, per offerte e rinnovi (LEG281)
+    qualificanti: list = field(default_factory=list)   # id a cui l'utente fa l'offerta qualificante (LEG284)
     leader: str | None = None                    # id del leader dello spogliatoio (LEG188)
     pressione: float = 25.0                      # dei media, da 0 a 100 (LEG191)
     rapporto: float = 50.0                       # tra l'utente e il suo tecnico, da 0 a 100 (LEG196)
@@ -243,7 +246,7 @@ def pesa_tagliato(s, g):
         return ()
     if not s.limiti.tagli_pieni:
         return (k.stipendio / 2,)
-    return tuple(k.fra(i) for i in range(max(1, k.anni)))
+    return tuple(k.fra(i) for i in range(max(1, k.sicure)))   # non la stagione che decide il club (LEG281)
 
 
 def risparmio(s, g):
@@ -259,7 +262,7 @@ def costo_taglio(s, g):
 def taglio_caro(s, g):
     """LEG251: con i tagli cari un club del computer non taglia, se può, chi ha ancora più stagioni di contratto."""
     k = g.contratto
-    return s.limiti.tagli_pieni and k is not None and k.anni > 1 and not k.minimo
+    return s.limiti.tagli_pieni and k is not None and k.sicure > 1 and not k.minimo
 
 
 def taglia(s, g):
@@ -273,7 +276,7 @@ def taglia(s, g):
     if len(pesi) > 1:
         s.morti = tuple(round(a + b, 2) for a, b in itertools.zip_longest(s.morti, pesi[1:], fillvalue=0.0))
     g.squadra, g.contratto, g.ex_squadra = None, None, None
-    for scelte in (s.piani, s.rinnovi, s.forme):
+    for scelte in (s.piani, s.rinnovi, s.forme, s.ultime):
         scelte.pop(g.id, None)
     return g
 

@@ -1675,18 +1675,19 @@ def clima_rinnovi(lega, quali=None):
     return mc.clima(lega.squadre, f"{lega.seme}|rinnovi|{lega.contesto.stagione}", quali)
 
 
-def rinnovo_anticipato(lega, s, gid, conferma=True, anni=None, q=None, variazione=0.0):
+def rinnovo_anticipato(lega, s, gid, conferma=True, anni=None, q=None, variazione=0.0, ultima=""):
     """LEG087, LEG205: rinnovo anticipato dell'utente, per anni stagioni (DEC41; None = la durata proposta): in estate
     dopo le scadenze o a metà stagione con tutti, nel resto della stagione solo con chi è in scadenza. Con
-    conferma=False restituisce solo le condizioni. variazione: di quanto lo stipendio cambia ogni stagione (LEG236). q: il
-    clima, se è già calcolato. Solleva ValueError se non si può."""
+    conferma=False restituisce solo le condizioni. variazione: di quanto lo stipendio cambia ogni stagione (LEG236);
+    ultima: chi decide l'ultima (LEG281). q: il clima, se è già calcolato. Solleva ValueError se non si può."""
     prossimo = NOMI_PASSI[lega.contesto.passo]
     in_stagione = prossimo in PASSI_STAGIONE and lega.stagione is not None and bool(lega.stagione.calendario)
     if not in_stagione and momento_mercato(lega) != "estate":
         raise ValueError("I rinnovi anticipati si fanno durante la stagione o in estate, dopo le scadenze")
     g = lega.giocatori[gid]
     nuovo, motivo = mc.anticipato(g, s, in_stagione, lega.contesto.stagione, lega.regole.tetto, lega.contesto.tetto,
-                                  lega.contesto.riferimento, anni, q or clima_rinnovi(lega, {s.numero}), variazione)
+                                  lega.contesto.riferimento, anni, q or clima_rinnovi(lega, {s.numero}), variazione,
+                                  ultima)
     if nuovo is None:
         raise ValueError(motivo)
     if in_stagione and g.contratto.anni > 1 and momento_mercato(lega) != "meta":
@@ -1709,8 +1710,8 @@ def prossimo_tetto(lega):
 
 
 def scegli_rinnovi(lega, s, ids):
-    """LEG084: i giocatori in scadenza che l'utente vuole tenere (opzione o prelazione), prima del passo dei
-    contratti."""
+    """LEG084, LEG282, LEG284: i giocatori che l'utente vuole tenere con un'opzione del club o a cui fa l'offerta
+    qualificante, prima del passo dei contratti."""
     for i in ids:
         g = lega.giocatori.get(i)
         if g is None or g.squadra != s.numero:
@@ -1738,10 +1739,10 @@ def controlla_tagliato(s, g):
         raise ValueError(mc.NON_SI_RIPRENDE)
 
 
-def offri(lega, s, gid, stipendio, anni=None, variazione=0.0):
+def offri(lega, s, gid, stipendio, anni=None, variazione=0.0, ultima=""):
     """LEG088, DEC41: offerta dell'utente a uno svincolato per la sessione del mercato (passo 21), per anni stagioni:
     da 1 al massimo per la sua età (None = la durata di mercato). stipendio: quello della prima stagione, che poi cambia
-    ogni anno di «variazione» (LEG236)."""
+    ogni anno di «variazione» (LEG236). ultima: chi decide l'ultima (LEG281)."""
     g = lega.giocatori.get(gid)
     if g is None or g.squadra is not None or g not in lega.liberi:
         raise ValueError(f"non è svincolato: {gid}")
@@ -1749,17 +1750,21 @@ def offri(lega, s, gid, stipendio, anni=None, variazione=0.0):
     controlla_minimo(lega, stipendio)
     if g.ex_squadra == s.numero and um.rifiuta(g.umore):   # DEC45, LEG153
         raise ValueError("è troppo scontento per tornare da voi")
+    if any(x.id == gid for x in mercato(lega).fogli):   # LEG285
+        raise ValueError(f"{g.nome} ha già scelto un'offerta: puoi solo pareggiarla")
     controlla_massimo(lega, g, stipendio)
     massimo = ct.durata_massima(g.eta_effettiva)
     anni = ct.durata(g.eta_effettiva) if anni is None else int(anni)
     if not 1 <= anni <= massimo:
         raise ValueError(f"alla sua età il contratto {ct.durata_tra(1, massimo)}")
     variazione = mc.controlla_variazione(g, s, stipendio, anni, variazione, lega.contesto.tetto)
+    ultima = mc.controlla_ultima(ultima, stipendio, anni, lega.contesto.tetto)
     if s.mercato_fermo and stipendio > ct.minimo(lega.contesto.tetto) + 1e-9:   # LEG242
         raise ValueError("Hai i conti in rosso e il mercato bloccato: puoi offrire solo il minimo")
     s.offerte[gid] = round(stipendio, 2)
     s.durate[gid] = anni
     s.forme[gid] = variazione
+    s.ultime[gid] = ultima
 
 
 def firma_minimo(lega, s, gid):
@@ -1809,7 +1814,7 @@ def taglia_in_stagione(lega, s, gid):
     dopo_scambi(lega, estate=False)
 
 
-def firma_in_stagione(lega, s, gid, stipendio, anni=None, variazione=0.0):
+def firma_in_stagione(lega, s, gid, stipendio, anni=None, variazione=0.0, ultima=""):
     """DEC54, LEG160: l'offerta dell'utente a uno svincolato in stagione, finché mancano almeno 10 giornate: firma
     subito se lo stipendio medio (LEG236) arriva alla richiesta (5% in più per ogni offerta che ha già rifiutato in questa
     stagione)
@@ -1829,9 +1834,10 @@ def firma_in_stagione(lega, s, gid, stipendio, anni=None, variazione=0.0):
         raise ValueError(f"alla sua età il contratto {ct.durata_tra(1, massimo)}")
     st, cx = lega.stagione, lega.contesto
     variazione = mc.controlla_variazione(g, s, stipendio, anni, variazione, cx.tetto)
+    ultima = mc.controlla_ultima(ultima, stipendio, anni, cx.tetto)
     rifiuti = st.rifiuti_svincolati.get(gid, 0)
     if not mc.firma_in_stagione(g, s, stipendio, anni, lega.regole.tetto, cx.tetto, cx.riferimento, rifiuti,
-                                variazione):
+                                variazione, ultima):
         st.rifiuti_svincolati[gid] = rifiuti + 1
         return False
     lega.liberi.remove(g)
@@ -2348,6 +2354,8 @@ def lascia_utente(s):
     s.offerte.clear()
     s.durate.clear()
     s.forme.clear()
+    s.ultime.clear()
+    s.qualificanti.clear()
     s.incarichi, s.osservazioni, s.rapporti = [], {}, []
     s.priorita = tt.NORMALE
     s.rotazioni = {}
@@ -3088,8 +3096,8 @@ def staff(lega):
 
 def contratti(lega):
     """15. Il tetto sale (LEG235), riferimento degli stipendi (LEG083), contratti con una stagione in meno e lo stipendio
-    di quella nuova (LEG236), scadenze (LEG084) con la trattativa prima del mercato (LEG206) e
-    rinnovi anticipati del computer (LEG087).
+    di quella nuova (LEG236), ultime stagioni a scelta (LEG282), scadenze (LEG084) con la trattativa prima del mercato
+    (LEG206) e le offerte qualificanti (LEG284), rinnovi anticipati del computer (LEG087).
     Ogni passo estivo che sposta giocatori riallinea l'intesa alle rose (LEG062)."""
     st, cx, modo = lega.stagione, lega.contesto, lega.regole.tetto
     cx.tetto, cx.aumento = prossimo_tetto(lega), 0.0
@@ -3607,28 +3615,51 @@ def giornata_mercato(lega):
     st, cx = lega.stagione, lega.contesto
     chiudi_finestra(lega)
     m = st.mercato = mercato(lega)
+    decidi_fogli(lega)
     lega.liberi = mc.giornata_mercato(m, lega.squadre, lega.liberi, lega.regole.tetto, cx.tetto, cx.riferimento,
                                       lega.rnd, st.conteggi)
     m.risposte = risposte_mercato(lega, m)
 
 
+def rispondi_foglio(lega, gid, si):
+    """LEG285: l'utente pareggia l'offerta che il suo restricted ha scelto, o lo lascia andare. Quando ha risposto a tutte si
+    rifanno i conti dei club: chi aspettava quel giocatore ha di nuovo soldi e posto."""
+    st, cx, m = lega.stagione, lega.contesto, lega.stagione.mercato
+    foglio = next((x for x in m.fogli if x.id == gid), None) if m is not None else None
+    if foglio is None:
+        raise ValueError("Per questo giocatore non c'è un'offerta da pareggiare")
+    lega.liberi = mc.rispondi_foglio(m, lega.squadre, lega.liberi, foglio, si, lega.regole.tetto, cx.tetto, st.conteggi)
+    if not m.fogli and not m.finito:
+        mc.sondaggio(m, lega.squadre, lega.liberi, lega.regole.tetto, cx.tetto, cx.riferimento, lega.rnd)
+        m.risposte = risposte_mercato(lega, m)
+
+
+def decidi_fogli(lega):
+    """LEG285: se il mercato va avanti senza le risposte dell'utente, si pareggia come farebbe un club del computer."""
+    m, u = lega.stagione.mercato, lega.utente
+    for x in list(m.fogli) if m is not None else ():
+        rispondi_foglio(lega, x.id, mc.conviene_pareggiare(lega.giocatori[x.id], u, x, lega.regole.tetto,
+                                                           lega.contesto.tetto, lega.rnd))
+
+
 def risposte_mercato(lega, m):
     """LEG208: che cosa risponde chi ha un'offerta dell'utente e non ha ancora firmato: quanto chiede per firmare
-    domani (None se i soldi non bastano), che cosa impedisce la firma (ostacolo: «rosa» piena, «tetto» o None), se
-    quello che chiede non entra nel tetto (troppo) e il club con cui sta per firmare, se l'offerta dell'utente non basta."""
+    domani senza opzioni (None se i soldi non bastano), che cosa impedisce la firma (ostacolo: «rosa» piena, «tetto» o
+    None), se quello che chiede non entra nel tetto (troppo) e il club con cui sta per firmare, se l'offerta dell'utente
+    non basta."""
     u, cx, modo = lega.utente, lega.contesto, lega.regole.tetto
     if u is None or m.finito or not u.offerte:
         return {}
     quadro = mc.stati_club(lega.squadre, lega.rnd, m.protetti)
-    risposte = {}
-    for gid in sorted(u.offerte):
+    risposte, in_sospeso = {}, {x.id for x in m.fogli}
+    for gid in sorted(set(u.offerte) - in_sospeso):
         g = lega.giocatori[gid]
         offerte = mc.offerte_di_oggi(lega.squadre, g, modo, cx.tetto, cx.riferimento, lega.rnd, m, quadro)
         altre = [x for x in offerte if x["squadra"] is not u]
         soglia = mc.soglia_firma(m, m.giorno + 1, mc.caso_giocatore(m, g, lega.squadre)[0])
         chiede = mc.per_firmare(m, g, u, lega.squadre, offerte, modo, cx.tetto, cx.riferimento, lega.rnd, quadro)
         ostacolo = mc.ostacolo_offerta(g, u, u.offerte[gid], modo, cx.tetto)
-        basta = ostacolo is None and chiede is not None and chiede <= mc.media_offerta(u, g) + 1e-9
+        basta = ostacolo is None and chiede is not None and chiede <= mc.gradita(u, g) + 1e-9
         vicino = altre[0]["squadra"].numero if altre and altre[0]["utilita"] >= soglia and not basta else None
         risposte[gid] = {"giorno": m.giorno, "vicino": vicino, "chiede": chiede,
                          "ostacolo": ostacolo, "basta": basta, "troppo": chiede is not None
@@ -3637,12 +3668,13 @@ def risposte_mercato(lega, m):
 
 
 def svincolati(lega):
-    """21. Le giornate del mercato degli svincolati che restano (LEG207), poi la prelazione della Summer League
-    finisce."""
+    """21. Le giornate del mercato degli svincolati che restano (LEG207), poi la prelazione della Summer League e il diritto
+    di pareggiare finiscono."""
     while not mercato(lega).finito:
         giornata_mercato(lega)
-    for g in lega.giocatori.values():   # LEG202: la prelazione vale solo in questo mercato
-        g.prelazione = None
+    decidi_fogli(lega)
+    for g in lega.giocatori.values():   # LEG202, LEG285: valgono solo in questo mercato
+        g.prelazione = g.pareggio = None
     allinea_intesa(lega, estate=True)
 
 

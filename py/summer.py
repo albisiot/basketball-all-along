@@ -93,8 +93,8 @@ def idoneo(g, scelti=frozenset()):
 
 
 def invitabile(g):
-    """LEG198: lo svincolato accetta un invito."""
-    return g.squadra is None and idoneo(g) and cn.pubblico(g) < SOGLIA_INVITO
+    """LEG198: lo svincolato accetta un invito; non un restricted, che ha ancora il suo club (LEG284)."""
+    return g.squadra is None and g.pareggio is None and idoneo(g) and cn.pubblico(g) < SOGLIA_INVITO
 
 
 def propri(s, scelti):

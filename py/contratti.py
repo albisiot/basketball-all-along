@@ -30,13 +30,19 @@ QUOTA_MASSIMO = 0.35
 # LEG181 (DEC79): chi firma sotto l'85% della sua richiesta lo fa per una stagione sola; al minimo al massimo per 2
 QUOTA_RICHIESTA = 0.85
 DURATA_MINIMO = 2
-# LEG084: esordienti del draft annuale, opzione del club, prelazione
+# LEG084: esordienti del draft annuale, opzione del club
 DURATA_ESORDIENTE = 3
 ESORDIENTE_MASSIMO = 1.5      # la prima scelta; l'ultima dei primi GIRI_ESORDIENTI giri prende il minimo
 GIRI_ESORDIENTI = 2           # il terzo giro, se c'è, firma al minimo (LEG246)
 OPZIONE = 2                   # stagioni in più a scelta del club...
 AUMENTO_OPZIONE = 2.0         # ...a stipendio doppio
-ETA_PRELAZIONE = 24
+# LEG281 (DEC131): chi decide, l'estate prima, se si gioca l'ultima stagione di un contratto
+GIOCATORE, SQUADRA = "giocatore", "squadra"
+ULTIME = ("", GIOCATORE, SQUADRA)      # "" = l'ultima stagione è sicura
+PESO_ULTIMA = {"": 1.0, GIOCATORE: 1.07, SQUADRA: 0.93}   # quanto vale per il giocatore, in stipendio
+# LEG284 (DEC132): i restricted, a cui il club di prima può pareggiare le offerte degli altri
+ETA_RESTRICTED = 24           # fino a questa età, o alla fine del contratto da esordiente a ogni età
+QUOTA_QUALIFICANTE = 1.25     # l'offerta qualificante: una stagione al 125% dell'ultimo stipendio
 # LEG085: modi del tetto (DEC04): il tetto della prima stagione, in quota della media dei monti ingaggi. Con NBA leggero
 # i club spendono presto più del tetto (diritti Bird): si parte un po' più in alto
 NBA, STRETTO, NORMALE, LARGO, NESSUNO = rg.NBA, *rg.RIGIDI, rg.SENZA
@@ -57,6 +63,7 @@ SCAMBIO_AGGIUNTA = 0.5        # ...degli stipendi ceduti + 0,5
 SOMMA_GIORNI = 60             # LEG170, DEC70: chi arriva con uno scambio sopra il tetto per tanti giorni non si somma
 BIRD, AL_MINIMO, DRAFT, COMPLETAMENTO = "bird", "minimo", "draft", "completamento"   # eccezioni al tetto
 MEDIO = "medio"               # LEG248: quella per uno svincolato a stipendio medio, se la lega l'ha votata
+QUALIFICANTE = "qualificante"   # LEG284: quella a un restricted, con NBA leggero
 # LEG086, LEG247: tassa di lusso con NBA leggero: la soglia in quota del tetto e i crediti per ogni unità di monte in più
 TASSE = {rg.LEGGERA: (1.25, 1.0), rg.NORMALE: (1.15, 1.5), rg.SEVERA: (1.10, 2.5)}
 # LEG262 (DEC112): con i tetti rigidi c'è solo se la lega la vota; sopra il 115% non andrebbe quasi nessuno
@@ -117,16 +124,28 @@ class Contratto:
     anni: int            # stagioni rimaste, compresa quella in corso o in arrivo
     esordiente: bool = False   # contratto da esordiente del draft annuale (LEG084)
     opzione: bool = False      # il club può ancora allungarlo di 2 stagioni
-    prelazione: bool = False   # alla scadenza il club può tenerlo, se ha ancora l'età (LEG084)
+    prelazione: bool = False   # alla scadenza può essere un restricted a ogni età (LEG284)
     bird: bool = False         # firmato sopra il tetto con i diritti Bird (LEG085)
     minimo: bool = False       # contratto al minimo
     variazione: float = 0.0    # LEG236: quanto cambia ogni stagione, in quota dello stipendio della prima
     primo: float = 0.0         # stipendio della prima stagione, se cambia
     giovane: bool = False      # occupa un posto per i giovani, fuori dalla rosa (LEG253)
+    ultima: str = ""           # LEG281: chi decide se si gioca l'ultima stagione; "" se è sicura o già decisa
+    qualificante: bool = False   # è l'offerta qualificante: alla fine non è più un restricted (LEG284)
 
     @property
     def scaduto(self):
         return self.anni <= 0
+
+    @property
+    def sicure(self):
+        """LEG281: le stagioni che il club deve pagare comunque: non l'ultima, se decide lui."""
+        return self.anni - (self.ultima == SQUADRA and self.anni > 1)
+
+    @property
+    def si_decide(self):
+        """LEG282: finita questa stagione resta solo quella a scelta: si decide d'estate, nella fase dei rinnovi."""
+        return bool(self.ultima) and self.anni == 2
 
     def fra(self, stagioni):
         """LEG236: lo stipendio tra tante stagioni (0: quella di adesso)."""
@@ -140,11 +159,24 @@ class Contratto:
         self.anni -= 1
 
 
-def nuovo(stipendio, anni, variazione=0.0, **altro):
-    """LEG236: un contratto che parte adesso; di una stagione sola non cambia mai."""
+def nuovo(stipendio, anni, variazione=0.0, ultima="", **altro):
+    """LEG236: un contratto che parte adesso; di una stagione sola non cambia mai e non ha opzioni (LEG281)."""
     variazione = variazione if anni > 1 else 0.0
     return Contratto(stipendio=stipendio, durata=anni, anni=anni, variazione=variazione,
-                     primo=stipendio if variazione else 0.0, **altro)
+                     primo=stipendio if variazione else 0.0, ultima=ultima if anni > 1 else "", **altro)
+
+
+def gradito(medio, ultima=""):
+    """LEG281: quanto vale per il giocatore uno stipendio medio, con l'ultima stagione a scelta sua o del club."""
+    return medio * PESO_ULTIMA[ultima]
+
+
+def chiesto(medio, ultima, minimo_, massimo_=math.inf):
+    """LEG281: lo stipendio medio che vuole con quell'opzione chi senza opzioni chiede «medio» (per eccesso, al centesimo);
+    mai fuori dai due limiti."""
+    if not ultima:
+        return medio
+    return min(max(minimo_, math.ceil(medio / PESO_ULTIMA[ultima] * 100 - 1e-6) / 100), max(medio, massimo_))
 
 
 def media(primo, anni, variazione=0.0):
@@ -230,7 +262,7 @@ def _per_eta(scala, eta_effettiva):
 def esordiente(numero, totale, valore_tetto=None):
     """LEG084: contratto della scelta numero «numero» su «totale»: 3 stagioni (o quelle votate, LEG247), da 1,5 (la prima)
     al minimo (l'ultima e quelle dopo: il terzo giro, LEG246), al livello degli stipendi di quest'anno (LEG235), con
-    opzione del club e prelazione."""
+    opzione del club; alla fine può essere un restricted (LEG284)."""
     livello_, anni = livello(valore_tetto), patto(valore_tetto).esordienti
     quota = min(1.0, (numero - 1) / max(1, totale - 1))
     stipendio = round(livello_ * (ESORDIENTE_MASSIMO - quota * (ESORDIENTE_MASSIMO - MINIMO)), 2)
@@ -239,9 +271,16 @@ def esordiente(numero, totale, valore_tetto=None):
 
 
 def opzione(k):
-    """LEG084: il club esercita l'opzione: 2 stagioni in più a stipendio doppio; resta la prelazione."""
+    """LEG084: il club esercita l'opzione: 2 stagioni in più a stipendio doppio; alla fine può essere un
+    restricted (LEG284)."""
     return Contratto(stipendio=round(k.stipendio * AUMENTO_OPZIONE, 2), durata=OPZIONE, anni=OPZIONE, esordiente=True,
                      prelazione=True)
+
+
+def qualificante(k, eta, valore_tetto):
+    """LEG284: l'offerta qualificante a chi ha finito il contratto k: il 125% dell'ultimo stipendio, tra il minimo e il
+    massimo di quest'anno."""
+    return min(massimo(eta, valore_tetto), max(minimo(valore_tetto), round(QUOTA_QUALIFICANTE * k.stipendio, 2)))
 
 
 def tetto(modo, monte_medio):
@@ -304,13 +343,14 @@ def medio(modo, valore_tetto, monte):
 def firma_ammessa(modo, valore_tetto, monte, stipendio, eccezione=None):
     """LEG085: la firma rispetta le regole del tetto? monte: il monte del club senza questo contratto.
     Le scelte del draft e il completamento delle rose (al minimo) si firmano sempre; con NBA leggero si supera il
-    tetto anche per un proprio giocatore con i diritti Bird e per un contratto al minimo; con ogni tetto, se la lega l'ha
-    votata, con l'eccezione per gli svincolati (LEG248: chi chiama passa MEDIO solo se il club l'ha ancora)."""
+    tetto anche per un proprio giocatore con i diritti Bird, per l'offerta qualificante (LEG284) e per un contratto al
+    minimo; con ogni tetto, se la lega l'ha votata, con l'eccezione per gli svincolati (LEG248: chi chiama passa MEDIO
+    solo se il club l'ha ancora)."""
     if modo == NESSUNO or eccezione in (DRAFT, COMPLETAMENTO) or monte + stipendio <= valore_tetto + EPS:
         return True
     if eccezione == MEDIO and stipendio <= medio(modo, valore_tetto, monte) + EPS:
         return True
-    return modo == NBA and (eccezione == BIRD or stipendio <= minimo(valore_tetto) + EPS)
+    return modo == NBA and (eccezione in (BIRD, QUALIFICANTE) or stipendio <= minimo(valore_tetto) + EPS)
 
 
 def scambio_ammesso(modo, valore_tetto, prima, ceduti, ricevuti):

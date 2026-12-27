@@ -968,7 +968,8 @@ button.gg { cursor: pointer; }
 .st.st-opz { background: transparent; border: 1px dashed var(--bordo-forte); color: var(--tenue); }
 .st.st-fine { background: transparent; border: 0; padding: 3px 0; min-width: 0; font-size: 11px; color: var(--tenue); }
 .st.st-bird { color: var(--accento-testo); }
-.st.st-prelazione { color: var(--verde); }
+.st.st-restricted { color: var(--verde); }
+.st sup { font-size: 9px; line-height: 0; margin-left: 2px; color: var(--accento-testo); }
 .st-totale th, .st-totale td { border-top: 2px solid var(--bordo-forte); font-size: 12px; }
 .st-totale + .st-totale th, .st-totale + .st-totale td { border-top: 1px solid var(--bordo); }
 .st-sotto { color: var(--verde); }
