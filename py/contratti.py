@@ -30,6 +30,7 @@ QUOTA_MASSIMO = 0.35
 # LEG181 (DEC79): chi firma sotto l'85% della sua richiesta lo fa per una stagione sola; al minimo al massimo per 2
 QUOTA_RICHIESTA = 0.85
 DURATA_MINIMO = 2
+FOGLIO_MINIMO = 2             # LEG295: stagioni che un'offerta al restricted di un altro club deve avere almeno
 # LEG084: esordienti del draft annuale, opzione del club
 DURATA_ESORDIENTE = 3
 ESORDIENTE_MASSIMO = 1.5      # la prima scelta; l'ultima dei primi GIRI_ESORDIENTI giri prende il minimo
@@ -64,6 +65,7 @@ SOMMA_GIORNI = 60             # LEG170, DEC70: chi arriva con uno scambio sopra 
 BIRD, AL_MINIMO, DRAFT, COMPLETAMENTO = "bird", "minimo", "draft", "completamento"   # eccezioni al tetto
 MEDIO = "medio"               # LEG248: quella per uno svincolato a stipendio medio, se la lega l'ha votata
 QUALIFICANTE = "qualificante"   # LEG284: quella a un restricted, con NBA leggero
+RESTRICTED = "restricted"       # LEG295: al proprio restricted, fino alla sua offerta qualificante, per più stagioni
 # LEG086, LEG247: tassa di lusso con NBA leggero: la soglia in quota del tetto e i crediti per ogni unità di monte in più
 TASSE = {rg.LEGGERA: (1.25, 1.0), rg.NORMALE: (1.15, 1.5), rg.SEVERA: (1.10, 2.5)}
 # LEG262 (DEC112): con i tetti rigidi c'è solo se la lega la vota; sopra il 115% non andrebbe quasi nessuno
@@ -343,14 +345,15 @@ def medio(modo, valore_tetto, monte):
 def firma_ammessa(modo, valore_tetto, monte, stipendio, eccezione=None):
     """LEG085: la firma rispetta le regole del tetto? monte: il monte del club senza questo contratto.
     Le scelte del draft e il completamento delle rose (al minimo) si firmano sempre; con NBA leggero si supera il
-    tetto anche per un proprio giocatore con i diritti Bird, per l'offerta qualificante (LEG284) e per un contratto al
-    minimo; con ogni tetto, se la lega l'ha votata, con l'eccezione per gli svincolati (LEG248: chi chiama passa MEDIO
-    solo se il club l'ha ancora)."""
+    tetto anche per un proprio giocatore con i diritti Bird, per l'offerta qualificante (LEG284), per un proprio
+    restricted fino a quell'importo (LEG295: chi chiama passa RESTRICTED solo se ci sta) e per un contratto al minimo;
+    con ogni tetto, se la lega l'ha votata, con l'eccezione per gli svincolati (LEG248: chi chiama passa MEDIO solo se
+    il club l'ha ancora)."""
     if modo == NESSUNO or eccezione in (DRAFT, COMPLETAMENTO) or monte + stipendio <= valore_tetto + EPS:
         return True
     if eccezione == MEDIO and stipendio <= medio(modo, valore_tetto, monte) + EPS:
         return True
-    return modo == NBA and (eccezione in (BIRD, QUALIFICANTE) or stipendio <= minimo(valore_tetto) + EPS)
+    return modo == NBA and (eccezione in (BIRD, QUALIFICANTE, RESTRICTED) or stipendio <= minimo(valore_tetto) + EPS)
 
 
 def scambio_ammesso(modo, valore_tetto, prima, ceduti, ricevuti):

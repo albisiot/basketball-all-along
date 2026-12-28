@@ -249,6 +249,35 @@ def posti(d, s):
     return c.ROSA_COMPUTER - len(s.rosa) if d.iniziale else None
 
 
+def normali(d):
+    """I turni del draft senza la scelta in più di chi ha vinto la coppa (LEG256), che ha la stessa origine di quella
+    normale e viene dopo: (numero, giro, origine, chi sceglie)."""
+    viste = set()
+    for k, (giro, origine, chi) in enumerate(d.turni, start=1):
+        if (giro, origine) not in viste:
+            viste.add((giro, origine))
+            yield k, giro, origine, chi
+
+
+def scelte_dai_turni(d, squadre, anno):
+    """LEG296: a lotteria fatta protezioni e coppie sono risolte: ogni club ha, semplici, le scelte di questo draft che gli
+    toccano e che non ha ancora usato. La scelta in più della coppa non si scambia e resta fuori."""
+    restano = {}
+    for k, giro, origine, chi in normali(d):
+        if k > d.indice:
+            restano.setdefault(chi, []).append(club.Scelta(origine, giro, anno))
+    for s in squadre:
+        s.scelte = [x for x in s.scelte if x.anno != anno] + restano.get(s.numero, [])
+
+
+def turni_dalle_scelte(d, squadre, anno):
+    """LEG296: dopo uno scambio, i turni che mancano toccano a chi ha adesso la scelta."""
+    di = {(x.giro, x.origine): s.numero for s in squadre for x in s.scelte if x.anno == anno}
+    for k, giro, origine, chi in list(normali(d)):
+        if k > d.indice:
+            d.turni[k - 1] = (giro, origine, di.get((giro, origine), chi))
+
+
 def perche_no(d, s, g):
     """Perché il club s non può scegliere g nel turno di oggi, o None se può."""
     if d.finito or d.turno[2] != s.numero:

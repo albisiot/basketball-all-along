@@ -201,6 +201,13 @@ def per_partita(x, voci):
     return round(sum(x[v] for v in voci) / x["partite"], 1) if x["partite"] else 0.0
 
 
+def da_firmare(car, g):
+    """LEG296: il numero della scelta con cui un club ha preso g, se g non ha ancora firmato; None per tutti gli altri."""
+    if g.contratto is not None or g.squadra is None or car.lega.stagione is None:
+        return None
+    return sg.quadro_draft(car.lega).get("novelli", {}).get(g.id)
+
+
 def breve(car, g, stat=None, s=None):
     """Una riga di giocatore: stima dell'utente (con il margine), contratto, salute e statistiche della stagione."""
     valore, dev, livello = stima(car, g) if s is None else s
@@ -217,6 +224,8 @@ def breve(car, g, stat=None, s=None):
             d["ultima"] = k.ultima
         if k.giovane:                     # LEG253: occupa un posto per i giovani
             d["giovane"] = True
+    elif n := da_firmare(car, g):
+        d["da_firmare"] = n
     if g.cessione and g.squadra is not None:   # DEC45: le richieste di cessione si sanno
         d["cessione"] = True
     if g.squadra is not None and g.somma_dal is not None and (da := sg.somma_bloccata(car.lega, g)):
@@ -501,9 +510,12 @@ def svincolato(car, g, valore):
          "variazione_offerta": u.forme.get(g.id, 0.0), "media_offerta": mc.media_offerta(u, g),
          "ultima_offerta": u.ultime.get(g.id, ""),   # LEG281
          "stipendio_massimo": piu_alto if math.isfinite(piu_alto) else None,   # LEG180
-         "massimo": ct.durata_massima(g.eta_effettiva), "offerta": u.offerte.get(g.id),
+         "massimo": ct.durata_massima(g.eta_effettiva), "minimo": mc.foglio_minimo(g, u), "offerta": u.offerte.get(g.id),
          "anni_offerta": u.durate.get(g.id), "bird": mc.bird(g, u), "vincolo": vincolo(car, g),
-         "medio": medio(car), "ex": g.ex_squadra == u.numero, "tagliato": cb.ha_tagliato(u, g)}   # LEG268
+         "medio": medio(car), "pronta": chiede, "ex": g.ex_squadra == u.numero, "tagliato": cb.ha_tagliato(u, g)}   # LEG268
+    if g.pareggio is not None and g.pareggio[0] == u.numero:   # LEG295
+        d["qualificante"], d["sotto_qualificante"] = g.pareggio[1], mc.sotto_qualificante(u, g)
+        d["pronta"] = offerta_pronta(car, g, chiede)
     if g.ex_squadra == u.numero and um.fedelta(g.umore) != 1.0:   # DEC45, LEG153
         d["scontento"] = "rifiuta" if um.rifiuta(g.umore) else "freddo"
     if car.fase == "svincolati":   # LEG207, LEG208
@@ -514,11 +526,22 @@ def svincolato(car, g, valore):
         r = m.risposte.get(g.id)
         if r is not None and g.id in u.offerte:   # con l'offerta e il posto di adesso
             chiede = chiede_con(car, g, r["chiede"], d["ultima_offerta"] if (d["anni_offerta"] or d["durata"]) > 1 else "")
+            sotto = mc.sotto_qualificante(u, g)
             r = {**r, "ostacolo": d["ostacolo"], "basta": d["ostacolo"] is None and chiede is not None
-                 and chiede <= mc.media_offerta(u, g) + 1e-9, "chiede": chiede, "troppo": troppo(car, g, chiede)}
+                 and chiede <= (g.pareggio[1] if sotto else mc.media_offerta(u, g)) + 1e-9, "chiede": chiede,
+                 "troppo": troppo(car, g, chiede), "sotto": sotto}
             d["risposta"] = {**r, "testo": testo_svincolato(car, "", r),
                              "vicino": car.club(car.lega.per_numero[r["vicino"]]) if r["vicino"] is not None else None}
     return d
+
+
+def offerta_pronta(car, g, chiede):
+    """LEG295: lo stipendio già scritto nell'offerta a un proprio restricted: quello che chiede, ma non meno dell'offerta
+    qualificante, che ha già; e solo quella se di più non entra nelle regole del tetto."""
+    regole, tetto, u, qualificante = car.lega.regole, car.lega.contesto.tetto, car.u, g.pareggio[1]
+    piu = max(chiede, qualificante)
+    entra = ct.firma_ammessa(regole.tetto, tetto, u.monte(), piu, mc.eccezione_estate(g, u, regole.tetto, piu))
+    return piu if entra else qualificante
 
 
 def chiede_con(car, g, neutro, ultima):
@@ -555,7 +578,8 @@ def testo_svincolato(car, nome, r):
         if r["vicino"] is not None:
             frase += f". Intanto sta per firmare con {car.nome(r['vicino'])}"
     elif r["basta"]:
-        frase = "ci pensa: la tua offerta gli va bene, se domani non ne arriva una migliore"
+        quale = "la tua offerta qualificante" if r.get("sotto") else "la tua offerta"
+        frase = f"ci pensa: {quale} gli va bene, se domani non ne arriva una migliore"
     elif r["vicino"] is not None:
         frase = f"sta per firmare con {car.nome(r['vicino'])}: " + (
             "i soldi non bastano a fargli cambiare idea" if r["chiede"] is None
@@ -651,16 +675,22 @@ def medio(car):
     return ct.medio(L.regole.tetto, L.contesto.tetto, u.monte()) or None
 
 
-def vincolo(car, g):
+def vincolo(car, g, qualificante=0.0):
     """Per rifirmare lo svincolato g (LEG085, contratti.firma_ammessa): «bird» se i diritti Bird gli fanno superare il
-    tetto (NBA leggero), «medio» se il club ha ancora l'eccezione per gli svincolati (LEG248; con i tetti rigidi
-    «medio_rigido»: LEG262), «minimo» se con NBA leggero lo stipendio deve entrare nel tetto o essere il minimo, «tetto» se
-    deve entrare nel tetto (tetti rigidi), «nessuno» senza tetto."""
+    tetto (NBA leggero), «restricted» se è un suo restricted e l'offerta qualificante è più dell'eccezione (LEG295), «medio»
+    se il club ha ancora l'eccezione per gli svincolati (LEG248; con i tetti rigidi «medio_rigido»: LEG262), «minimo» se con
+    NBA leggero lo stipendio deve entrare nel tetto o essere il minimo, «tetto» se deve entrare nel tetto (tetti rigidi),
+    «nessuno» senza tetto. qualificante: quella che il club gli farà alla scadenza, se non l'ha ancora fatta."""
     modo = car.lega.regole.tetto
     if modo == ct.NESSUNO:
         return "nessuno"
     if modo == ct.NBA:
-        return "bird" if mc.bird(g, car.u) else "medio" if medio(car) else "minimo"
+        if mc.bird(g, car.u):
+            return "bird"
+        offerta = mc.fino_a_qualificante(g, car.u, modo) or qualificante
+        if offerta > max(medio(car) or 0.0, ct.minimo(car.lega.contesto.tetto)):
+            return "restricted"
+        return "medio" if medio(car) else "minimo"
     return "medio_rigido" if medio(car) else "tetto"
 
 
@@ -706,8 +736,9 @@ def scadenza(car, g, rif, tetto, accordo):
     tipo = car.tenibile(g)
     chiede = round(richiesta(car, g, stima(car, g)[0], rif, tetto), 2)
     eta = g.eta_effettiva
-    mercato = {"richiesta": chiede, "durata": durata_mercato(g, chiede, ct.minimo(tetto)),
-               "massimo": ct.durata_massima(eta), "vincolo": vincolo(car, g)}
+    qualificante = ct.qualificante(g.contratto, g.eta, tetto) if not g.contratto.si_decide and mc.restricted(g) else 0.0
+    mercato = {"richiesta": chiede, "durata": durata_mercato(g, chiede, ct.minimo(tetto)), "massimo": ct.durata_massima(eta),
+               "vincolo": vincolo(car, g, qualificante if g.id in u.qualificanti else 0.0)}
     if um.fedelta(g.umore) != 1.0:
         mercato["scontento"] = "rifiuta" if um.rifiuta(g.umore) else "freddo"
     scelta, k, minimo = u.rinnovi.get(g.id), g.contratto, ct.minimo(tetto)
@@ -721,8 +752,8 @@ def scadenza(car, g, rif, tetto, accordo):
         d["squadra"] = {"stipendio": max(k.fra(1), minimo), "anni": 1}
     if k.si_decide and k.ultima == ct.GIOCATORE:
         d["decide"] = {"stipendio": max(k.fra(1), minimo), "resta": accordo is None}
-    if not k.si_decide and mc.restricted(g):
-        d["restricted_poi"] = {"offerta": ct.qualificante(k, g.eta, tetto), "scelto": g.id in u.qualificanti}
+    if qualificante:
+        d["restricted_poi"] = {"offerta": qualificante, "scelto": g.id in u.qualificanti}
     return d
 
 
@@ -1507,6 +1538,8 @@ def scheda(car, id):
         d["tendenze"] = {k: round(v) for k, v in g.tendenze_attuali().items()}
     if provino_fatto(car, g):
         d["rapporto_provino"] = rapporto_provino(car, g)
+    if g.pareggio is not None and g.pareggio[0] == u.numero and car.fase != "svincolati":
+        d["restricted"]["attesa"] = vincolo(car, g)   # LEG295: il mercato deve ancora aprire
     if d["senza_club"] == "svincolato" and mercato_aperto(car):
         d["svincolato"] = svincolato(car, g, valore)
         d["posto_giovane"] = posto_giovane(car, g)
@@ -3346,6 +3379,8 @@ def elemento_scelta(car, x, q=None, impegni=None):
         d.update(quale=x.quale, altra=x.altra)
     if q is not None and not x.quale:
         d["attesa"] = round(sc.numero_atteso(q, cb.Scelta(*x.chiave)), 1)
+        if x.anno == q.prossimo and (x.origine, x.giro) in q.numeri:   # LEG296: a lotteria fatta il numero si sa
+            d["numero"] = q.numeri[(x.origine, x.giro)]
     if impegni is not None and x.semplice and x.chiave in impegni:
         chi, p = impegni[x.chiave]
         d["impegnata"] = (f"copre la protezione della scelta del 1° giro, draft {p.anno}, che ha "
@@ -3362,7 +3397,8 @@ def elemento(car, x, q=None, impegni=None):
     s = stima(car, x)
     return {"id": x.id, "tipo": "giocatore", "nome": x.nome, "pos": x.posizione, "eta": x.eta, "stima": round(s[0]),
             "stipendio": round(x.contratto.stipendio, 2) if x.contratto is not None else None,
-            "anni": x.contratto.anni if x.contratto is not None else None}
+            "anni": x.contratto.anni if x.contratto is not None else None,
+            **({"da_firmare": n} if (n := da_firmare(car, x)) else {})}
 
 
 def anteprima_scambio(car, club, dai=(), ricevi=()):
@@ -3737,13 +3773,18 @@ def chi_ha_scelta(car, origine, giro, anno):
     return {"club": None, "testo": "nessuno"}
 
 
+def usa_scelta(car):
+    """LEG296: a lotteria fatta, chi usa ogni scelta di questo draft: {(giro, club d'origine): club}."""
+    return {(giro, o): chi for _, giro, o, chi in draft.normali(car.lega.stagione.draft)}
+
+
 def rivelazione(car, quante):
     """DEC59: le posizioni della lotteria svelate dalla peggiore (l'ultima in lotteria) alla prima: numero, club,
     posto prima della lotteria, chi usa la scelta, protezione o coppia che ha deciso."""
     st = car.lega.stagione
     if st is None or not st.ordine_draft or st.draft is None:
         return []
-    usa = {(giro, o): chi for giro, o, chi in st.draft.turni}
+    usa = usa_scelta(car)
     esiti = {(e["giro"], e["origine"]): e for e in getattr(st, "esiti_scelte", [])}
     base = getattr(st, "ordine_base", []) or st.ordine_draft
     posti = []
@@ -3793,11 +3834,13 @@ def lotteria(car):
         totale = sum(pesi) or 1
         probabilita = [100.0 * w / totale for w in pesi]
     fatta = bool(st.ordine_draft) and st.draft is not None
-    anno = st.anno_draft if fatta and getattr(st, "anno_draft", 0) else draft.prossimo_draft(L.squadre)
+    anno = sg.prossimo_draft(L)
+    usa = usa_scelta(car) if fatta else {}
 
     def partecipante(i, k, w):
         d = {"club": club(car, k), "peso": w, "probabilita": round(probabilita[i], 1),
-             "ha_scelta": chi_ha_scelta(car, k, 1, anno)}
+             "ha_scelta": ({"club": usa[(1, k)], "testo": car.nome(usa[(1, k)])} if (1, k) in usa
+                           else chi_ha_scelta(car, k, 1, anno))}
         if modo == draft.TRE_DUE_UNO:
             d["retrocessa"] = i < lot.retrocesse
             if k in riservate:

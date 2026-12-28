@@ -588,7 +588,11 @@ def controlla_scelte(lega):
     scelte = [x for s in lega.squadre for x in s.scelte]
     if not scelte:
         return ["nessuna scelta del draft"]
-    prossimo = min(x.anno for x in scelte)
+    prossimo, usate = min(x.anno for x in scelte), set()
+    st = lega.stagione
+    if st is not None and st.draft is not None and max(x.anno for x in scelte) < st.anno_draft + club.ANNI_SCELTE:
+        prossimo = st.anno_draft          # LEG296: il draft non è chiuso, le scelte già fatte non ci sono più
+        usate = {(origine, giro, prossimo) for giro, origine, _ in st.draft.turni[:st.draft.indice]}
     coperte, coppie = {}, {}
     for x in scelte:
         if x.quale:
@@ -601,7 +605,7 @@ def controlla_scelte(lega):
         for k in ((o, giro, anno), (altra, giro, anno)):
             coperte[k] = coperte.get(k, 0) + 1
     attese = {(s.numero, giro, anno) for s in lega.squadre for giro in range(1, lega.regole.giri_annuali + 1)
-              for anno in range(prossimo, prossimo + club.ANNI_SCELTE)}
+              for anno in range(prossimo, prossimo + club.ANNI_SCELTE)} - usate
     for k in sorted(attese | set(coperte)):
         if coperte.get(k, 0) != 1:
             problemi.append(f"scelta {k[0]}-{k[1]} del draft {k[2]}: {coperte.get(k, 0)} volte")

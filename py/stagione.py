@@ -1231,12 +1231,12 @@ def ordine_di_oggi(lega):
     return sorted(st.provvisoria, key=lambda k: (st.provvisoria[k], k))
 
 
-def quadro_scambi(lega, meta):
+def quadro_scambi(lega, meta, rnd=None):
     """LEG093-LEG094: quello che serve alle valutazioni della finestra: scelte previste (in estate e fino alla 10ª
     giornata dalla forza delle rose, poi dalla classifica: quella di metà stagione se c'è, altrimenti quella
     dell'ultima giornata, DEC54), costo d'inserimento per club (affiatamento della rotazione sopra 55, per la parte di
     stagione che resta, diviso l'orizzonte del direttore) e assenze per infortunio. meta: la finestra della stagione
-    in corso. Il quadro ricorda la giornata."""
+    in corso. Il quadro ricorda la giornata. rnd: un caso a parte, se non è quello della lega (LEG296)."""
     st = lega.stagione
     gare = len(st.calendario)
     classifica = None
@@ -1253,7 +1253,7 @@ def quadro_scambi(lega, meta):
                    / orizzonti[s.numero] for s in lega.squadre}
     assenze = {g.id: min(1.0, (g.salute.fuori - pausa) / rimaste) for s in lega.squadre for g in s.rosa
                if g.salute.fuori > pausa}
-    return quadro_scelte(lega, classifica, frazione, inserimento=inserimento, assenze=assenze, meta=meta)
+    return quadro_scelte(lega, classifica, frazione, rnd, inserimento=inserimento, assenze=assenze, meta=meta)
 
 
 def data_di_oggi(lega):
@@ -1281,22 +1281,55 @@ def somma_bloccata(lega, g):
     return sc.quando_somma(g, q.chiude) if sc.non_sommabile(q, g) else None
 
 
-def quadro_scelte(lega, classifica=None, frazione=1.0, **altro):
+def draft_aperto(lega):
+    """LEG296: tra la lotteria e i contratti dei giovani, quando le scelte di quest'anno hanno già il loro numero."""
+    st = lega.stagione
+    return st is not None and st.draft is not None and NOMI_PASSI[lega.contesto.passo] == "draft"
+
+
+def prossimo_draft(lega):
+    """Il draft delle scelte più vicine; quello in corso finché non è chiuso, anche quando le sue scelte sono finite."""
+    return lega.stagione.anno_draft if draft_aperto(lega) else draft.prossimo_draft(lega.squadre)
+
+
+def tappa_estate(lega):
+    """LEG296: a che punto è l'estate per chi scambia: scelte fatte nel draft, contratti dei giovani firmati, riunione
+    votata. A ogni tappa il quadro della finestra si rifà. None prima della lotteria."""
+    st = lega.stagione
+    if st is None or st.draft is None:
+        return None
+    return st.draft.indice, draft_aperto(lega), st.riunione is not None and st.riunione.votata
+
+
+def quadro_draft(lega):
+    """LEG296: quello che gli scambi sanno del draft di quest'estate: il numero di ogni scelta che manca, i giovani presi e
+    con quale numero, chi ha già usato una prima scelta."""
+    if tappa_estate(lega) is None:
+        return {}
+    d, aperto = lega.stagione.draft, draft_aperto(lega)
+    return {"tappa": tappa_estate(lega),
+            "novelli": {x[3]: k for k, x in enumerate(d.fatte, start=1)
+                        if x[3] is not None and lega.giocatori[x[3]].squadra is not None},
+            "numeri": {(origine, giro): k for k, giro, origine, _ in draft.normali(d) if k > d.indice} if aperto else {},
+            "usate": {chi for giro, _, chi, _ in d.fatte if giro == 1} if aperto else set()}
+
+
+def quadro_scelte(lega, classifica=None, frazione=1.0, rnd=None, **altro):
     """LEG094 (DEC57): il quadro con quello che serve al valore delle scelte: posto atteso di ogni club (dalla forza
     delle rose o dalla classifica), deviazione 0,2·n·√frazione per il prossimo draft, lotteria, squadre ai playoff,
     giri e prossimo draft. Le letture lo usano anche a finestra chiusa, per il numero di scelta atteso."""
     st = lega.stagione
     n = len(lega.squadre)
     return sc.Quadro(modo=lega.regole.tetto, tetto=lega.contesto.tetto, rif=lega.contesto.riferimento,
-                     par=lega.regole.cassa, rnd=lega.rnd, squadre=n, posti=sc.posti_attesi(lega.squadre, classifica),
+                     par=lega.regole.cassa, rnd=rnd or lega.rnd, squadre=n, posti=sc.posti_attesi(lega.squadre, classifica),
                      sigma=sc.SIGMA_POSTO * n * math.sqrt(max(0.0, frazione)),
-                     prossimo=draft.prossimo_draft(lega.squadre), lotteria=lega.regole.lotteria,
+                     prossimo=prossimo_draft(lega), lotteria=lega.regole.lotteria, estate=momento_mercato(lega) == "estate",
                      qualificate=formato(lega).qualificate, play_in=formato(lega).con_play_in,
                      gruppi=formato(lega).quanti,
                      giri=lega.regole.giri_annuali, tutte=lega.squadre, prime=lega.regole.prime_protette,
                      chiude=(cal.data_giornata(scadenza(lega) + 1, len(st.calendario))
                              if st is not None and st.calendario and scade_dopo(lega) else None),
-                     giornata=st.giornata if st is not None else -1, oggi=data_di_oggi(lega), **altro)
+                     giornata=st.giornata if st is not None else -1, oggi=data_di_oggi(lega), **quadro_draft(lega), **altro)
 
 
 def quadro_lettura(lega):
@@ -1305,9 +1338,9 @@ def quadro_lettura(lega):
     finestra della stagione, a regular season finita dalla classifica."""
     st = lega.stagione
     if (st is not None and st.quadro is not None and st.finestra is not None and st.finestra.aperta
-            and (not st.finestra.meta or st.quadro.giornata == st.giornata)):
+            and not da_rifare(lega)):
         return st.quadro
-    if st is None or not st.calendario or draft.prossimo_draft(lega.squadre) > st.numero:
+    if st is None or not st.calendario or draft_aperto(lega) or draft.prossimo_draft(lega.squadre) > st.numero:
         return quadro_scelte(lega)
     if st.classifica:
         return quadro_scelte(lega, [lega.per_numero[k] for k in st.classifica] + nuove_in_lega(lega), 0.0)
@@ -1317,13 +1350,31 @@ def quadro_lettura(lega):
                          max(1, gare - st.giornata) / gare)
 
 
-def quadro_di(lega):
-    """Il quadro della finestra aperta; in stagione si rifà se è di una giornata già passata (DEC54)."""
+def da_rifare(lega):
+    """Vero se il quadro della finestra aperta è vecchio: in stagione di una giornata già passata (DEC54), d'estate di prima
+    dell'ultima scelta, delle firme dei giovani o della riunione (LEG296)."""
     st = lega.stagione
-    q = st.quadro
-    if q is None or (st.finestra.meta and q.giornata != st.giornata):
-        q = st.quadro = quadro_scambi(lega, st.finestra.meta)
-    return q
+    if st.quadro is None:
+        return True
+    return st.quadro.giornata != st.giornata if st.finestra.meta else st.quadro.tappa != tappa_estate(lega)
+
+
+def caso_scambi(lega):
+    """LEG296: fino alla finestra estiva di tutti gli errori di stima che i club non hanno ancora vengono da un caso a parte,
+    dal seme della carriera, dalla stagione e dalla tappa: scambiare intorno al draft non sposta il caso della lega.
+    None nelle altre finestre."""
+    st = lega.stagione
+    if st.finestra.meta or NOMI_PASSI[lega.contesto.passo] not in ("draft", "summer_league", "riunione", "scambi"):
+        return None
+    return random.Random(f"{lega.seme}|scambi draft|{st.numero}|{tappa_estate(lega)}")
+
+
+def quadro_di(lega):
+    """Il quadro della finestra aperta, rifatto se è vecchio."""
+    st = lega.stagione
+    if da_rifare(lega):
+        st.quadro = quadro_scambi(lega, st.finestra.meta, caso_scambi(lega))
+    return st.quadro
 
 
 def affiatamento(lega, s):
@@ -1358,6 +1409,34 @@ def apri_finestra_stagione(lega):
     st = lega.stagione
     st.finestra = sc.Finestra(meta=True)
     st.quadro = quadro_scambi(lega, True)
+
+
+def apri_finestra_draft(lega, proposte=True):
+    """LEG296 (DEC137): appena fatta la lotteria l'utente può già scambiare: prima, durante e dopo il draft, fino alla
+    finestra estiva di tutti (apri_finestra), dove cominciano anche gli scambi tra club del computer. I club gli fanno
+    subito qualche proposta (LEG095). Senza utente non serve."""
+    st, u = lega.stagione, lega.utente
+    if u is None or st.finestra is not None:
+        return
+    if draft_aperto(lega):
+        draft.scelte_dai_turni(st.draft, lega.squadre, st.anno_draft)
+    st.finestra = sc.Finestra(meta=False)
+    q = quadro_di(lega)
+    if proposte:
+        sc.proposte_all_utente(q, u, lega.squadre, st.finestra)
+
+
+def ripensano_draft(lega):
+    """LEG296: il draft è andato avanti: le controproposte scadono e i club ritirano le proposte che non rifarebbero, anche
+    perché una scelta è stata usata. Restituisce i club che ci hanno ripensato."""
+    f = lega.stagione.finestra
+    if f is None or f.meta:
+        return []
+    f.contro.clear()
+    prima = [p["club"] for p in f.ricevute]
+    ripensano(lega)
+    f.ritirate.clear()
+    return [k for k in prima if all(p["club"] != k for p in f.ricevute)]
 
 
 def ripensano(lega):
@@ -1591,9 +1670,20 @@ def finestra_aperta(lega):
 
 def dopo_scambio_utente(lega):
     """In stagione (DEC54) chi gioca la giornata dopo ha già rotazioni e intesa nuove; in estate si rifanno alla
-    chiusura della finestra."""
-    if lega.stagione.finestra.meta:
+    chiusura della finestra. Intorno al draft (LEG296) i turni che mancano passano a chi ha adesso la scelta, con un mock
+    draft nuovo, e chi ha cambiato club prima delle convocazioni gioca la Summer League con quello nuovo."""
+    st = lega.stagione
+    if st.finestra.meta:
         dopo_scambi(lega, estate=False)
+    elif draft_aperto(lega):
+        draft.turni_dalle_scelte(st.draft, lega.squadre, st.anno_draft)
+        if lega.regole.motore and not st.draft.fatte:
+            aggiorna_mock(lega)
+        elif st.graduatorie[gd.MOCK]:   # a draft cominciato gli esperti hanno già parlato: cambia solo chi sceglie
+            ultima = st.graduatorie[gd.MOCK][-1]
+            ultima["scelte"] = [(*t, x[3]) for t, x in zip(st.draft.turni, ultima["scelte"])]
+    elif st.summer is not None and not st.summer.confermata:
+        st.summer.convocati = propri_summer(lega)
 
 
 def proponi_scambio(lega, u, numero, cede, riceve, crediti_dati=0.0, crediti_chiesti=0.0):
@@ -1765,6 +1855,8 @@ def offri(lega, s, gid, stipendio, anni=None, variazione=0.0, ultima=""):
     anni = ct.durata(g.eta_effettiva) if anni is None else int(anni)
     if not 1 <= anni <= massimo:
         raise ValueError(f"alla sua età il contratto {ct.durata_tra(1, massimo)}")
+    if anni < mc.foglio_minimo(g, s):   # LEG295
+        raise ValueError(f"è il restricted di un altro club: devi offrirgli almeno {ct.in_stagioni(mc.foglio_minimo(g, s))}")
     variazione = mc.controlla_variazione(g, s, stipendio, anni, variazione, lega.contesto.tetto)
     ultima = mc.controlla_ultima(ultima, stipendio, anni, lega.contesto.tetto)
     if s.mercato_fermo and stipendio > ct.minimo(lega.contesto.tetto) + 1e-9:   # LEG242
@@ -2488,6 +2580,8 @@ def aggiorna_mock(lega):
     st = lega.stagione
     if st.draft is not None:
         turni, uscita = st.draft.turni, "lotteria"
+        if st.graduatorie[gd.MOCK] and st.graduatorie[gd.MOCK][-1]["uscita"] == uscita:   # LEG296: dopo uno scambio
+            st.graduatorie[gd.MOCK].pop()
     else:
         f = formato(lega)
         ordine = (sorted(st.provvisoria, key=lambda k: (st.provvisoria[k], k)) if st.giornata
@@ -3278,6 +3372,7 @@ def apri_draft(lega):
         premio = [st.final_eight[-1][0].vincente] if premia_con_scelta(lega) else []
         possessori, st.esiti_scelte = draft.risolvi_scelte(lega.squadre, st.anno_draft, *giri, in_piu=len(premio))
         st.draft = draft.apri_annuale(giri, possessori, st.classe, premio)
+        draft.scelte_dai_turni(st.draft, lega.squadre, st.anno_draft)
         if lega.regole.motore:
             aggiorna_mock(lega)
     return st.draft
@@ -3340,7 +3435,9 @@ def scelta_draft(lega, gid=None):
     d = apri_draft(lega)
     if d.finito:
         raise ValueError("Il draft è finito")
-    return draft.avanza(d, lega.per_numero, lega.rnd, lega.giocatori[gid] if gid is not None else None)
+    fatto = draft.avanza(d, lega.per_numero, lega.rnd, lega.giocatori[gid] if gid is not None else None)
+    draft.scelte_dai_turni(d, lega.squadre, lega.stagione.anno_draft)
+    return fatto
 
 
 def scala_esordienti(giri):
@@ -3350,12 +3447,14 @@ def scala_esordienti(giri):
 
 
 def scelte_da_firmare(lega):
-    """LEG234: i giovani che l'utente ha preso nel draft appena finito, prima che firmino: (giro, numero della scelta,
-    giocatore, contratto da esordiente)."""
+    """LEG234: i giovani del draft appena finito che sono dell'utente, prima che firmino: quelli che ha scelto e non ha
+    ceduto e quelli che ha avuto con uno scambio (LEG296): (giro, numero della scelta, giocatore, contratto da
+    esordiente)."""
     fatte = [(numero, x) for numero, x in enumerate(lega.stagione.draft.fatte, start=1) if x[3] is not None]
     scala = scala_esordienti(x[0] for _, x in fatte)
     return [(giro, numero, lega.giocatori[gid], ct.esordiente(posto, scala, lega.contesto.tetto))
-            for posto, (numero, (giro, _, chi, gid)) in enumerate(fatte, start=1) if chi == lega.utente.numero]
+            for posto, (numero, (giro, _, _, gid)) in enumerate(fatte, start=1)
+            if lega.giocatori[gid].squadra == lega.utente.numero]
 
 
 def rinuncia_scelte(lega, ids):
@@ -3377,8 +3476,11 @@ def rinunce_computer(lega):
     st, via = lega.stagione, []
     if not lega.regole.tagli_pieni:
         return via
-    for giro, _, chi, gid in reversed(st.scelte):
-        s, g = lega.per_numero[chi], lega.giocatori[gid]
+    for giro, _, _, gid in reversed(st.scelte):
+        g = lega.giocatori[gid]
+        if g.squadra is None:            # l'utente ci ha già rinunciato
+            continue
+        s = lega.per_numero[g.squadra]   # chi l'ha adesso, che può non essere chi l'ha scelto (LEG296)
         mancano = sum(max(0, c.MINIMI[r] - s.conta(r)) for r in c.RUOLI)
         if giro > 1 and not s.utente and len(s.rosa) > s.posti - mancano and s.conta(g.ruolo) > c.MINIMI[g.ruolo]:
             lega.liberi.append(club.rinuncia(s, g))
@@ -3405,9 +3507,10 @@ def draft_annuale(lega):
     non_scelti = d.candidati.rimasti()
     st.rinunce = [*st.rinunce, *rinunce_computer(lega)]
     scala = scala_esordienti(x[0] for x in st.scelte)
-    for numero, (_, _, chi, gid) in enumerate(st.scelte, start=1):
+    for numero, (*_, gid) in enumerate(st.scelte, start=1):
         if gid not in st.rinunce:
-            mc.contratto_esordiente(lega.giocatori[gid], lega.per_numero[chi], numero, scala, lega.contesto.tetto)
+            g = lega.giocatori[gid]
+            mc.contratto_esordiente(g, lega.per_numero[g.squadra], numero, scala, lega.contesto.tetto)
     if st.scelte:
         st.conteggi["deviazione_scelte"] = statistics.fmean(
             lega.per_numero[chi].conoscenza.deviazione(lega.giocatori[gid]) for _, _, chi, gid in st.scelte)
@@ -3424,6 +3527,13 @@ def caso_summer(lega):
     return random.Random(f"{lega.seme}|summer|{st.numero}|{giocate}")
 
 
+def propri_summer(lega):
+    """LEG198: chi manda ogni club tra i suoi alla Summer League, nell'ordine del draft: {club: id}."""
+    st = lega.stagione
+    scelti = {x[3] for x in st.scelte}
+    return {k: [g.id for g in sm.propri(lega.per_numero[k], scelti)] for k in st.ordine_draft}
+
+
 def apri_summer(lega):
     """18. Summer League (LEG198), una volta sola: chi manda ogni club tra i suoi, come sceglie il computer, e le
     giornate. Gli inviti si fanno dopo (convoca_summer), così l'utente può cambiare i suoi (LEG203)."""
@@ -3431,9 +3541,7 @@ def apri_summer(lega):
     if st.summer is None:
         for g in lega.giocatori.values():
             g.prelazione = None
-        scelti = {x[3] for x in st.scelte}
-        ordine = [lega.per_numero[k] for k in st.ordine_draft]
-        convocati = {s.numero: [g.id for g in sm.propri(s, scelti)] for s in ordine}
+        convocati = propri_summer(lega)
         st.summer = sm.SummerLeague(convocati)
         st.summer.turni = sm.accoppia(sorted(convocati), caso_summer(lega))
     return st.summer
@@ -3664,7 +3772,9 @@ def riunione(lega):
 
 
 def scambi(lega):
-    """20. Finestra estiva di scambi (LEG092-LEG095), che si chiude con il mercato degli svincolati."""
+    """20. Finestra estiva di scambi (LEG092-LEG095), che si chiude con il mercato degli svincolati. Quella dell'utente,
+    aperta dopo la lotteria (LEG296), finisce qui e comincia quella di tutti, con proposte e no da capo."""
+    chiudi_finestra(lega)
     apri_finestra(lega, meta=False)
 
 
@@ -3733,9 +3843,11 @@ def risposte_mercato(lega, m):
         soglia = mc.soglia_firma(m, m.giorno + 1, mc.caso_giocatore(m, g, lega.squadre)[0])
         chiede = mc.per_firmare(m, g, u, lega.squadre, offerte, modo, cx.tetto, cx.riferimento, lega.rnd, quadro)
         ostacolo = mc.ostacolo_offerta(g, u, u.offerte[gid], modo, cx.tetto)
-        basta = ostacolo is None and chiede is not None and chiede <= mc.gradita(u, g) + 1e-9
+        sotto = mc.sotto_qualificante(u, g)   # LEG295: conta la qualificante
+        quanto = g.pareggio[1] if sotto else mc.gradita(u, g)
+        basta = ostacolo is None and chiede is not None and chiede <= quanto + 1e-9
         vicino = altre[0]["squadra"].numero if altre and altre[0]["utilita"] >= soglia and not basta else None
-        risposte[gid] = {"giorno": m.giorno, "vicino": vicino, "chiede": chiede,
+        risposte[gid] = {"giorno": m.giorno, "vicino": vicino, "chiede": chiede, "sotto": sotto,
                          "ostacolo": ostacolo, "basta": basta, "troppo": chiede is not None
                          and mc.ostacolo_offerta(g, u, chiede, modo, cx.tetto) in ("tetto", "conti")}
     return risposte

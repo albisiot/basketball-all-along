@@ -305,13 +305,22 @@ def eccezione(g, s):
     return ct.BIRD if bird(g, s) else None
 
 
-def eccezione_estate(g, s, modo):
-    """Quella del mercato d'estate: i diritti Bird o l'eccezione per uno svincolato a stipendio medio, se la lega l'ha
-    votata e il club non l'ha ancora usata (LEG248); con i tetti rigidi solo la seconda (LEG262). Non vale con il mercato
-    bloccato dai conti (LEG242)."""
+def fino_a_qualificante(g, s, modo):
+    """LEG295: con NBA leggero, quanto il club s può dare sopra il tetto al suo restricted g anche senza i diritti Bird e
+    anche per più stagioni: l'importo dell'offerta qualificante; 0 se non è un suo restricted."""
+    return g.pareggio[1] if modo == ct.NBA and g.pareggio is not None and g.pareggio[0] == s.numero else 0.0
+
+
+def eccezione_estate(g, s, modo, stipendio, medio_libero=True):
+    """Quella del mercato d'estate per dare a g questo stipendio: i diritti Bird, l'offerta qualificante del suo restricted
+    (LEG295) o l'eccezione per uno svincolato a stipendio medio, se la lega l'ha votata e il club non l'ha ancora usata
+    (LEG248) né messa da parte per un altro (medio_libero); con i tetti rigidi solo la terza (LEG262). Non vale con il
+    mercato bloccato dai conti (LEG242)."""
     if modo == ct.NBA and bird(g, s):
         return ct.BIRD
-    return ct.MEDIO if not s.eccezione_usata and not s.mercato_fermo else None
+    if stipendio <= fino_a_qualificante(g, s, modo) + EPS:
+        return ct.RESTRICTED
+    return ct.MEDIO if medio_libero and not s.eccezione_usata and not s.mercato_fermo else None
 
 
 @dataclass
@@ -793,7 +802,8 @@ def offerta_computer(stato, g, rich, modo, valore_tetto, tagli):
     """LEG088: l'offerta di un club del computer: (offerta, titolare, margine, tagliato, eccezione) o None. Offre se ha
     posto (o taglia una riserva), se il giocatore entrerebbe nella rotazione o copre un ruolo o una posizione scoperta,
     e se lo stipendio entra nelle regole del tetto: con spazio offre la richiesta più un premio; se lo spazio non
-    basta, con NBA leggero offre la richiesta con i diritti Bird, altrimenti lo stipendio medio dell'eccezione, se c'è ed è
+    basta, con NBA leggero offre la richiesta con i diritti Bird, a un suo restricted l'importo dell'offerta qualificante se è
+    più di quello che potrebbe dargli (LEG295), altrimenti lo stipendio medio dell'eccezione, se c'è ed è
     più dello spazio (LEG248), lo spazio che ha o almeno il minimo; con i tetti rigidi usa l'eccezione se copre la
     richiesta, poi taglia una riserva, poi offre il più alto tra lo stipendio medio e lo spazio che ha (LEG181, LEG262)."""
     s = stato.s
@@ -815,11 +825,15 @@ def offerta_computer(stato, g, rich, modo, valore_tetto, tagli):
         monte -= club.risparmio(s, taglio)
     spazio, ecc = min(valore_tetto, math.inf if s.budget is None else s.budget) - monte, None   # LEG243
     medio = 0.0 if stato.medio or stato.assenti or s.eccezione_usata else min(rich, ct.medio(modo, valore_tetto, monte))
+    sua = fino_a_qualificante(g, s, modo)
     if rich <= spazio + EPS:
         offerta = offerta_con_spazio(rich, spazio, massimo, basso)
     elif modo == ct.NBA:
         if bird(g, s):
             ecc, offerta = ct.BIRD, rich
+        elif (max(medio, spazio, basso) + EPS < sua <= rich + EPS   # LEG295
+              and regge_tassa(s, modo, valore_tetto, monte, monte + sua)):
+            ecc, offerta = ct.RESTRICTED, sua
         elif medio > max(spazio, basso) + EPS and regge_tassa(s, modo, valore_tetto, monte, monte + medio):
             ecc, offerta = ct.MEDIO, medio
         elif spazio > basso + EPS:
@@ -858,7 +872,7 @@ def ostacolo_offerta(g, s, offerta, modo, valore_tetto):
     offerta = min(offerta, ct.massimo(g.eta, valore_tetto))   # LEG180: vale anche per le offerte già salvate
     if s.mercato_fermo and offerta > ct.minimo(valore_tetto) + EPS:
         return "conti"
-    ecc = eccezione_estate(g, s, modo)
+    ecc = eccezione_estate(g, s, modo, offerta)
     return None if ct.firma_ammessa(modo, valore_tetto, s.monte(), offerta, ecc) else "tetto"
 
 
@@ -875,6 +889,19 @@ def gradita(s, g):
     return ct.gradito(media_offerta(s, g), s.ultime.get(g.id, "") if piu_di_una else "")
 
 
+def foglio_minimo(g, s):
+    """LEG295: le stagioni che il club s deve offrire almeno a g: 2 se è il restricted di un altro club, come nella NBA."""
+    suo = g.pareggio is None or g.pareggio[0] == s.numero
+    return 1 if suo else min(ct.FOGLIO_MINIMO, ct.durata_massima(g.eta_effettiva))
+
+
+def sotto_qualificante(s, g):
+    """LEG295: l'offerta dell'utente al suo restricted vale, in media, meno della qualificante: se resta con lui il giocatore
+    firma quella, per una stagione."""
+    return (g.pareggio is not None and g.pareggio[0] == s.numero and g.id in s.offerte
+            and media_offerta(s, g) < g.pareggio[1] - EPS)
+
+
 def offerta_utente(stato, g, modo, valore_tetto, rich):
     """LEG088: l'offerta che l'utente ha fatto al giocatore (Squadra.offerte), se è ancora possibile: nel tetto conta la
     prima stagione, per il giocatore la media (LEG236) delle stagioni che firmerebbe davvero: sotto l'85% della richiesta
@@ -883,7 +910,8 @@ def offerta_utente(stato, g, modo, valore_tetto, rich):
     offerta = s.offerte.get(g.id)
     if offerta is None or ostacolo_offerta(g, s, offerta, modo, valore_tetto) is not None:
         return None
-    offerta, ecc = min(offerta, ct.massimo(g.eta, valore_tetto)), eccezione_estate(g, s, modo)
+    offerta = min(offerta, ct.massimo(g.eta, valore_tetto))
+    ecc = eccezione_estate(g, s, modo, offerta)
     if modo == ct.NBA and ecc == ct.MEDIO and offerta <= ct.minimo(valore_tetto) + EPS:
         ecc = None   # al minimo l'eccezione non si consuma: con i tetti rigidi invece serve anche lì
     _, titolare, margine = ruolo_promesso(stato, g, club.stima_attuale(s, g, stato.rnd))
@@ -977,7 +1005,8 @@ def stati_club(squadre, rnd, protetti=()):
 
 def raccogli_offerte(g, squadre, stati, media, gusti, modo, valore_tetto, rich, tagli, conteggi=None, dado=None):
     """LEG088: le offerte che lo svincolato avrebbe adesso, una per club che gliela fa; non chi lo ha tagliato (LEG268).
-    Il club di un restricted gli fa almeno l'offerta qualificante (LEG284). dado: dado_ultima, per le opzioni nelle
+    Il club di un restricted gli fa almeno l'offerta qualificante (LEG284); quelle degli altri che finirebbero in un
+    contratto di una stagione non valgono (LEG295). dado: dado_ultima, per le opzioni nelle
     offerte del computer (LEG283); None = nessuna."""
     senza_tetto, basso = math.isinf(valore_tetto), ct.minimo(valore_tetto)
     anni = ct.durata(g.eta_effettiva)
@@ -993,6 +1022,8 @@ def raccogli_offerte(g, squadre, stati, media, gusti, modo, valore_tetto, rich, 
         if o is None:
             continue
         stipendio, titolare, margine, taglio, ecc = o[:5]
+        if ct.durata_firmata(s.durate.get(g.id, anni) if s.utente else anni, stipendio, rich, basso) < foglio_minimo(g, s):
+            continue
         ultima = (o[5] if len(o) > 5 else "" if ecc == ct.QUALIFICANTE
                   else ultima_computer(dado, stipendio, ct.durata_firmata(anni, stipendio, rich, basso), valore_tetto))
         fedele = um.fedelta(g.umore) if g.ex_squadra == s.numero else 0.0   # DEC45, LEG153
@@ -1183,12 +1214,13 @@ def concludi(m, giorno, squadre, g, x, k, rich, conteggi):
 
 def ostacolo_pareggio(g, s, k, modo, valore_tetto):
     """LEG285: che cosa impedisce al club s di pareggiare per il suo restricted il contratto k: «rosa» piena, «conti» in rosso
-    con il mercato bloccato, «tetto» o None. Sopra il tetto si va solo con i diritti Bird."""
+    con il mercato bloccato, «tetto» o None. Sopra il tetto valgono le eccezioni di LEG295."""
     if len(s.rosa) >= s.posti:
         return "rosa"
     if s.mercato_fermo and k.stipendio > ct.minimo(valore_tetto) + EPS:
         return "conti"
-    return None if ct.firma_ammessa(modo, valore_tetto, s.monte(), k.stipendio, eccezione(g, s)) else "tetto"
+    ecc = eccezione_estate(g, s, modo, k.stipendio)
+    return None if ct.firma_ammessa(modo, valore_tetto, s.monte(), k.stipendio, ecc) else "tetto"
 
 
 def pareggia_restricted(g, stato, k, rich, modo, valore_tetto, tagli):
@@ -1206,11 +1238,12 @@ def pareggia_restricted(g, stato, k, rich, modo, valore_tetto, tagli):
         if taglio is None:
             return None
         monte -= club.risparmio(s, taglio)
-    if not (ct.firma_ammessa(modo, valore_tetto, monte, k.stipendio, eccezione(g, s))
+    ecc = eccezione_estate(g, s, modo, k.stipendio, not stato.medio)
+    if not (ct.firma_ammessa(modo, valore_tetto, monte, k.stipendio, ecc)
             and regge_tassa(s, modo, valore_tetto, monte, monte + k.stipendio)):
         return None
     sopra = monte + k.stipendio > valore_tetto + EPS
-    return Offerta(0.0, s.numero, s, medio, taglio, eccezione(g, s) if sopra else None, titolare, k.ultima)
+    return Offerta(0.0, s.numero, s, medio, taglio, ecc if sopra else None, titolare, k.ultima)
 
 
 def rispondi_foglio(m, squadre, liberi, foglio, si, modo, valore_tetto, conteggi):
@@ -1224,8 +1257,9 @@ def rispondi_foglio(m, squadre, liberi, foglio, si, modo, valore_tetto, conteggi
         if ostacolo is not None:
             raise ValueError(PERCHE_NON_PAREGGIA[ostacolo])
         sopra = casa.monte() + k.stipendio > valore_tetto + EPS
-        k = dataclasses.replace(k, bird=sopra)
-        x = x._replace(numero=casa.numero, squadra=casa, taglio=None, eccezione=ct.BIRD if sopra else None)
+        ecc = eccezione_estate(g, casa, modo, k.stipendio) if sopra else None
+        k = dataclasses.replace(k, bird=ecc == ct.BIRD)
+        x = x._replace(numero=casa.numero, squadra=casa, taglio=None, eccezione=ecc)
         conteggi["pareggi"] = conteggi.get("pareggi", 0) + 1
     m.pareggi.append((foglio.giorno, g.id, foglio.offerta.numero, casa.numero, si))
     m.fogli.remove(foglio)
@@ -1342,9 +1376,11 @@ def per_firmare(m, g, s, squadre, offerte, modo, valore_tetto, rif, rnd, quadro)
     resto = preferenza(rich, rich, titolare, margine, fedele, stati[s.numero].forza - media, gusti[s.numero])
     serve = max([soglia_firma(m, m.giorno + 1, ambizione)]
                 + [x["utilita"] + SUPERA for x in offerte if x["squadra"] is not s])
-    if serve == -math.inf:
+    if serve == -math.inf and foglio_minimo(g, s) == 1:
         return ct.minimo(valore_tetto)
     chiede = rich * math.exp((serve - resto) / PESO_SOLDI)
+    if foglio_minimo(g, s) > 1:   # LEG295: sotto l'85% firmerebbe per una stagione
+        chiede = max(chiede, ct.QUOTA_RICHIESTA * rich)
     limite = min(massimo, rich * (1 + PREMIO_MASSIMO)) if math.isinf(valore_tetto) else massimo
     if chiede > (limite if math.isinf(valore_tetto) else ct.gradito(limite, ct.GIOCATORE)) + EPS:
         return None

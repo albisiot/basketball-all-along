@@ -90,7 +90,8 @@ FASI_TAGLI = ("lotteria", "provini", "draft", "firme_draft", "scambi", "svincola
 FASI_FIRME = ("svincolati", "completamento")   # senza scambi: chi cambia club è stato tagliato e poi firmato
 FASI_ANTICIPATO = FASI_STAGIONE + ("lotteria", "provini", "draft", "firme_draft", "scambi", "svincolati",
                                    "completamento")   # LEG205
-FASI_SCAMBI = ("prestagione", "stagione", "final_eight", "meta", "scambi")   # DEC54: in stagione fino a metà
+FASI_DOPO_LOTTERIA = ("provini", "draft", "firme_draft", "summer", "riunione")   # LEG296: qui scambia solo l'utente
+FASI_SCAMBI = ("prestagione", "stagione", "final_eight", "meta") + FASI_DOPO_LOTTERIA + ("scambi",)   # DEC54, DEC137
 FASI_DISCORSO = ("prestagione", "stagione", "meta", "playoff")
 GIOCA = ("giornata", "meta", "fine_regular", "tutto")
 GIOCA_PLAYOFF = ("gara", "serie", "turno", "tutto")
@@ -408,8 +409,20 @@ class Carriera:
         return fatto
 
     def dopo_scelta(self, d):
+        self.club_ripensano()
         if d.finito:
             self.fine_draft()
+
+    def club_ripensano(self):
+        """LEG296: il draft è andato avanti: chi non rifarebbe la sua proposta di scambio la ritira."""
+        if self.fase in FASI_DOPO_LOTTERIA:
+            for k in sg.ripensano_draft(self.lega):
+                self.notizia(f"{self.nome(k)} ritira la sua proposta di scambio: il draft è andato avanti.", "utente")
+
+    def apri_finestra_draft(self):
+        """LEG296 (DEC137): a lotteria fatta l'utente può già scambiare."""
+        sg.apri_finestra_draft(self.lega)
+        self.notizie_finestra()
 
     def avanza_draft(self, modo="una"):
         d = self.draft_in_corso()
@@ -463,7 +476,7 @@ class Carriera:
         mie = [L.giocatori[x[3]].nome for x in d.fatte if x[2] == self.numero and x[3]]
         self.notizia("Draft finito" + (": prendi " + ", ".join(mie) if mie else ", senza scelte per te") + ".",
                      "utente")
-        if mie:
+        if sg.scelte_da_firmare(L):   # anche i giovani avuti con uno scambio (LEG296)
             self.fase = "firme_draft"
         else:
             self.dopo_draft()
@@ -487,6 +500,7 @@ class Carriera:
         """Le firme delle scelte, poi la Summer League."""
         L = self.lega
         sg.esegui(L, "draft")
+        self.club_ripensano()
         self.archivio_draft[-1]["rinunce"] = list(L.stagione.rinunce)   # anche quelle del computer (LEG251)
         if L.regole.motore:
             sg.apri_summer(L)
@@ -628,6 +642,7 @@ class Carriera:
         else:
             sg.apri_draft(L)
             self.fase = "provini"
+            self.apri_finestra_draft()
 
     def fai_provini(self, scelti=()):
         """LEG263: i giovani che l'utente invita (id, al massimo 6); i posti liberi li riempie il capo osservatore."""
@@ -1556,6 +1571,7 @@ class Carriera:
             self.notizia("Conti in rosso: la prima scelta va in fondo al giro per " + ", ".join(map(self.nome, giu)) + ".",
                          "utente" if self.numero in giu else "lega")
         self.fase = "provini"
+        self.apri_finestra_draft()
 
     def taglia(self, id):
         g = self.lega.giocatori.get(id)
@@ -1599,7 +1615,7 @@ class Carriera:
             sg.apri_finestra_stagione(L)   # salvataggi di prima della finestra della stagione (DEC54)
         if self.fase in FASI_STAGIONE and L.stagione.finestra is None:
             quando = f"alla giornata {sg.scadenza(L)}" if sg.scade_dopo(L) else "a metà campionato"   # LEG255
-            raise ValueError(f"Gli scambi in stagione si fanno fino {quando}: si riaprono d'estate, dopo il draft")
+            raise ValueError(f"Gli scambi in stagione si fanno fino {quando}: si riaprono d'estate, prima del draft")
         return sg.finestra_aperta(L)
 
     def notizie_mercato(self):
@@ -2073,14 +2089,17 @@ class Carriera:
             esito["lotteria"] = [self.nome(k) for k in st.estratte]
         if self.fase in FASI_SCAMBI and st.finestra is not None:
             f = st.finestra
-            esito["scambi"] = {"ricevute": [{**self.proposta(p["club"], p["cede_u"], p["cede_s"]),
+            # LEG296: con il numero vero delle scelte di quest'anno e i giovani che non hanno ancora firmato
+            q = sg.quadro_lettura(L) if self.fase in FASI_DOPO_LOTTERIA and (f.ricevute or f.contro) else None
+            esito["scambi"] = {"ricevute": [{**self.proposta(p["club"], p["cede_u"], p["cede_s"], q),
                                              "scade": (min(p["giornata"] + sc.RICEVUTE_GIORNATE, sg.scadenza(L))
                                                        if f.meta and p.get("giornata") is not None
                                                        and p["giornata"] < sg.scadenza(L) else None)}
                                             for p in f.ricevute],
-                               "controproposte": [self.proposta(k, *v) for k, v in f.contro.items()],
+                               "controproposte": [self.proposta(k, *v, q) for k, v in f.contro.items()],
                                "fatte": dict(f.proposte), "rifiuti": dict(f.rifiuti), "rialzo": sc.RIALZO,
                                "stagione": f.meta, "fino_giornata": sg.scadenza(L) if f.meta else None,
+                               "draft": self.fase in FASI_DOPO_LOTTERIA,   # LEG296
                                "dopo_meta": bool(f.meta and sg.scade_dopo(L)),
                                "massimi": {"giocatori": sc.MASSIMO_PER_PARTE, "scelte": sc.MASSIMO_SCELTE}}
         if self.fase in FASI_STAGIONE and st is not None and st.calendario:   # DEC54: svincolati in stagione
@@ -2184,10 +2203,10 @@ class Carriera:
         cambio = self.fase == "meta" and self.cambio_meta != self.stagione
         return ["scegli"] if self.fase in ("tecnico_iniziale", "tecnico") or cambio else []
 
-    def proposta(self, numero, cede_u, cede_s):
+    def proposta(self, numero, cede_u, cede_s, q=None):
         """Una proposta di scambio nello stato: il club e gli elementi (giocatori, scelte, crediti) delle due parti."""
-        return {"club": self.club(self.lega.per_numero[numero]), "dai": [vs.elemento(self, x) for x in cede_u],
-                "ricevi": [vs.elemento(self, x) for x in cede_s]}
+        return {"club": self.club(self.lega.per_numero[numero]), "dai": [vs.elemento(self, x, q) for x in cede_u],
+                "ricevi": [vs.elemento(self, x, q) for x in cede_s]}
 
     def stato_draft(self):
         L = self.lega
@@ -2205,6 +2224,10 @@ class Carriera:
                  "mie": [k for k, x in enumerate(d.turni, start=1) if x[2] == self.numero and k > d.indice]}
         if esito["tocca_a_te"]:
             esito["ruoli_ammessi"] = draft.ruoli_ammessi(u, draft.posti(d, u))
+        if self.fase == "draft" and L.stagione.finestra is not None:   # LEG296: la scelta di turno, se si può scambiare
+            for k, giro, origine, chi in draft.normali(d):
+                if k == d.indice + 1:
+                    esito["in_vendita"] = {"id": cb.Scelta(origine, giro, L.stagione.anno_draft).id, "club": chi}
         return esito
 
     def tecnici_liberi(self):
@@ -2313,13 +2336,16 @@ class Carriera:
         return nuovi
 
     def contratto_della_scelta(self, gid, k):
-        """Stipendio e durata nel movimento del draft di chi ha firmato dopo la scelta."""
+        """Stipendio e durata nel movimento del draft di chi ha firmato dopo la scelta, e in quelli degli scambi fatti prima
+        della firma (LEG296)."""
         for i in range(len(self.movimenti) - 1, -1, -1):
             m = self.movimenti[i]
             if m[3] == gid:
-                if m[2] == "draft" and m[6] is None:
-                    self.movimenti[i] = m[:6] + (round(k.stipendio, 2), k.anni)
-                return
+                if m[2] not in ("draft", "scambio") or m[6] is not None:
+                    return
+                self.movimenti[i] = m[:6] + (round(k.stipendio, 2), k.anni)
+                if m[2] == "draft":
+                    return
 
     def notizie_salute(self, st, infortuni, squalifiche):
         """Infortuni e squalifiche dei giocatori dell'utente nell'ultima azione."""
@@ -2505,6 +2531,8 @@ class Carriera:
             s.__dict__.setdefault("rapporti", [])
         lg.applica_regole(self.lega)              # DEC111: tetto e limiti dei club con le regole in vigore
         migra_scelte(self.lega)
+        if self.fase in FASI_DOPO_LOTTERIA:   # DEC137: carriere già oltre la lotteria: si può scambiare da adesso
+            sg.apri_finestra_draft(self.lega, proposte=False)
         if sg.completa_classe(self.lega):   # DEC95: carriere già ferme, o quasi, con la riserva finita
             self.avvisa_leva()
         for s in self.lega.squadre:   # DEC110: chi è già in rosa riceve adesso il suo numero
