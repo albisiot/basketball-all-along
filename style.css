@@ -538,6 +538,20 @@ button.risultato { cursor: pointer; border-color: var(--bordo-forte); }
   padding: 12px; background: var(--carta2); border-radius: var(--raggio);
 }
 .azioni-scheda .campo { margin-bottom: 0; }
+/* LEG298: la cifra del rinnovo da scrivere, con accanto «Quello che chiede» */
+.cifra-libera { display: flex; gap: 8px; align-items: stretch; }
+.cifra-libera input { flex: 1 1 90px; }
+.cifra-libera .bottone { flex: none; }
+/* DEC139: nella finestra delle richieste ogni risposta è una riga da toccare, con che cosa comporta */
+.risposte { display: flex; flex-direction: column; gap: 8px; }
+.risposta {
+  display: block; width: 100%; min-height: 52px; padding: 10px 12px; text-align: left; font: inherit; color: inherit; cursor: pointer;
+  background: var(--carta2); border: 1px solid var(--bordo-forte); border-left: 4px solid var(--accento); border-radius: var(--raggio-piccolo);
+}
+.risposta:active { filter: brightness(0.94); }
+.risposta b, .risposta small { display: block; overflow-wrap: anywhere; }
+.risposta small { color: var(--tenue); font-size: 13px; }
+.richiesta .nome { font-weight: 700; font-size: 17px; }
 .azioni-scheda .bottoni { margin-top: 0; }
 .aree { display: flex; flex-direction: column; gap: 6px; }
 .area { display: grid; grid-template-columns: minmax(90px, 40%) 1fr 30px; align-items: center; gap: 8px; font-size: 13px; }

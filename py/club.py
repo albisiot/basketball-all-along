@@ -162,6 +162,8 @@ class Squadra:
     durate: dict = field(default_factory=dict)   # id → stagioni di quell'offerta, scelte dall'utente (DEC41)
     forme: dict = field(default_factory=dict)    # id → di quanto cambia ogni stagione, per offerte e rinnovi (LEG236)
     ultime: dict = field(default_factory=dict)   # id → chi decide l'ultima stagione, per offerte e rinnovi (LEG281)
+    cifre: dict = field(default_factory=dict)    # id → stipendio della prima stagione, negli accordi di rinnovo (LEG298)
+    rifiuti: dict = field(default_factory=dict)  # id → offerte di rinnovo rifiutate, fino alla fine dei rinnovi (LEG298)
     qualificanti: list = field(default_factory=list)   # id a cui l'utente fa l'offerta qualificante (LEG284)
     leader: str | None = None                    # id del leader dello spogliatoio (LEG188)
     pressione: float = 25.0                      # dei media, da 0 a 100 (LEG191)
@@ -276,7 +278,7 @@ def taglia(s, g):
     if len(pesi) > 1:
         s.morti = tuple(round(a + b, 2) for a, b in itertools.zip_longest(s.morti, pesi[1:], fillvalue=0.0))
     g.squadra, g.contratto, g.ex_squadra = None, None, None
-    for scelte in (s.piani, s.rinnovi, s.forme, s.ultime):
+    for scelte in (s.piani, s.rinnovi, s.forme, s.ultime, s.cifre, s.rifiuti):
         scelte.pop(g.id, None)
     return g
 

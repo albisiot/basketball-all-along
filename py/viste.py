@@ -698,6 +698,11 @@ PERCHE_TRATTATIVA = {"rifiuta": "è troppo scontento per restare", "mercato": "v
                      "tetto": "lo stipendio che chiede non entra nelle regole del tetto"}
 
 
+# LEG298: quanto manca alla cifra che direbbe di sì
+MANCA = ((1.05, "ci siete quasi"), (1.15, "è ancora poco"))
+MOLTO_MENO = "è molto meno di quello che vuole"
+
+
 def frasi_motivi(motivi):
     """LEG205: perché chiede di più o non resta, in parole."""
     return [mc.MOTIVI[k] for k in motivi[:2]]
@@ -713,6 +718,24 @@ def stipendi_ultima(base, minimo, massimo):
     return {u: round(ct.chiesto(base, u, minimo, massimo), 2) for u in ct.ULTIME}
 
 
+def risposta_rinnovo(g, si, medio, chiedeva, serve, dopo):
+    """LEG298: che cosa risponde il giocatore alla cifra dell'utente. chiedeva: quello che voleva in media; serve: da dove
+    diceva di sì; dopo: quello che chiede dopo un no, None se adesso vuole provare il mercato."""
+    if si:
+        testo = f"{g.nome} accetta" + (f": chiedeva {ct.in_crediti(chiedeva)}, gliene bastano {ct.cifra(medio)}"
+                                       if round(medio, 2) < round(chiedeva, 2) else "")
+    else:
+        poco = next((frase for quota, frase in MANCA if serve <= medio * quota), MOLTO_MENO)
+        testo = f"{g.nome} dice di no: {poco}. Ora " + (
+            "vuole provare il mercato" if dopo is None else f"chiede {ct.in_crediti(dopo)} a stagione")
+    return {"risposta_rinnovo": {"id": g.id, "accetta": si, "testo": testo}}
+
+
+def finito(x):
+    """Un limite per l'app: None se non c'è (senza tetto)."""
+    return round(x, 2) if math.isfinite(x) else None
+
+
 def trattativa(x, minimo, massimo):
     """LEG206: la trattativa prima del mercato, per l'app; None se ha già deciso di restare (LEG282). minimo e massimo: gli
     stipendi più basso e più alto della prossima estate."""
@@ -722,7 +745,8 @@ def trattativa(x, minimo, massimo):
     if "stipendio" in x:
         d.update({"stipendio": round(x["stipendio"], 2), "primo": round(x["primo"], 2), "anni": x["anni"], "minimo": x["minimo"],
                   "stipendi": stipendi_ultima(x["base"], minimo, massimo),
-                  "massimo": x["massimo"], "bird": x["bird"], "in_piu": in_piu(x["volte"])})
+                  "massimo": x["massimo"], "pieno": x["pieno"], "bird": x["bird"], "in_piu": in_piu(x["volte"]),
+                  "stipendio_massimo": finito(massimo)})
     return d
 
 
@@ -744,6 +768,7 @@ def scadenza(car, g, rif, tetto, accordo):
     scelta, k, minimo = u.rinnovi.get(g.id), g.contratto, ct.minimo(tetto)
     d = {"tieni": scelta is True, "tratta": None if scelta is True else scelta, "ultima_scelta": u.ultime.get(g.id, ""),
          "variazione_scelta": u.forme.get(g.id, 0.0), "variazione_massima": mc.variazione_massima(g, u),
+         "cifra_scelta": u.cifre.get(g.id), "rifiuti": u.rifiuti.get(g.id, 0),   # LEG298
          "tenibile": tipo, "mercato": mercato,
          "trattativa": trattativa(accordo, minimo, ct.massimo(g.eta, tetto))}
     if tipo == "opzione":
@@ -762,7 +787,7 @@ def rinnovi(car):
     dei contratti sta per calcolare (LEG083, LEG235: solo letture) e gli stipendi già firmati di chi resta, come saranno
     allora (LEG236)."""
     L, u = car.lega, car.u
-    rif = mc.riferimento(L.squadre)
+    rif, oggi, modo = mc.riferimento(L.squadre), L.contesto.tetto, L.regole.tetto
     tetto = sg.prossimo_tetto(L)
     accordi, scadono = sg.trattative_rinnovi(L, u), car.in_scadenza()
     aperti = {g.id for g in scadono if g.id in accordi}   # chi ha deciso di restare (LEG282) è già firmato
@@ -773,9 +798,11 @@ def rinnovi(car):
                  if d["trattativa"] is not None and (d["tieni"] and d["tenibile"] or (
                      d["tratta"] is not None and d["trattativa"]["perche"] is None)))
     return {"in_scadenza": righe,
-            "prossima_stagione": {"tetto": round(tetto, 2) if math.isfinite(tetto) else None,
-                                  "sale": (round(100 * (tetto / L.contesto.tetto - 1), 1) if math.isfinite(tetto)
-                                           else None), "stipendio_minimo": ct.minimo(tetto),
+            "prossima_stagione": {"tetto": finito(tetto), "tetto_prima": finito(oggi),
+                                  "sale": round(100 * (tetto / oggi - 1), 1) if math.isfinite(tetto) else None,
+                                  "votato": round(100 * L.contesto.aumento, 1),   # LEG216
+                                  "tassa": finito(ct.soglia_tassa(modo, tetto)), "tassa_prima": finito(ct.soglia_tassa(modo, oggi)),
+                                  "stipendio_minimo": ct.minimo(tetto), "minimo_prima": ct.minimo(oggi),
                                   "firmati": round(firmati, 2), "scelti": round(scelti, 2)}}
 
 
@@ -818,14 +845,26 @@ def tuoi_scaduti(car):
     return sorted(righe, key=lambda d: (-d["stima"], d["id"]))
 
 
-def nuovo_contratto(car, nuovo, g):
-    """Il rinnovo anticipato che il giocatore accetta (LEG205). Chi resta allo stipendio di oggi non chiede di più."""
-    tetto = car.lega.contesto.tetto
-    di_piu = nuovo["stipendio"] > g.contratto.stipendio + 0.005
-    return {"stipendio": round(nuovo["stipendio"], 2), "anni": nuovo["anni"], "minimo": nuovo["minimo"],
-            "stipendi": stipendi_ultima(nuovo["base"], max(ct.minimo(tetto), g.contratto.stipendio), ct.massimo(g.eta, tetto)),
-            "massimo": nuovo["massimo"], "variazione_massima": ct.VARIAZIONE_SUOI, "in_piu": in_piu(nuovo["volte"]) if di_piu else 0,
-            "motivi": frasi_motivi(nuovo["motivi"]) if di_piu else []}
+def nuovo_contratto(car, g, q=None):
+    """Il rinnovo anticipato che si può proporre adesso, a quello che il giocatore chiede (LEG205); fuori_tetto: quella cifra
+    non entra nel tetto, ma una più bassa può entrarci (LEG298). Chi resta allo stipendio di oggi non chiede di più.
+    Solleva ValueError se non si può."""
+    tetto, fuori = car.lega.contesto.tetto, False
+    try:
+        nuovo = sg.rinnovo_anticipato(car.lega, car.u, g.id, conferma=False, q=q)
+    except ValueError as e:
+        if str(e) != mc.FUORI_TETTO:
+            raise
+        fuori = True
+        nuovo = sg.rinnovo_anticipato(car.lega, car.u, g.id, conferma=False, q=q, offerto=g.contratto.stipendio)
+    base, oggi = nuovo["base"], g.contratto.stipendio
+    di_piu = base > oggi + 0.005
+    return {"stipendio": round(base, 2), "anni": nuovo["anni"], "minimo": nuovo["minimo"],
+            "stipendi": stipendi_ultima(base, max(ct.minimo(tetto), oggi), ct.massimo(g.eta, tetto)),
+            "massimo": ct.durata_firmata(nuovo["pieno"], base, base, ct.minimo(tetto)), "pieno": nuovo["pieno"],
+            "variazione_massima": ct.VARIAZIONE_SUOI, "in_piu": in_piu(nuovo["volte"]) if di_piu else 0,
+            "motivi": frasi_motivi(nuovo["motivi"]) if di_piu else [], "fuori_tetto": fuori,
+            "stipendio_massimo": finito(max(ct.massimo(g.eta, tetto), oggi)), "rifiuti": car.u.rifiuti.get(g.id, 0)}
 
 
 def anticipati(car):
@@ -835,12 +874,12 @@ def anticipati(car):
     q = sg.clima_rinnovi(car.lega, {car.numero})
     for g in car.u.rosa:
         try:
-            nuovo = sg.rinnovo_anticipato(car.lega, car.u, g.id, conferma=False, q=q)
+            nuovo = nuovo_contratto(car, g, q)
         except ValueError:
             continue
         k = g.contratto
         righe.append({"id": g.id, "nome": g.nome, "pos": g.posizione, "stipendio": round(k.stipendio, 2),
-                      "anni": k.anni, "perde": k.esordiente and k.opzione, "nuovo": nuovo_contratto(car, nuovo, g)})
+                      "anni": k.anni, "perde": k.esordiente and k.opzione, "nuovo": nuovo})
     return sorted(righe, key=lambda d: (d["anni"], -d["stipendio"], d["id"]))
 
 
@@ -1580,8 +1619,7 @@ def contratto_giocatore(car, g):
          "diritti_bird": mc.bird(g, car.lega.per_numero[g.squadra])}
     if g.squadra == car.numero:
         try:
-            nuovo = sg.rinnovo_anticipato(car.lega, car.u, g.id, conferma=False)
-            d["anticipato"] = nuovo_contratto(car, nuovo, g)
+            d["anticipato"] = nuovo_contratto(car, g)
         except ValueError as e:
             d["anticipato"] = {"motivo": str(e)}
     return d

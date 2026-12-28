@@ -127,6 +127,11 @@ def leggi_variazione(x):
         raise ValueError("Variazione dello stipendio non valida") from None
 
 
+def leggi_cifra(x):
+    """LEG298: lo stipendio scritto dall'utente per un rinnovo, al centesimo; niente vale «quello che chiede»."""
+    return None if x in (None, "") else round(vs.numero_scritto(x, "Stipendio non valido"), 2)
+
+
 def sigla(nome):
     """Prime 3 lettere dell'ultima parola del nome, in maiuscolo."""
     parole = nome.split()
@@ -371,6 +376,7 @@ class Carriera:
             self.notizia(f"{x.nome} lascia il club a fine contratto.", "utente")
         self.fase = "rinnovi"
         self.prepara_rinnovi()
+        return {"tetto_nuovo": not math.isinf(L.contesto.tetto)}   # DEC138: la pagina dice di quanto sale
 
     # ------------------------------------------------------------ draft
 
@@ -916,7 +922,8 @@ class Carriera:
         fermandosi anche lì a metà stagione e alla fine della regular season. Dopo ogni giornata l'avanzamento riceve
         anche la gara dell'utente (JSON, come una riga di viste.calendario), così la pagina la mostra subito.
         richieste (DEC84, DEC85): vero se il presidente e il tecnico possono chiedere qualcosa; quando succede si smette
-        di giocare, così l'utente risponde. Falso per chi gioca tutto di seguito: nessuno chiede niente."""
+        di giocare, così l'utente risponde, e nella risposta c'è «fermata»: quante giornate mancavano ancora (DEC139). Falso
+        per chi gioca tutto di seguito: nessuno chiede niente."""
         self.in_fase("prestagione", "stagione")
         if fino not in GIOCA:
             raise ValueError(f"Fino a dove? {', '.join(GIOCA)}")
@@ -937,7 +944,7 @@ class Carriera:
                 raise ValueError("Fino a quel giorno non c'è nessuna giornata da giocare")
         else:
             obiettivo = st.giornata + 1 if fino == "giornata" else fine
-        self.fase = "stagione"
+        self.fase, fermata = "stagione", None
         while st.giornata < min(obiettivo, fine):
             storie = len(st.storie)
             sg.gioca_giornate(L, st.giornata + 1)
@@ -953,6 +960,7 @@ class Carriera:
                             json.dumps({**vs.gara_calendario(self, st.giornata), "record": vs.record_club(self)},
                                        ensure_ascii=False))
             if richieste and st.giornata < fine and self.richiesta_nuova():
+                fermata = min(obiettivo, fine) - st.giornata
                 break
         if st.giornata >= fine and andata:
             self.fine_andata()
@@ -960,6 +968,7 @@ class Carriera:
             self.fine_regular()
         if fino == "tutto":
             self.tutto(avanzamento)
+        return None if fermata is None else {"fermata": fermata}
 
     def notizie_umore(self):
         """DEC45: le richieste di cessione della giornata appena giocata, della rosa dell'utente e degli altri club."""
@@ -1439,12 +1448,13 @@ class Carriera:
                                        <= vs.richiesta(self, g, vs.stima(self, g)[0], rif, tetto) + 1e-9):
                 u.qualificanti.append(g.id)
 
-    def rinnova(self, id, tipo="tieni", anni=None, variazione=None, ultima=None):
+    def rinnova(self, id, tipo="tieni", anni=None, variazione=None, ultima=None, stipendio=None):
         """LEG084, LEG282: chi scade, o ha l'ultima stagione a scelta del club, si tiene con l'opzione («tieni»); con tutti ci
-        si può accordare prima che il mercato apra («tratta», LEG206), a quello che il giocatore chiede in media, per le
-        stagioni che l'utente sceglie, con lo stipendio che resta uguale, sale o scende (LEG236) e con l'ultima stagione
-        sicura o a scelta (LEG281). Gli altri diventano svincolati e si possono rifirmare sul mercato, con i diritti
-        Bird; i restricted con l'offerta qualificante («qualificante», «non_qualificante»: LEG284)."""
+        si può accordare prima che il mercato apra («tratta», LEG206), per le stagioni che l'utente sceglie, con lo
+        stipendio che resta uguale, sale o scende (LEG236) e con l'ultima stagione sicura o a scelta (LEG281). stipendio:
+        quello della prima stagione, e il giocatore risponde (LEG298); None = quello che chiede. Gli altri diventano
+        svincolati e si possono rifirmare sul mercato, con i diritti Bird; i restricted con l'offerta qualificante
+        («qualificante», «non_qualificante»: LEG284)."""
         self.in_fase("rinnovi")
         u = self.u
         g = self.lega.giocatori[id]
@@ -1454,8 +1464,7 @@ class Carriera:
             raise ValueError(f"{g.nome} ha deciso di restare per l'ultima stagione: dopo i rinnovi puoi allungargli il "
                              "contratto")
         if tipo == "libera":
-            for scelte in (u.rinnovi, u.forme, u.ultime):
-                scelte.pop(id, None)
+            self.segna_rinnovo(id)
             return
         if tipo in ("qualificante", "non_qualificante"):
             if g.contratto.anni > 1 or not mc.restricted(g):
@@ -1464,12 +1473,15 @@ class Carriera:
             return
         if tipo == "tratta":
             x = sg.trattative_rinnovi(self.lega, u)[id]
-            if x["perche"] is not None:
+            offerto = leggi_cifra(stipendio)
+            if x["perche"] is not None and (offerto is None or x["perche"] != "tetto"):   # con meno potrebbe entrarci
                 raise ValueError(f"{g.nome}: {vs.PERCHE_TRATTATIVA[x['perche']]}")
             try:
                 anni = x["anni"] if anni in (None, "") else int(anni)
             except ValueError:
                 raise ValueError("Durata non valida") from None
+            if offerto is not None:
+                return self.offri_rinnovo(g, x, offerto, anni, leggi_variazione(variazione), ultima or "")
             if not x["minimo"] <= anni <= x["massimo"]:
                 raise ValueError(f"Il nuovo contratto {ct.durata_tra(x['minimo'], x['massimo'])}")
             tetto, base = sg.prossimo_tetto(self.lega), x["base"]
@@ -1479,13 +1491,55 @@ class Carriera:
             variazione = self.variazione_rinnovo(g, medio, anni, leggi_variazione(variazione))
             ultima = mc.controlla_ultima(ultima, ct.prima_stagione(medio, anni, variazione), anni, tetto)
             self.scegli_rinnovo(g, anni, variazione, ultima)
-            return
+            return vs.risposta_rinnovo(g, True, medio, medio, medio, None)
         if tipo != "tieni":
             raise ValueError("Tipo sconosciuto: tieni, tratta, libera, qualificante o non_qualificante")
         if self.tenibile(g) is None:
             raise ValueError(f"Su {g.nome} non hai un'opzione: puoi trattare con lui ora o fargli un'offerta "
                              "sul mercato degli svincolati, con i diritti Bird")
         self.scegli_rinnovo(g, True)
+
+    def offri_rinnovo(self, g, x, offerto, anni, variazione, ultima):
+        """LEG298: nella trattativa prima del mercato l'utente scrive lo stipendio della prima stagione e il giocatore
+        risponde. x: la sua trattativa di adesso. Se dice di no non cambia niente, ma da qui alla fine dei rinnovi chiede il
+        5% in più. Con un accordo già fatto la cifra può salire, o scendere solo fino a quello che chiede."""
+        u, tetto = self.u, sg.prossimo_tetto(self.lega)
+        mc.controlla_cifra(g, offerto, tetto)
+        massimo = ct.durata_firmata(x["pieno"], offerto, offerto, ct.minimo(tetto))
+        if not x["minimo"] <= anni <= massimo:
+            raise ValueError(f"Il nuovo contratto {ct.durata_tra(x['minimo'], massimo)}")
+        variazione = mc.controlla_variazione(g, u, offerto, anni, variazione, tetto)
+        ultima = mc.controlla_ultima(ultima, offerto, anni, tetto)
+        vuole = lambda medio: mc.con_opzione(g, medio, ultima, tetto)
+        medio, prima = ct.media(offerto, anni, variazione), self.scelta_rinnovo(g.id)
+        accordo = prima[0] is not None and prima[0] is not True
+        basta = sg.basta_rinnovo(self.lega, u, g)
+        if accordo:
+            basta = max(basta, min(x["base"], round(ct.gradito(x["stipendio"], prima[2] or ""), 2)))
+        si = mc.dice_si(medio, vuole(basta))
+        if accordo and not si:
+            raise ValueError(f"Con {g.nome} vi siete già accordati: per meno di {ct.in_crediti(vuole(basta))} non cambia idea")
+        self.scegli_rinnovo(g, anni, variazione, ultima, offerto)   # solleva se non entra nel tetto
+        dopo = None
+        if not si:
+            self.segna_rinnovo(g.id, prima)
+            u.rifiuti[g.id] = u.rifiuti.get(g.id, 0) + 1
+            dopo = sg.trattative_rinnovi(self.lega, u)[g.id].get("base")   # manca se ora vuole provare il mercato
+        return vs.risposta_rinnovo(g, si, medio, vuole(x["base"]), vuole(basta), dopo and vuole(dopo))
+
+    def scelta_rinnovo(self, gid):
+        """LEG206, LEG298: che cosa ha scelto l'utente per chi scade: stagioni (o True, con un'opzione), variazione, chi decide
+        l'ultima e cifra; None quello che manca."""
+        u = self.u
+        return tuple(d.get(gid) for d in (u.rinnovi, u.forme, u.ultime, u.cifre))
+
+    def segna_rinnovo(self, gid, scelta=(None,) * 4):
+        u = self.u
+        for d, x in zip((u.rinnovi, u.forme, u.ultime, u.cifre), scelta):
+            if x is None:
+                d.pop(gid, None)
+            else:
+                d[gid] = x
 
     def variazione_rinnovo(self, g, medio, anni, variazione):
         """LEG236: di quanto cambia ogni stagione lo stipendio di chi resta, con il tetto della prossima estate; il primo
@@ -1499,23 +1553,19 @@ class Carriera:
                              f"massimo è {cifra(massimo)}")
         return variazione
 
-    def scegli_rinnovo(self, g, scelta, variazione=0.0, ultima=""):
+    def scegli_rinnovo(self, g, scelta, variazione=0.0, ultima="", offerto=None):
         """LEG206: segna la scelta, se nel tetto resta posto anche per gli accordi già presi."""
-        u = self.u
-        prima, forma = u.rinnovi.get(g.id), (u.forme.get(g.id, 0.0), u.ultime.get(g.id, ""))
-        u.rinnovi[g.id], u.forme[g.id], u.ultime[g.id] = scelta, variazione, ultima
+        u, prima = self.u, self.scelta_rinnovo(g.id)
+        self.segna_rinnovo(g.id, (scelta, variazione, ultima, offerto))
         accordi = sg.trattative_rinnovi(self.lega, u)
         saltano = [self.lega.giocatori[i].nome for i, x in u.rinnovi.items()
                    if x is not True and accordi[i]["perche"] is not None]
         if saltano:
-            if prima is None:
-                del u.rinnovi[g.id]
-            else:
-                u.rinnovi[g.id] = prima
-            u.forme[g.id], u.ultime[g.id] = forma
+            self.segna_rinnovo(g.id, prima)
             raise ValueError(f"Con {g.nome} nel tetto non c'è più posto per {', '.join(saltano)}: lasciane andare uno"
-                             if g.nome not in saltano else f"Con gli accordi già presi {g.nome} non entra nel tetto: "
-                             "lascia andare qualcuno")
+                             if g.nome not in saltano else f"A questa cifra {g.nome} non entra nelle regole del tetto: "
+                             "offri meno o lascia andare qualcuno" if offerto is not None else
+                             f"Con gli accordi già presi {g.nome} non entra nel tetto: lascia andare qualcuno")
 
     def tenibile(self, g):
         """Come l'utente può tenere chi è in scadenza: con l'«opzione» sugli esordienti (LEG084), con quella della
@@ -1599,12 +1649,22 @@ class Carriera:
             raise ValueError(f"In stagione si firmano svincolati e si taglia finché mancano almeno {mc.MANCANO_FIRME} "
                              "giornate alla fine della regular season")
 
-    def rinnova_anticipato(self, id, anni=None, variazione=None, ultima=None):
+    def rinnova_anticipato(self, id, anni=None, variazione=None, ultima=None, stipendio=None):
+        """LEG087, LEG298: stipendio è quello della prima stagione, e il giocatore risponde subito; None = quello che chiede.
+        Ogni no gli fa chiedere il 5% in più."""
         self.in_fase(*FASI_ANTICIPATO)
-        g = self.lega.giocatori[id]
-        sg.rinnovo_anticipato(self.lega, self.u, id, anni=anni, variazione=leggi_variazione(variazione),
-                              ultima=ultima or "")
-        self.notizia(f"{g.nome} rinnova in anticipo: {vs.testo_contratto(g.contratto)}.", "utente")
+        g, u = self.lega.giocatori[id], self.u
+        offerto, oggi = leggi_cifra(stipendio), g.contratto.stipendio
+        nuovo = sg.rinnovo_anticipato(self.lega, u, id, anni=anni, variazione=leggi_variazione(variazione),
+                                      ultima=ultima or "", offerto=offerto)
+        dopo = None
+        if nuovo["accetta"]:
+            self.notizia(f"{g.nome} rinnova in anticipo: {vs.testo_contratto(g.contratto)}.", "utente")
+        else:
+            u.rifiuti[id] = u.rifiuti.get(id, 0) + 1
+            dopo = sg.chiede_anticipato(self.lega, u, g)   # None se ora vuole provare il mercato
+            dopo = dopo and mc.con_opzione(g, dopo, nuovo["ultima"], self.lega.contesto.tetto, oggi)
+        return vs.risposta_rinnovo(g, nuovo["accetta"], nuovo["stipendio"], nuovo["chiede"], nuovo["basta"], dopo)
 
     # ------------------------------------------------------------ scambi
 
@@ -1818,8 +1878,8 @@ class Carriera:
         if math.isinf(tetto):
             self.notizia(f"L{minimo}.", "lega")
             return
-        self.notizia(f"Il tetto ingaggi sale a {ct.in_crediti(tetto)} (+{cifra(round(100 * (tetto / prima - 1), 1))}%) e "
-                     f"l{minimo}.", "lega")
+        self.notizia(f"Il tetto ingaggi sale a {ct.in_crediti(tetto)} (+{cifra(tetto - prima)}, cioè "
+                     f"+{cifra(round(100 * (tetto / prima - 1), 1))}%) e l{minimo}.", "lega")
 
     def offri(self, id, stipendio, anni=None, variazione=None, ultima=None):
         """stipendio: quello della prima stagione, poi cambia ogni anno di «variazione» (LEG236). ultima: chi decide
@@ -2515,6 +2575,10 @@ class Carriera:
         if u.utente and u.conoscenza.seme is None:
             u.conoscenza.seme = f"{self.lega.seme}|utente"
         # salvataggi di prima delle durate scelte dall'utente (DEC41) e della sua rotazione (DEC75)
+        nuove = st.espansione.nuove if st is not None and st.espansione is not None else []
+        for s in [*self.lega.squadre, *nuove]:   # DEC138: anche chi sta per entrare
+            s.__dict__.setdefault("cifre", {})
+            s.__dict__.setdefault("rifiuti", {})
         for s in self.lega.squadre:
             s.__dict__.setdefault("durate", {})
             s.__dict__.setdefault("forme", {})    # DEC103

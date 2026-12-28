@@ -1773,11 +1773,13 @@ def clima_rinnovi(lega, quali=None):
     return mc.clima(lega.squadre, f"{lega.seme}|rinnovi|{lega.contesto.stagione}", quali)
 
 
-def rinnovo_anticipato(lega, s, gid, conferma=True, anni=None, q=None, variazione=0.0, ultima=""):
+def rinnovo_anticipato(lega, s, gid, conferma=True, anni=None, q=None, variazione=0.0, ultima="", offerto=None):
     """LEG087, LEG205: rinnovo anticipato dell'utente, per anni stagioni (DEC41; None = la durata proposta): in estate
     dopo le scadenze o a metà stagione con tutti, nel resto della stagione solo con chi è in scadenza. Con
     conferma=False restituisce solo le condizioni. variazione: di quanto lo stipendio cambia ogni stagione (LEG236);
-    ultima: chi decide l'ultima (LEG281). q: il clima, se è già calcolato. Solleva ValueError se non si può."""
+    ultima: chi decide l'ultima (LEG281); offerto: lo stipendio della prima, se lo decide l'utente (LEG298): se il
+    giocatore dice di no non cambia niente (accetta è falso). q: il clima, se è già calcolato. Solleva ValueError se non
+    si può."""
     prossimo = NOMI_PASSI[lega.contesto.passo]
     in_stagione = prossimo in PASSI_STAGIONE and lega.stagione is not None and bool(lega.stagione.calendario)
     if not in_stagione and momento_mercato(lega) != "estate":
@@ -1785,14 +1787,27 @@ def rinnovo_anticipato(lega, s, gid, conferma=True, anni=None, q=None, variazion
     g = lega.giocatori[gid]
     nuovo, motivo = mc.anticipato(g, s, in_stagione, lega.contesto.stagione, lega.regole.tetto, lega.contesto.tetto,
                                   lega.contesto.riferimento, anni, q or clima_rinnovi(lega, {s.numero}), variazione,
-                                  ultima)
+                                  ultima, offerto)
     if nuovo is None:
         raise ValueError(motivo)
     if in_stagione and g.contratto.anni > 1 and momento_mercato(lega) != "meta":
         raise ValueError(f"Ha ancora {ct.in_stagioni(g.contratto.anni)} di contratto: si rinnova a metà stagione o in estate")
-    if conferma:
+    if conferma and nuovo["accetta"]:
         mc.rinnova_anticipato(g, nuovo, lega.contesto.stagione)
+        s.rifiuti.pop(gid, None)
     return nuovo
+
+
+def basta_rinnovo(lega, s, g):
+    """LEG298: nella fase dei rinnovi, lo stipendio medio senza opzioni da cui chi scade dice di sì."""
+    return mc.gli_basta(g, s, clima_rinnovi(lega, {s.numero}), mc.riferimento(lega.squadre), prossimo_tetto(lega))
+
+
+def chiede_anticipato(lega, s, g):
+    """LEG298: quanto chiede adesso, in media e senza opzioni, per un rinnovo anticipato; None se vuole provare il
+    mercato."""
+    cx = lega.contesto
+    return mc.chiede_rinnovo(g, s, clima_rinnovi(lega, {s.numero}), cx.riferimento, cx.tetto, g.contratto.stipendio)[0]
 
 
 def trattative_rinnovi(lega, s):
@@ -2455,6 +2470,8 @@ def lascia_utente(s):
     s.durate.clear()
     s.forme.clear()
     s.ultime.clear()
+    s.cifre.clear()
+    s.rifiuti.clear()
     s.qualificanti.clear()
     s.incarichi, s.osservazioni, s.rapporti = [], {}, []
     s.priorita = tt.NORMALE
