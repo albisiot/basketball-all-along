@@ -317,8 +317,8 @@ def _media(giocatori, dote):
     return sum(g.minuti * _dote(g, dote) for g in giocatori) / minuti if minuti else None
 
 
-def grezzi(giocatori):
-    """Per ogni schema quanto la rotazione ha quello che chiede, in punti di capacità. giocatori: quelli della
+def misura(giocatori):
+    """La funzione (dote, a chi) → quanto la rotazione ha quella dote, in punti di capacità. giocatori: quelli della
     formazione (partita.Schierato), con posizione, minuti e capacità di oggi."""
     dentro = [g for g in giocatori if g.minuti > 0]
     gruppi = {TUTTI: dentro, LUNGHI: [g for g in dentro if g.posizione in c.LUNGHI] or dentro,
@@ -330,6 +330,12 @@ def grezzi(giocatori):
         if (dote, chi) not in fatti:
             fatti[dote, chi] = (max(_dote(g, dote) for g in gruppi[chi]) if chi == UNO else _media(gruppi[chi], dote))
         return fatti[dote, chi]
+    return voto
+
+
+def grezzi(giocatori):
+    """Per ogni schema quanto la rotazione ha quello che chiede, in punti di capacità."""
+    voto = misura(giocatori)
     return {nome: sum(p * voto(dote, chi) for dote, chi, p in regola[0])
             for schemi in (ATTACCHI, DIFESE) for nome, regola in schemi.items()}
 

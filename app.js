@@ -837,6 +837,7 @@ function azzeraPagina() {
   vistaStelle = "partita";
   sceltaLeader = { statistica: "punti", competizione: "regular", ordine: "media" };
   stagionePremi = "";
+  pareri = {};
   sezioneAlbo = "record";
   sceltaAlbo = { tipo: "gara" };
   alboVisto = null;
@@ -1156,6 +1157,7 @@ function voceInOrdine(r, g, nota = "") {
 
 function voceGiocatore(g, destra = null, nota = "") {
   const etichette = [
+    ...(g.segni || []).map(([colore, testo]) => `<span class="etichetta ${colore}">${esc(testo)}</span>`),
     g.infortunio && `<span class="etichetta rossa">${esc(g.infortunio.descrizione)}</span>`,
     g.squalifica && `<span class="etichetta rossa">squalificato</span>`,
     g.piano && `<span class="etichetta">piano: ${esc((SC().piani[g.piano] || g.piano).toLowerCase())}</span>`,
@@ -1462,11 +1464,98 @@ const VISTE_UFFICIO = {
 };
 
 async function vistaUfficio(v, mio) {
+  await leggiPareri();
+  if (mio !== giro) return;
   const html = await VISTE_UFFICIO[stato.fase]();
   if (mio !== giro) return;
   posa(v, cartaGuida() + html + RIGA_GUIDA);
   centraBracket(v);
   if ($("#elenco", v)) await caricaElenco();
+}
+
+// ---------------- DEC142, DEC143: il resoconto di fine stagione del tecnico e dell'analista e i consigli del tecnico
+// Si leggono quando si disegna l'Ufficio d'estate; mentre il draft avanza con calma restano quelli di prima.
+let pareri = {};   // {resoconto, consigli}
+const FASI_CONSIGLI = ["lotteria", "provini", "draft", "firme_draft", "summer", "riunione", "scambi", "svincolati", "completamento"];
+const FASI_RESOCONTO = ["fine_stagione", "tecnico", "rinnovi", "espansione", ...FASI_CONSIGLI];
+async function leggiPareri() {
+  if (!FASI_RESOCONTO.includes(stato.fase)) { pareri = {}; return; }
+  if (calma && pareri.resoconto) return;
+  const resoconto = await chiama("resoconto");
+  pareri = { resoconto, consigli: FASI_CONSIGLI.includes(stato.fase) ? await chiama("consigli") : null };
+}
+
+const PERCHE_VOTO = { sorpresa: "ha reso più del previsto", delusione: "ha reso meno del previsto", impatto: "con lui in campo la squadra va meglio",
+  protagonista: "cifre da protagonista", atteso: "ha fatto quello che ci si aspettava" };
+const traI = (d) => `${d.posto}° su ${d.su} tra ${RUOLI_ARTICOLO[d.ruolo] || "i giocatori del suo ruolo"}`;
+
+// Per chi è incedibile, in due parole: «per il tecnico», «per l'analista» o «per tecnico e analista»
+const diChi = (d) => (d.tecnico && d.analista ? "per tecnico e analista" : d.tecnico ? "per il tecnico" : "per l'analista");
+const incedibile = (id) => ((pareri.resoconto && pareri.resoconto.incedibili) || []).find((d) => d.id === id);
+const etichettaIncedibile = (id) => { const d = incedibile(id); return d ? [["verde", `incedibile ${diChi(d)}`]] : []; };
+// Prima di cederlo: che cosa ne pensano tecnico e analista
+function notaIncedibili(giocatori) {
+  const xs = giocatori.map((g) => incedibile(g.id)).filter(Boolean);
+  return xs.length ? `<p class="piccolo t-rossa nota-incedibili">${xs.map((d) => `<b>${esc(d.nome)}</b> è incedibile ${diChi(d)}`).join("; ")}.</p>` : "";
+}
+
+function motivoIncedibile(d) {
+  const t = { forza: "senza di lui la squadra perde troppo", leader: "è il leader dello spogliatoio e senza di lui la squadra perde troppo",
+    futuro: "può crescere ancora tanto" }[d.tecnico];
+  const costo = d.analista === "affare" ? ` e costa poco: ${cr(d.stipendio)}, oggi chiederebbe ${cr(d.mercato)}` : "";
+  return [t && `<b>Tecnico:</b> ${t}.`, d.analista && `<b>Analista:</b> è ${traI(d)} per valutazione${costo}.`].filter(Boolean).join(" ");
+}
+
+function cartaResoconto() {
+  const r = pareri.resoconto;
+  if (!r) return "";
+  if (!r.attivo) return `<div class="carta"><h3>Il resoconto della stagione</h3><p class="tenue piccolo">${esc(r.motivo)}.</p></div>`;
+  const nomi = (chi) => r.migliori[chi].map((id) => esc(r.pagelle.find((d) => d.id === id).nome)).join(", ").replace(/, ([^,]*)$/, " e $1");
+  const righe = r.pagelle.map((d) => voceGiocatore({ ...d, sec: [], segni: [d.tecnico != null && ["", `tecnico ${num(d.tecnico)}`], d.analista != null && ["", `analista ${num(d.analista)}`]].filter(Boolean) },
+    `${num(d.valutazione)}<small>val. a partita</small>`,
+    ` · ${num(d.punti)} PT · ${num(d.rimbalzi)} RIM · ${num(d.assist)} AST${d.ritirato ? " · si ritira" : d.club !== stato.club.numero ? " · non è più con te" : ""}<br>${traI(d)}${d.perche ? ` · ${PERCHE_VOTO[d.perche]}` : ""}`));
+  const incedibili = r.incedibili.map((d) => `<div class="con-bottoni">${voceGiocatore({ ...d, segni: [["verde", diChi(d)], d.scade && ["gialla", "in scadenza"]].filter(Boolean) })}
+      <p class="piccolo scadenza">${motivoIncedibile(d)}</p></div>`);
+  return `<div class="carta"><h3>Il resoconto della stagione</h3>
+      <p class="tenue piccolo">I voti a chi ha giocato abbastanza. ${r.analista ? `${esc(r.analista.nome)}, l'analista, guarda solo le cifre.` : "Con un analista avresti anche il giudizio delle statistiche."}
+        ${r.cera ? `${esc(r.tecnico.nome)}, il tecnico, conta anche quanto ci si aspettava da ognuno.` : r.tecnico ? `${esc(r.tecnico.nome)} è appena arrivato: i voti non li dà.` : ""}</p>
+      <h4>Chi ha reso meglio</h4>
+      ${r.pagelle.length ? `<p class="piccolo">${[r.migliori.tecnico.length && `Per il tecnico <b>${nomi("tecnico")}</b>.`, r.migliori.analista.length && `Per l'analista <b>${nomi("analista")}</b>.`].filter(Boolean).join(" ")}</p>
+        <div class="lista">${aPezzi(righe, 3)}</div>` : '<p class="tenue piccolo">Nessuno ha giocato abbastanza.</p>'}
+      <h4>Gli incedibili</h4>
+      ${incedibili.length ? `<div class="lista">${incedibili.join("")}</div>` : '<p class="tenue piccolo">Nessuno: per loro si può cedere chiunque, al prezzo giusto.</p>'}</div>`;
+}
+
+const UN_RUOLO = { PM: "un playmaker", GU: "una guardia", AP: "un'ala piccola", AG: "un'ala grande", CE: "un centro" };
+
+function voceConsiglio(g, pos) {
+  const nota = (g.pos !== pos ? ` · fa anche ${UN_RUOLO[pos].replace(/^un['a]? ?/, "")}` : "") + (g.strada === "draft" ? ` · previsto ${g.posto}°, tu scegli ${alN(g.scelta)}`
+    : g.strada === "scambio" ? ` · ${cr(g.stipendio)} × ${stagioni(g.anni)}`
+    : ` · ${stato.fase === "completamento" ? "firma al minimo" : `chiede circa ${cr(g.chiede)}`}${g.tuo ? ", era con te" : ""}`);
+  const segni = [["gialla", { draft: "draft", scambio: "scambio", svincolato: "svincolato" }[g.strada]], !g.subito && ["", "per il futuro"], ...g.qualita.map((q) => ["", q])].filter(Boolean);
+  const voce = voceGiocatore({ ...g, sec: [], conoscenza: null, segni }, null, nota);
+  return g.strada === "scambio" && stato.scambi ? `<div class="con-bottoni">${voce}
+    <div class="bottoni"><button class="bottone piccolo secondario" data-azione="che-cosa-volete" data-club="${g.club}" data-id="${esc(g.id)}">Che cosa volete per lui?</button></div></div>` : voce;
+}
+
+function cartaConsigli() {
+  const c = pareri.consigli;
+  if (!c || !c.attivo) return "";
+  const bisogni = c.bisogni.map((b, i) => `<h4>${i + 1}. ${maiuscola(UN_RUOLO[b.pos])}${b.titolare ? " titolare" : " dalla panchina"}</h4>
+      <p class="piccolo">Che ${b.doti.join(" e ")}. ${b.oggi ? `Nel quintetto di oggi c'è <b>${esc(b.oggi.nome)}</b>, stima ${b.oggi.stima}.` : "Nel quintetto di oggi non ne hai uno."}</p>
+      ${b.nomi.length ? `<div class="lista">${b.nomi.map((g) => voceConsiglio(g, b.pos)).join("")}</div>` : `<p class="tenue piccolo">Per questo ruolo non vede nessuno che puoi prendere adesso${c.al_tetto ? ": il tetto non ti lascia offrire abbastanza" : ""}.</p>`}`).join("");
+  return `<div class="carta"><h3>I consigli del tecnico</h3>
+      <p class="tenue piccolo">${esc(c.tecnico.nome)} gioca «${esc(c.attacco)}» e in difesa «${esc(c.difesa)}»${c.eta ? `, e preferisce ${c.eta === "giovani" ? "i giovani" : "gli esperti"}` : ""}. Sono consigli: decidi tu.</p>
+      ${c.rosa_piena && ["svincolati", "completamento"].includes(stato.fase) ? '<p class="piccolo t-rossa">La rosa è piena: per firmare qualcuno devi prima liberare un posto.</p>' : ""}
+      ${bisogni || '<p class="piccolo">Per lui la squadra va bene così: non chiede nessuno.</p>'}</div>`;
+}
+
+// I consigli sono aperti alla lotteria, quando arrivano, e agli scambi, dove servono di più; nelle altre fasi sono una riga che
+// dice che ruoli cerca, per non allontanare l'elenco dei giocatori. Il resoconto, dopo la fine della stagione, è una riga chiusa.
+function righePareri() {
+  const c = pareri.consigli, r = pareri.resoconto, n = r && r.attivo ? r.incedibili.length : 0;
+  return [c && c.attivo && tendina(`consigli-${stato.fase}`, cartaConsigli(), c.bisogni.length ? `cerca ${c.bisogni.map((b) => b.pos).join(", ")}` : "va bene così", { aperta: ["lotteria", "scambi"].includes(stato.fase) }),
+    r && r.attivo && tendina("resoconto", cartaResoconto(), `${n || "nessun"} incedibil${n > 1 ? "i" : "e"}`, { titolo: "Resoconto e incedibili" })];
 }
 
 // Posizione dell'utente nel primo giro del draft iniziale (dall'ordine del tabellone)
@@ -1701,7 +1790,7 @@ async function ufficioLotteria() {
   return `<div class="carta in-evidenza"><h2>Lotteria del draft</h2><p class="tenue piccolo">Formato: ${esc(l.nome)}.</p>
       <p class="tenue piccolo">${testoLotteria(l)}</p>
       <div class="bottoni"><button class="bottone" data-azione="estrai">Estrai le palline</button></div></div>
-    <div class="carta"><h3>Chi partecipa</h3>${tabellaLotteria(l)}</div>${cartaAnticipati()}`;
+    ${gruppo("", righePareri())}<div class="carta"><h3>Chi partecipa</h3>${tabellaLotteria(l)}</div>${cartaAnticipati()}`;
 }
 
 // DEC59: dopo l'estrazione le posizioni della lotteria si svelano una alla volta, dalla peggiore alla prima
@@ -2139,7 +2228,7 @@ function cartaProposta(p, bottoni, titolo) {
     ? `<div><button class="link" data-giocatore="${esc(x.id)}">${esc(x.nome)}</button> <span class="tenue piccolo">${esc(x.pos)}, ${x.eta} anni, stima ${x.stima}${costoGiocatore(x) && `, ${costoGiocatore(x)}`}</span></div>`
     : `<div>${esc(x.nome)}${x.numero ? ` <span class="tenue piccolo">n° ${x.numero}</span>` : ""}</div>`)).join("") : '<div class="tenue">niente</div>');
   return `<div class="proposta"><div class="nome">${mini(p.club)} ${titolo}</div>
-    <div class="due"><div><div class="tenue piccolo">Dai</div>${elementi(p.dai)}</div><div><div class="tenue piccolo">Ricevi</div>${elementi(p.ricevi)}</div></div>
+    <div class="due"><div><div class="tenue piccolo">Dai</div>${elementi(p.dai)}</div><div><div class="tenue piccolo">Ricevi</div>${elementi(p.ricevi)}</div></div>${notaIncedibili(p.dai)}
     <div class="bottoni">${bottoni}</div></div>`;
 }
 
@@ -2168,12 +2257,13 @@ function cartaFinestra() {
     ${ricevute || contro ? '<p class="piccolo nota-proposte">Con «Controproposta» parti da quello che ti chiedono e lo cambi: giocatori, scelte e crediti.</p>' + ricevute + contro : '<p class="tenue piccolo">Nessuna proposta da valutare.</p>'}</div>`;
 }
 
-// DEC137: dalla lotteria in poi gli scambi stanno in una riga sotto quello che c'è da fare, che dice se c'è una risposta da dare
+// DEC137: dalla lotteria in poi gli scambi stanno in una riga sotto quello che c'è da fare, che dice se c'è una risposta da
+// dare; con loro i consigli del tecnico e il resoconto (DEC142, DEC143)
 function scambiDraft() {
   const f = stato.scambi;
-  if (!f) return "";
+  if (!f) return gruppo("", righePareri());
   const n = f.ricevute.length + f.controproposte.length;
-  return gruppo("", [tendina("scambi", cartaFinestra(), n ? `${n} ${n === 1 ? "proposta" : "proposte"} da valutare` : "aperti", { titolo: "Scambi", colore: n ? "t-accento" : "" })]);
+  return gruppo("", [...righePareri(), tendina("scambi", cartaFinestra(), n ? `${n} ${n === 1 ? "proposta" : "proposte"} da valutare` : "aperti", { titolo: "Scambi", colore: n ? "t-accento" : "" })]);
 }
 const trattativaAperta = () => ["#scambio", "#ricerca", "#prezzo", "#tavolo"].some((x) => $(x));
 
@@ -2243,7 +2333,7 @@ async function ufficioPlayoff() {
 }
 
 // ---------------- fine stagione, esonero, fine carriera
-function cartaRiepilogo(r) {
+function cartaRiepilogo(r, dopo = "") {
   if (!r) return "";
   const [a, b] = r.obiettivo;
   const giudizio = r.posizione < a ? "fatto meglio" : r.posizione <= b ? "centrato" : "mancato";
@@ -2252,7 +2342,7 @@ function cartaRiepilogo(r) {
   const via = r.club && r.club !== stato.club.nome;   // dopo un esonero sei già in un altro club
   return `<div class="carta in-evidenza"><h2>Stagione ${r.stagione}${via ? ` con ${esc(r.club)}` : ""}: ${r.posizione}° posto</h2>
       <p>Obiettivo ${dalN(a)} ${alN(b)} posto: ${giudizio}. Fiducia della proprietà da ${r.fiducia_prima} a ${r.fiducia}.</p>
-      <div class="cifre">${cifra("campione", esc(r.campione))}${r.final_eight ? cifra(COPPA(), esc(r.final_eight)) : ""}</div></div>
+      <div class="cifre">${cifra("campione", esc(r.campione))}${r.final_eight ? cifra(COPPA(), esc(r.final_eight)) : ""}</div></div>${dopo}
     ${cartaAndamento(r.squadra, via ? r.club : "")}
     ${premi ? `<div class="carta"><h3>Premi</h3><div class="lista">${premi}</div></div>` : ""}`;
 }
@@ -2276,7 +2366,7 @@ function cartaAndamento(righe, club = "") {
 }
 
 function ufficioFineStagione() {
-  return `${cartaRiepilogo(stato.riepilogo)}<div class="carta"><p class="tenue piccolo">In estate: tecnico e staff, rinnovi, draft, scambi, svincolati e completamento della rosa.</p>
+  return `${cartaRiepilogo(stato.riepilogo, cartaResoconto())}<div class="carta"><p class="tenue piccolo">In estate: tecnico e staff, rinnovi, draft, scambi, svincolati e completamento della rosa.</p>
     <div class="bottoni"><button class="bottone" data-azione="continua-estate">Passa all'estate</button></div></div>${cartaCopia()}`;
 }
 
@@ -2313,7 +2403,7 @@ function ufficioTecnico() {
         Chi non rinnovi se ne va quando confermi.</p>
       ${s.cassa < 0 ? '<p class="piccolo t-rossa">Sei in debito: non puoi rinnovare né assumere nessuno. Chi ha ancora un contratto resta; senza tecnico allena un traghettatore.</p>' : ""}
       ${sceltaDurata()}<div class="lista">${righe}</div>
-      <div class="bottoni"><button class="bottone" data-azione="tieni-tecnico">Conferma e passa ai rinnovi</button></div></div>${cartaCassa()}`;
+      <div class="bottoni"><button class="bottone" data-azione="tieni-tecnico">Conferma e passa ai rinnovi</button></div></div>${gruppo("", righePareri())}${cartaCassa()}`;
 }
 
 function apriTecnici() {
@@ -2414,7 +2504,7 @@ function cartaScadenza(g) {
     const tratta = bottoneTrattativa(g) + bottoneQualificante(g);
     bottone = tratta ? `<div class="bottoni">${tratta}</div>` : "";
   }
-  return `<div class="con-bottoni">${voceGiocatore(g, null, g.stipendio != null ? ` · oggi ${cr(g.stipendio)}` : "")}
+  return `<div class="con-bottoni">${voceGiocatore({ ...g, segni: etichettaIncedibile(g.id) }, null, g.stipendio != null ? ` · oggi ${cr(g.stipendio)}` : "")}
     <p class="piccolo scadenza">${testo}</p>${bottone}</div>`;
 }
 
@@ -2438,7 +2528,7 @@ async function ufficioRinnovi() {
       ${s.in_scadenza.length ? `<div class="lista">${s.in_scadenza.map(cartaScadenza).join("")}</div>` : '<p class="tenue piccolo">Nessun contratto in scadenza.</p>'}
       ${esito}
       <div class="bottoni"><button class="bottone" data-azione="conferma-rinnovi">Conferma i rinnovi</button></div></div>
-    ${gruppo("", [tendina("rosa", cartaRosa(rosa), `monte ${cr(s.monte)}`), tendina("cassa", cartaCassa(), `${importo(s.cassa)} in cassa`)])}`;
+    ${gruppo("", [...righePareri(), tendina("rosa", cartaRosa(rosa), `monte ${cr(s.monte)}`), tendina("cassa", cartaCassa(), `${importo(s.cassa)} in cassa`)])}`;
 }
 
 // ---------------- DEC86-DEC87: Summer League
@@ -2811,7 +2901,7 @@ async function ufficioEspansione() {
       <div id="scelta-protetti">${cifreProtetti(sceltaProtetti)}</div>
       <div class="bottoni"><button class="bottone" data-azione="espansione-conferma">Conferma i protetti</button></div></div>
     <div class="carta"><h3>La tua rosa</h3><p class="tenue piccolo">Tocca ✓ per scoprire un giocatore, + per proteggerlo. Sono già segnati quelli che proteggerebbe il tuo staff, contando anche il contratto.</p>
-      <div class="lista">${d.giocatori.map((g) => `<div class="riga-convocato">${voceGiocatore(g, null, notaContratto(g))}${bottoneProtetto(g.id, g.nome)}</div>`).join("")}</div></div>`;
+      <div class="lista">${d.giocatori.map((g) => `<div class="riga-convocato">${voceGiocatore({ ...g, segni: etichettaIncedibile(g.id) }, null, notaContratto(g))}${bottoneProtetto(g.id, g.nome)}</div>`).join("")}</div></div>`;
 }
 
 const carteEspansione = (d) => d.scelte.map((x) => `<div class="carta"><h3>${esc(x.club.nome)}: ${quantiGiocatori(x.giocatori.length)}</h3>
@@ -2842,7 +2932,7 @@ function avvisoBloccato(che) {
 
 function ufficioScambi() {
   return `<div class="carta in-evidenza"><h2>Scambi d'estate</h2><p>Ora scambiano anche gli altri club tra loro. È l'ultima occasione prima del mercato degli svincolati.</p>
-      <div class="bottoni"><button class="bottone" data-azione="chiudi-scambi">Chiudi gli scambi</button></div></div>${cartaFinestra()}${cartaAnticipati()}${cartaNotizie()}${cartaCassa()}`;
+      <div class="bottoni"><button class="bottone" data-azione="chiudi-scambi">Chiudi gli scambi</button></div></div>${cartaFinestra()}${gruppo("", righePareri())}${cartaAnticipati()}${cartaNotizie()}${cartaCassa()}`;
 }
 
 // DEC90: il mercato dura 6 giornate; dopo ognuna chi ha una tua offerta firma, sceglie un altro club o ti risponde
@@ -2913,7 +3003,7 @@ function ufficioSvincolati() {
       ${avvisoBloccato("offerte")}<h3>Le tue offerte</h3>${listaOfferte() || '<p class="tenue piccolo">Nessuna offerta.</p>'}
       ${aspetta ? "" : `<div class="bottoni"><button class="bottone" data-azione="giornata-mercato">${ultima ? "Gioca l'ultima giornata" : "Fine della giornata"}</button>
         ${ultima ? "" : '<button class="bottone secondario" data-azione="chiudi-mercato">Simula tutto</button>'}</div>`}</div>
-    ${gruppo("", [tendina("firme", cartaFirmeGiornata(), m.ieri === 1 ? "una firma" : `${m.ieri} firme`),
+    ${gruppo("", [...righePareri(), tendina("firme", cartaFirmeGiornata(), m.ieri === 1 ? "una firma" : `${m.ieri} firme`),
     tendina("scaduti", cartaTuoiScaduti(), giocatori((s.tuoi_scaduti || []).length), { aperta: true }),
     tendina("invitati", cartaInvitatiSummer(), giocatori((s.invitati_summer || []).length), { titolo: "Invitati della Summer League" }),
     tendina("anticipati", cartaAnticipati(), giocatori((s.anticipati || []).length)),
@@ -2951,7 +3041,7 @@ async function ufficioCompletamento() {
       <p class="tenue piccolo">Puoi firmare svincolati per una stagione allo stipendio minimo, quest'anno <b>${cr(s.stipendio_minimo)}</b>. Se mancano giocatori, all'inizio della stagione la rosa si completa da sola al minimo.</p>
       <div class="bottoni"><button class="bottone" data-azione="inizia-stagione">Inizia la stagione ${s.stagione + 1}</button>
         ${manca.length ? `<button class="bottone secondario" data-azione="completa-minimi">Completa al minimo</button>` : ""}</div></div>
-    ${gruppo("", [tendina("rosa", cartaRosa(rosa), `da ${r.minima} a ${r.massima}`, { aperta: troppi > 0 }),
+    ${gruppo("", [...righePareri(), tendina("rosa", cartaRosa(rosa), `da ${r.minima} a ${r.massima}`, { aperta: troppi > 0 }),
     tendina("giovani", cartaGiovani(rosa.giovani, rosa.posti_giovani), "", {}),
     tendina("anticipati", cartaAnticipati(), giocatori((s.anticipati || []).length)),
     tendina("notizie", cartaNotizie(8), s.notizie.length ? esc(s.notizie[0].t) : "")])}${filtriElenco("Svincolati da firmare al minimo")}`;
@@ -5233,7 +5323,7 @@ async function rivediScambio() {
   const verbo = partenzaScambio ? "Controproposta" : "Proponi";
   apriFoglio(`<h2 id="riepilogo-scambio">${verbo} a ${nome}</h2>
     <div class="carta"><div class="riepilogo-scambio"><div><h3>Dai</h3>${colonna(a.dai)}</div><div><h3>Ricevi</h3>${colonna(a.ricevi)}</div></div></div>
-    <div class="carta">${effettiScambio(a)}</div>
+    <div class="carta">${effettiScambio(a)}${notaIncedibili(a.dai)}</div>
     <p class="piccolo">Se ${nome} accetta, lo scambio è fatto subito. Se dice no, ${partenzaScambio ? `${sePartenzaNo()} e ` : ""}può farti una controproposta; puoi riprovare quanto vuoi, ma ogni no rende ${nome} un po' più esigente.</p>
     <div class="bottoni"><button class="bottone" data-azione="proponi-scambio">${verbo} a ${nome}</button>
       <button class="bottone secondario" data-azione="indietro">Modifica</button></div>`);
@@ -5782,7 +5872,7 @@ async function rivediTavolo() {
   apriFoglio(`<h2 id="riepilogo-tavolo">Scambio a ${a.parti.length} squadre</h2>
     ${a.parti.map((p) => `<div class="carta offerta"><h3>${mini(p.club)} ${tuo(p.club.numero) ? "Ricevi" : `${esc(p.club.nome)} riceve`}</h3>
       ${p.ricevi.map((x) => `${elementoScambio(x)}<div class="tenue piccolo da-chi">${da(x.da)}</div>`).join("")}</div>`).join("")}
-    <div class="carta">${effettiScambio(a.effetti)}</div>
+    <div class="carta">${effettiScambio(a.effetti)}${notaIncedibili(a.parti.flatMap((p) => p.ricevi.filter((x) => tuo(x.da))))}</div>
     <p class="piccolo">Se dicono tutti sì, lo scambio è fatto subito. Se qualcuno dice no ti spiega perché, e se basta poco ti diciamo che cosa aggiungere.</p>
     <div class="bottoni"><button class="bottone" data-azione="proponi-tavolo">Proponi</button>
       <button class="bottone secondario" data-azione="indietro">Modifica</button></div>`);
@@ -6847,7 +6937,7 @@ const GUIDA_FASI = {
   playoff: () => ["Chi vince la serie va avanti, chi la perde ha finito la stagione.",
     "Le partite qui contano di più e i migliori giocano più minuti. Tra una gara e l'altra puoi cambiare rotazione e piano per l'avversario."],
   fine_stagione: () => ["La proprietà giudica la stagione: la fiducia sale se hai raggiunto l'obiettivo e scende se l'hai mancato. Intanto i giocatori crescono o calano.",
-    "Guarda chi è cresciuto e chi è calato: ti serve tra poco, per decidere chi rinnovare."],
+    "Leggi il resoconto: tecnico e analista dicono chi ha reso meglio e chi non cederebbero. Poi guarda chi è cresciuto e chi è calato: ti serve tra poco, per i rinnovi."],
   esonerato: () => ["La fiducia della proprietà è finita e hai perso il posto.",
     "Se un altro club ti cerca puoi ripartire da lì: guarda la rosa e l'obiettivo prima di scegliere."],
   fine_carriera: () => ["La carriera è finita: qui sotto c'è com'è andata.", "Dal menu iniziale puoi cominciarne un'altra."],
@@ -6856,7 +6946,7 @@ const GUIDA_FASI = {
   rinnovi: () => ["A qualcuno finisce il contratto: chi non rinnovi diventa svincolato e può andare altrove.",
     "Tratta prima con i più importanti. La cifra la scrivi tu, ma ogni no gli fa chiedere il 5% in più. Occhio al monte ingaggi: quello che spendi qui non lo avrai per il mercato."],
   lotteria: () => ["Si estrae l'ordine del prossimo draft: di solito chi è andato peggio ha più probabilità di scegliere tra i primi.",
-    "Non devi decidere niente: estrai e scopri quando toccherà a te. Subito dopo si riaprono gli scambi."],
+    "Estrai e scopri quando toccherà a te: subito dopo si riaprono gli scambi. Intanto leggi «I consigli del tecnico»: che ruoli vuole e chi prenderebbe."],
   espansione: () => ["Entrano squadre nuove, che scelgono i giocatori dalle rose delle altre.",
     "Proteggi quelli che non vuoi perdere: di solito i più forti e i giovani migliori."],
   provini: () => ["Prima del draft puoi vedere da vicino alcuni giovani e conoscerli meglio.",
@@ -6874,6 +6964,7 @@ const GUIDA_FASI = {
     `Servono almeno ${opzioni.rosa.minima} giocatori, con almeno ${minimiRuoli()}. Chi manca puoi firmarlo al minimo; se lasci buchi li riempie il gioco.`],
 };
 const RUOLI_PLURALI = { Guardia: "guardie", Ala: "ali", Centro: "centri" };
+const RUOLI_ARTICOLO = { Guardia: "le guardie", Ala: "le ali", Centro: "i centri" };
 const minimiRuoli = () => inFilaE(Object.entries(opzioni.rosa.minimi).map(([r, n]) => `${n} ${RUOLI_PLURALI[r] || r.toLowerCase()}`));
 
 // I capitoli della guida: titolo e paragrafi (o voci «parola: spiegazione»)
@@ -6906,6 +6997,7 @@ const CAPITOLI = [
     "Se in due non vi mettete d'accordo, dallo scambio puoi <b>aggiungere un altro club</b>, fino a 4 squadre: decidi tu dove va ogni giocatore e ogni scelta, e lo scambio si fa solo se dicono tutti sì.",
     "<b>Svincolati</b>: giocatori senza squadra. D'estate scelgono tra le offerte di tutti; in stagione, finché il mercato è aperto, rispondono subito.",
     "<b>Draft</b>: ogni estate entrano i giovani. Prima ci sono i <b>provini</b>, per conoscerne meglio alcuni; chi scegli lo puoi firmare o lasciare libero.",
+    "<b>Chi prendere</b>: d'estate, dalla lotteria in poi, «I consigli del tecnico» ti dice quali ruoli rinforzare, che tipo di giocatore vuole e tre nomi per ruolo tra draft, altri club e svincolati. In «Resoconto e incedibili» ritrovi chi lui e l'analista non cederebbero. Sono pareri: decidi tu.",
     "Le <b>scelte</b> dei prossimi draft si possono scambiare come i giocatori. Darle via aiuta oggi e costa domani. Puoi anche <b>proteggerle</b> (se escono tra le prime, fino al numero che decidi, restano a te) o dare la migliore o la peggiore di due: nello scambio, filtro «Scelte»."]],
   ["soldi", "Soldi e contratti", () => ["I soldi del gioco sono i <b>crediti</b>. Il <b>monte ingaggi</b> è la somma degli stipendi della rosa; il <b>tetto</b> è quanto si può spendere, secondo la regola scelta all'inizio.",
     "Con «NBA leggero» il tetto si può superare solo in alcuni casi, per esempio per rinnovare un tuo giocatore; chi va molto oltre paga la <b>tassa di lusso</b>. Con «Stretto», «Normale» e «Largo» il tetto non si supera quasi mai.",

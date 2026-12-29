@@ -17,6 +17,7 @@ import dataclasses
 import functools
 import math
 import random
+import statistics
 import unicodedata
 from datetime import timedelta
 
@@ -27,6 +28,7 @@ import bilancio as bl
 import cassa as cs
 import club as cb
 import conoscenza as cn
+import consigli as co
 import contratti as ct
 import contromosse as cm
 import costanti as c
@@ -100,6 +102,9 @@ FASI_PROVINI = ("provini", "draft", "firme_draft")   # DEC113: quando contano i 
 PROVINO_DIVERSO = 1.5         # LEG264: da quanti punti di stima il rapporto dice «meglio» o «meno» di quanto pensavi
 FASI_INIZIALI = ("tecnico_iniziale", "staff_iniziale", "draft_iniziale")   # prima del draft iniziale: il bacino
 FASI_MERCATO = ("svincolati", "completamento")
+FASI_CONSIGLI = tuple(co.CANALI)     # DEC143: quando il tecnico dà consigli sul mercato
+FASI_SCADENZE = ("fine_stagione", "tecnico", "rinnovi")   # quando chi è all'ultima stagione può ancora andarsene
+FASI_RESOCONTO = ("fine_stagione", "tecnico", "rinnovi", "espansione", *FASI_CONSIGLI)   # DEC142
 FASI_PROMESSE = ("stagione", "final_eight", "meta")   # promesse e giornalisti (LEG190, LEG191)
 FASI_STAGIONE = ("prestagione", "stagione", "final_eight", "meta", "playoff")   # come gioco.FASI_STAGIONE
 VOCI_CARRIERA = albo.VOCI_CARRIERA   # righe delle stagioni passate (gioco.Carriera.carriere)
@@ -3043,6 +3048,276 @@ def rapporto(car):
             "giocatori": giocatori}
 
 
+# ---------------------------------------------------------------- resoconto e consigli (DEC142, DEC143)
+
+def scarti_ruolo(car, stat):
+    """LEG304: per chi ha giocato abbastanza, quanto si stacca dai giocatori della lega con il suo ruolo (scarti
+    quadratici): valutazione a partita («resa»), per 36 minuti («efficienza»), più/meno rispetto alla sua squadra
+    («impatto») e resa in più di quella che ci si aspettava dal suo valore («sorpresa»). Con il posto per valutazione tra
+    quelli del suo ruolo. {id: voci}."""
+    L, gruppi = car.lega, {}
+    for gid, x in stat.giocatori.items():
+        s = stat.squadre[x["squadra"]]
+        if x["partite"] < co.QUOTA_GIUDIZIO * s["giocate"] or x["minuti"] < co.MINUTI_GIUDIZIO * x["partite"]:
+            continue
+        g = L.giocatori[gid]
+        squadra = (s["fatti"] - s["subiti"]) / (s["giocate"] * c.MINUTI_PARTITA)
+        gruppi.setdefault(g.ruolo, []).append((gid, x["valutazione"] / x["partite"], x["valutazione"] / x["minuti"],
+                                               x["piu_meno"] / x["minuti"] - squadra, stima(car, g)[0]))
+    esito = {}
+    for ruolo, righe in gruppi.items():
+        numeri = [(statistics.fmean(v), statistics.pstdev(v)) for v in list(zip(*righe))[1:]]
+        ordine = sorted(righe, key=lambda r: (-r[1], r[0]))
+        for posto, r in enumerate(ordine, start=1):
+            resa, efficienza, impatto, atteso = (co.scarto(v, *n) for v, n in zip(r[1:], numeri))
+            esito[r[0]] = {"resa": resa, "efficienza": efficienza, "impatto": impatto, "sorpresa": resa - atteso,
+                           "posto": posto, "su": len(righe), "ruolo": ruolo}
+    return esito
+
+
+def con_rimpiazzi(car, rosa):
+    """La rosa con i giocatori qualunque che d'estate si trovano sul mercato (LEG297) e i valori che vede l'utente."""
+    L = car.lega
+    valori = {g.id: stima(car, g)[0] for g in rosa}
+    valori.update((x.id, L.contesto.riferimento - sc.RIMPIAZZO) for x in sc.RIMPIAZZI)
+    return [*rosa, *sc.RIMPIAZZI], valori
+
+
+def errore_di(car, voce, chi, gid):
+    """L'errore, sempre lo stesso, di chi giudica un giocatore: dal seme, dalla stagione e da chi giudica (DEC32)."""
+    return random.Random(f"{car.lega.seme}|{voce}|{chi.id}|{car.lega.stagione.numero}|{gid}").gauss(0.0, 1.0)
+
+
+def tieni_stretti(car):
+    """LEG305: chi il tecnico non vuole cedere: {id: (quanto ci tiene, perché)}, al massimo tre."""
+    u = car.u
+    t = u.tecnico
+    if t is None or not u.rosa:
+        return {}
+    rosa, valori = con_rimpiazzi(car, u.rosa)
+    rotatore = c.Rotatore(rosa, valori)
+    forza = rotatore.rotazione().forza
+    voti = []
+    for g in u.rosa:
+        if g.cessione or g.eta > co.ETA_TENUTO:      # chi vuole andarsene non si tiene per forza
+            continue
+        perdita = forza - rotatore.rotazione([g.id]).forza
+        crescita = futuro(car, g, valori[g.id])["probabile"] - valori[g.id]
+        leader = g.id == u.leader
+        quanto = co.del_tecnico(perdita, crescita, t.giovani) + (co.PUNTI_LEADER if leader else 0.0)
+        if quanto >= co.PERDITA_INCEDIBILE:
+            voti.append((quanto, g.id, "leader" if leader else "futuro" if quanto > 2 * perdita else "forza"))
+    return {gid: (quanto, perche) for quanto, gid, perche in sorted(voti, reverse=True)[:co.INCEDIBILI]}
+
+
+def resoconto(car):
+    """DEC142: il resoconto di fine stagione, d'estate finché la stagione nuova non comincia. Le pagelle di chi ha finito la
+    stagione nel club (LEG304), i migliori per il tecnico e per l'analista, e gli incedibili di tutti e due tra chi è in
+    rosa oggi (LEG305). Un tecnico appena arrivato non dà voti: non c'era."""
+    L, u = car.lega, car.u
+    st, stat = L.stagione, statistiche(car)
+    t, a = u.tecnico, u.staff.get(sf.ANALISTA)
+    if car.fase not in FASI_RESOCONTO or stat is None or not stat.giocatori:
+        return {"attivo": False, "motivo": "Il resoconto arriva alla fine della stagione"}
+    if t is None and a is None:
+        return {"attivo": False, "motivo": "Senza tecnico e senza analista nessuno ti fa il resoconto"}
+    scarti = scarti_ruolo(car, stat)
+    cera = t is not None and (not st.panchine or t.id in st.panchine.get(u.numero, {}))
+    pagelle = []
+    for gid, x in stat.giocatori.items():
+        if x["squadra"] != u.numero or gid not in scarti:
+            continue
+        g, voci = L.giocatori[gid], scarti[gid]
+        d = {"id": gid, "nome": g.nome, "eta": g.eta, "pos": g.posizione, "sec": list(g.secondarie), "fascia": g.fascia,
+             "club": g.squadra, "ritirato": g.ritirato, "partite": x["partite"], "minuti": per_partita(x, ("minuti",)),
+             **{k: per_partita(x, VOCI_LEADER[k]) for k in ("punti", "rimbalzi", "assist", "valutazione")},
+             "posto": voci["posto"], "su": voci["su"], "ruolo": voci["ruolo"]}
+        if a is not None:
+            z = co.giudizio(co.PESI_ANALISTA, voci,
+                            co.ERRORE_VOTO * (1 - a.valori["analisi"] / 100) * errore_di(car, "pagelle", a, gid))
+            d["analista"], d["z_analista"] = co.voto(z), z
+        if cera:
+            z = co.giudizio(co.PESI_TECNICO, voci, co.ERRORE_VOTO * (1 - t.competenze["analisi"] / 100)
+                            * errore_di(car, "pagelle", t, gid))
+            d["tecnico"], d["z_tecnico"] = co.voto(z), z
+            d["perche"] = co.motivo(voci)
+        pagelle.append(d)
+    migliori = {chi: [d["id"] for d in sorted((d for d in pagelle if f"z_{chi}" in d),
+                                              key=lambda d: (-d[f"z_{chi}"], d["id"]))[:co.MIGLIORI]]
+                for chi in (co.TECNICO, co.ANALISTA)}
+    suoi = {}
+    for d in pagelle:
+        g = L.giocatori[d["id"]]
+        z = d.get("z_analista")
+        if z is None or g not in u.rosa or g.contratto is None:
+            continue
+        mercato = richiesta(car, g, stima(car, g)[0])
+        if co.dell_analista(z, g.eta, g.contratto.stipendio, mercato):
+            suoi[g.id] = (z, "affare" if g.contratto.stipendio <= co.AFFARE * mercato else "cifre", mercato)
+    suoi = dict(sorted(suoi.items(), key=lambda x: (-x[1][0], x[0]))[:co.INCEDIBILI])
+    del_tecnico = tieni_stretti(car)
+    per_id = {d["id"]: d for d in pagelle}
+    incedibili, in_scadenza = [], {g.id for g in car.in_scadenza()} if car.fase in FASI_SCADENZE else ()
+    for gid in sorted({*suoi, *del_tecnico}, key=lambda i: (-((i in suoi) + (i in del_tecnico)),
+                                                            -stima(car, L.giocatori[i])[0], i)):
+        d = {**breve(car, L.giocatori[gid]), "scade": gid in in_scadenza}
+        if gid in del_tecnico:
+            d["tecnico"] = del_tecnico[gid][1]
+        if gid in suoi:
+            d["analista"], d["mercato"] = suoi[gid][1], round(suoi[gid][2], 2)
+            d["posto"], d["su"] = per_id[gid]["posto"], per_id[gid]["su"]
+        incedibili.append(d)
+    pagelle.sort(key=lambda d: (-sum(d[k] for k in ("z_analista", "z_tecnico") if k in d), d["id"]))
+    for d in pagelle:
+        d.pop("z_analista", None), d.pop("z_tecnico", None)
+    return {"attivo": True, "stagione": st.numero, "tecnico": tecnico_breve(t), "cera": cera,
+            "analista": {"nome": a.nome, "analisi": round(a.valori["analisi"])} if a is not None else None,
+            "pagelle": pagelle, "migliori": migliori, "incedibili": incedibili}
+
+
+def mie_scelte(car):
+    """LEG307: i numeri delle scelte che l'utente ha ancora in questo draft; prima dell'estrazione quelli attesi."""
+    L, u = car.lega, car.u
+    st = L.stagione
+    if car.fase == "lotteria":
+        q = sg.quadro_lettura(L)
+        return sorted(max(1, round(sc.numero_atteso(q, x))) for x in u.scelte if x.anno == q.prossimo)
+    d = st.draft
+    if car.fase not in ("provini", "draft") or d is None:
+        return []
+    return [k for k, x in enumerate(d.turni, start=1) if x[2] == u.numero and k > d.indice]
+
+
+def chi_consigliare(car, strada, stretti, scelte):
+    """LEG307: (giocatori, adatto) per una strada: i giocatori dal più forte per le stime dell'utente, e la funzione che di
+    uno dice che cosa scrivere accanto al nome, o None se non si può prendere. Dal draft chi può arrivare alla prossima
+    scelta dell'utente; dagli altri club chi non è tra i loro due migliori (o ha chiesto la cessione) e ha uno stipendio
+    che può entrare; gli svincolati che si possono firmare con le regole del tetto."""
+    L, u = car.lega, car.u
+    cx, st = L.contesto, L.stagione
+    if strada == co.DRAFT:
+        d = st.draft if car.fase == "draft" else None
+        fatte = d.indice if d is not None else 0
+        classe = d.candidati.rimasti() if d is not None else [g for g in st.classe if g.squadra is None]
+        posti = pv.posti_previsti(classe)
+
+        def adatto(g):
+            posto = posti[g.id] + fatte
+            return ({"posto": posto, "scelta": scelte[0]}
+                    if scelte[0] - co.ANTICIPO_DRAFT <= posto <= scelte[0] + co.RITARDO_DRAFT else None)
+        chi = classe
+    elif strada == co.SCAMBIO:
+        cedibili = sorted((g.contratto.stipendio for g in u.rosa if g.contratto is not None and g.id not in stretti),
+                          reverse=True)[:co.STIPENDI_CEDUTI]
+        entra = max(0.0, cx.tetto - u.monte()) + co.SCARTO_STIPENDI * sum(cedibili)
+        rose = {s.numero: sorted(s.rosa, key=lambda g: (-stima(car, g)[0], g.id)) for s in L.squadre if s is not u}
+        stelle = {g.id for rosa in rose.values() for g in rosa[:co.STELLE_VIETATE] if not g.cessione}
+        chi = [g for rosa in rose.values() for g in rosa]
+
+        def adatto(g):
+            k = g.contratto
+            return {} if g.id not in stelle and k is not None and k.anni > 0 and k.stipendio <= entra else None
+    else:
+        modo, monte, minimo = L.regole.tetto, u.monte(), ct.minimo(cx.tetto)
+        chi = L.liberi
+
+        def adatto(g):
+            chiede = minimo if car.fase == "completamento" else round(richiesta(car, g, stima(car, g)[0]), 2)
+            if (cb.ha_tagliato(u, g) or (g.ex_squadra == u.numero and um.rifiuta(g.umore)) or in_sospeso(car, g.id)
+                    or g.id in u.offerte or (u.mercato_fermo and chiede > minimo)
+                    or not ct.firma_ammessa(modo, cx.tetto, monte, chiede, mc.eccezione_estate(g, u, modo, chiede))):
+                return None
+            return {"chiede": chiede, "tuo": g.ex_squadra == u.numero}
+    serve = -math.inf if strada == co.DRAFT else cx.riferimento - sc.RIMPIAZZO   # uno più debole si trova sempre
+    voti = sorted((-v, g.id, g) for g in chi if (v := stima(car, g)[0]) >= serve)
+    return [g for _, _, g in voti], adatto
+
+
+def consigli(car):
+    """DEC143: i consigli del tecnico per l'estate, dalla lotteria al completamento della rosa: le posizioni da rinforzare,
+    che tipo di giocatore vuole (LEG306) e i nomi (LEG307)."""
+    L, u = car.lega, car.u
+    t = u.tecnico
+    if car.fase not in FASI_CONSIGLI:
+        return {"attivo": False, "motivo": "Il tecnico dà i suoi consigli d'estate, dalla lotteria in poi"}
+    if t is None:
+        return {"attivo": False, "motivo": "Senza un tecnico nessuno ti consiglia chi prendere"}
+    rif, canali, scelte = L.contesto.riferimento, co.CANALI[car.fase], mie_scelte(car)
+    if co.DRAFT in canali and not scelte:
+        canali = co.DOPO_IL_DRAFT
+    rosa, valori = con_rimpiazzi(car, u.rosa)
+    titolari = sorted((stima(car, g)[0] for s in L.squadre for g in s.rosa), reverse=True)[:c.IN_CAMPO * len(L.squadre)]
+    livello = max(rif, statistics.fmean(titolari) if titolari else rif) + co.PIU_DI_UN_TITOLARE
+    servono = co.bisogni(rosa, valori, livello)
+    x = sg.schemi_club(L, u, scrivi=False)
+    attacco, difesa = x.in_uso(True), x.in_uso(False)
+    voci = {(dote, chi) for schemi, nome in ((sk.ATTACCHI, attacco), (sk.DIFESE, difesa)) for dote, chi, _ in schemi[nome][0]}
+    formazioni = {s.numero: fm.prepara(s.nome, s.rosa, sg.tecnico_in_panchina(L, s), L.dati).giocatori
+                  for s in L.squadre if len(s.rosa) >= c.IN_CAMPO}
+    misure = {k: sk.misura(gs) for k, gs in formazioni.items()}
+    lega = {}
+    for v in voci if misure else ():
+        xs = [m(*v) for m in misure.values()]
+        lega[v] = statistics.fmean(xs), statistics.pstdev(xs)
+    mie = {v: misure[u.numero](*v) for v in voci} if u.numero in misure else {}
+    oggi = {p: g for g, p in c.rotazione(rosa, lambda g: valori[g.id]).quintetto}
+    stretti = tieni_stretti(car)
+    strade = {k: chi_consigliare(car, k, stretti, scelte) for k in canali}
+    rotatore = c.Rotatore(rosa, valori)
+    base = rotatore.rotazione().forza
+    errore = co.ERRORE_NOMI * (1.3 - t.competenze["analisi"] / 100)
+    medie, presi, righe, chieste = {}, set(), [], []
+
+    def dote(g, capacita, nome):
+        return sum(p * capacita[k] for k, p in sk.DOTI[nome].items()) - g.valore   # sopra o sotto il suo livello
+
+    for pos, titolare, _ in servono:
+        doti = co.tipo(pos, attacco, difesa, mie, lega, chieste) if lega else list(co.DI_SOLITO[pos])
+        chieste += doti
+        for d in doti:      # quanto quella dote sta di solito sopra o sotto il livello, per chi gioca in quel ruolo
+            if (d, c.RUOLO[pos]) not in medie:
+                xs = [dote(g, g.capacita, d) for gs in formazioni.values() for g in gs
+                      if g.minuti > 0 and c.RUOLO[g.posizione] == c.RUOLO[pos]]
+                medie[d, c.RUOLO[pos]] = statistics.fmean(xs) if xs else 0.0
+        scelti = []
+        for strada, quanti in canali.items():
+            elenco, adatto = strade[strada]
+            primi = []
+            for g in elenco:
+                if g.id in presi or (g.posizione != pos and pos not in g.secondarie) or (altro := adatto(g)) is None:
+                    continue
+                v = stima(car, g)[0]
+                visto = v + errore * errore_di(car, "consigli", t, g.id)
+                if strada == co.DRAFT:
+                    guadagno = co.PESO_DRAFT * (cb.interesse(u, g) - v + visto - rif)
+                else:
+                    valori[g.id] = visto
+                    guadagno = rotatore.rotazione((), (g,)).forza - base
+                if strada == co.DRAFT or guadagno >= co.NOME_MINIMO:
+                    primi.append((guadagno, g, altro))
+                if len(primi) == co.DA_VAGLIARE:
+                    break
+            voti = []
+            for guadagno, g, altro in sorted(primi, key=lambda n: (-n[0], n[1].id))[:co.DA_GUARDARE]:
+                capacita = g.capacita_attuali(L.dati.formule)
+                sopra = {d: dote(g, capacita, d) - medie[d, c.RUOLO[pos]] for d in doti}
+                voti.append((co.interesse(guadagno, statistics.fmean(sopra.values()), g.eta, t.giovani), g, strada, altro,
+                             [d for d in doti if sopra[d] >= co.DOTE_BUONA]))
+            scelti += sorted(voti, key=lambda n: (-n[0], n[1].id))[:quanti]
+        presi |= {n[1].id for n in scelti}
+        x = oggi.get(pos)
+        righe.append({"pos": pos, "titolare": titolare, "doti": [co.PAROLE[d] for d in doti],
+                      "oggi": {"id": x.id, "nome": x.nome, "stima": round(valori[x.id])} if x is not None and x.id in L.giocatori
+                      else None,
+                      "nomi": [{**breve(car, g), "strada": strada, **altro, "qualita": [co.QUALITA[d] for d in buone],
+                                "subito": strada != co.DRAFT or stima(car, g)[0] >= rif}
+                               for _, g, strada, altro, buone in scelti]})
+    return {"attivo": True, "tecnico": tecnico_breve(t), "attacco": attacco, "difesa": difesa,
+            "eta": "giovani" if t.giovani >= co.VUOLE_GIOVANI else "esperti" if t.giovani <= co.VUOLE_ESPERTI else None,
+            "rosa_piena": len(u.rosa) >= u.posti, "scelte": scelte, "bisogni": righe,
+            "al_tetto": not ct.firma_ammessa(L.regole.tetto, L.contesto.tetto, u.monte(), 2 * ct.minimo(L.contesto.tetto))}
+
+
 def storia(car):
     """Una carta per stagione: campione, finalista, Final Eight, premi e l'utente (senza i vincitori e la classifica,
     che servono all'albo, né i premi più lunghi, che dà la lettura «premi»)."""
@@ -4070,7 +4345,7 @@ LETTURE = {
     "tabellone_draft": tabellone_draft, "prossima_classe": prossima_classe, "lotteria": lotteria, "osservati": osservati,
     "mercato_cerca": mercato_cerca, "movimenti": movimenti, "contratti": contratti, "stipendi": stipendi,
     "bilancio": bilancio,
-    "rapporto": rapporto, "statistiche_squadre": statistiche_squadre, "grafici": grafici,
+    "rapporto": rapporto, "resoconto": resoconto, "consigli": consigli, "statistiche_squadre": statistiche_squadre, "grafici": grafici,
     "classifica_forza": classifica_forza, "corsa_mvp": corsa_mvp, "mock_draft": mock_draft,
     "albo": albo_lega, "confronto": confronto, "cerca_giocatori": cerca_giocatori, "rotazione": rotazione,
     "schemi": schemi, "piano": piano, "all_star": all_star, "summer": summer, "summer_liberi": summer_liberi,
