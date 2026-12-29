@@ -272,6 +272,17 @@ def esordiente(numero, totale, valore_tetto=None):
                      opzione=True, prelazione=True)
 
 
+def esordiente_in_corso(numero, totale, passate):
+    """LEG300: il contratto di chi è stato scelto «passate» stagioni prima dell'inizio della carriera, con quelle che gli
+    restano. Finite le prime vale come se il club avesse già esercitato l'opzione, ed è all'ultima."""
+    k = esordiente(numero, totale)
+    k.anni -= passate
+    if k.anni <= 0:
+        k = opzione(k)
+        k.anni = 1
+    return k
+
+
 def opzione(k):
     """LEG084: il club esercita l'opzione: 2 stagioni in più a stipendio doppio; alla fine può essere un
     restricted (LEG284)."""

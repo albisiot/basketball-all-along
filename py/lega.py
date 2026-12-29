@@ -22,6 +22,7 @@ import giocatori as gm
 import intesa as it
 import inventati as inv
 import mercato as mc
+import nba
 import nomi as nm
 import nomi_club as nc
 import regolamento as rg
@@ -54,6 +55,7 @@ class Regole:
     play_in: bool = True         # gli ultimi due posti dei playoff si giocano nel play-in (LEG008, DEC51)
     gironi: int = 2              # incontri tra due club in regular season: 2, 3 (il terzo in campo neutro) o 4 (DEC60)
     oggi: bool = False           # giocatori veri della stagione 2026-27, giovani del draft inventati (LEG166, DEC62)
+    nba: bool = False            # con «oggi»: le 30 squadre NBA con le loro rose, senza draft iniziale (LEG299, DEC140)
     conti: str = bl.NORMALI      # penalità per chi chiude in rosso: leggere, normali o severe (LEG242, LEG244)
     soldi: float = 1.0           # livello degli stipendi, che muove anche cassa, tecnici e staff (LEG235, DEC107)
     # DEC111, LEG246: le altre regole che la lega può votare (regolamento.py), con il valore di sempre
@@ -82,6 +84,8 @@ class Regole:
         object.__setattr__(self, "lotteria", draft.modo_lotteria(self.lotteria))
         if self.oggi and self.inventati:
             raise ValueError("giocatori: veri di tutte le epoche, inventati o della stagione 2026-27, uno solo")
+        if self.nba and not self.oggi:
+            raise ValueError("le squadre NBA hanno i giocatori della stagione 2026-27")
         if not c.SQUADRE_MINIME <= self.squadre <= c.SQUADRE_ESPANSIONE:   # oltre 30 solo con le espansioni (DEC101)
             raise ValueError(f"squadre: da {c.SQUADRE_MINIME} a {c.SQUADRE_ESPANSIONE}")
         if self.livello not in dr.LIVELLI:
@@ -253,6 +257,7 @@ class Stagione:
     anno_draft: int = 0                               # il draft delle scelte di questa stagione (DEC57)
     esiti_scelte: list = field(default_factory=list)  # protette e coppie risolte al draft (LEG162, LEG163)
     scelte: list = field(default_factory=list)
+    dall_europa: list = field(default_factory=list)   # LEG301: id di chi è arrivato dall'Europa d'estate, dal più forte
     rinunce: list = field(default_factory=list)       # id delle scelte che l'utente non ha firmato (DEC100, LEG234)
     draft: object = None                              # draft.Draft annuale in corso o finito (DEC31)
     ex_in_campo: list = field(default_factory=list)   # DEC114: (casa, ospite, id, il club che ha lasciato, come, punti) degli
@@ -294,6 +299,7 @@ class Lega:
     inizio: dict = field(default_factory=dict)   # creazione: ordine del draft iniziale, tappa, turni; poi le scelte
     inventati: dict | None = None   # catalogo inventato della carriera (inventati.genera), None con quello vero
     riunioni: list = field(default_factory=list)   # tutte le riunioni di lega, dalla più vecchia (DEC93)
+    europa: list = field(default_factory=list)     # LEG301: chi gioca ancora in EuroLeague, solo con le squadre NBA
     rivali: rv.Memoria = field(default_factory=rv.Memoria)   # DEC114: rivalità, scontri diretti, arrivi e addii
     leva: dict | None = None   # giocatori inventati entrati a riserva finita: numero di leve, giocatori, info, nazioni
                                #  (inventati.genera_leva, LEG221); None finché basta la riserva di partenza
@@ -312,12 +318,15 @@ def crea(regole, dati, seme, utente=None):
     catalogo vero, la carriera usa quello inventato. Con regole.oggi il bacino sono i giocatori veri della stagione
     2026-27 con l'età e il valore di oggi, la riserva da cui nascono le classi del draft è inventata, i tecnici della
     lega moderna sono tutti sul mercato da subito (LEG166, DEC62) e quelli inventati stanno nella riserva, da cui ne
-    entrano 3 a stagione (LEG167, DEC63)."""
+    entrano 3 a stagione (LEG167, DEC63). Con regole.nba i club sono le 30 squadre NBA, già con tecnico, staff, rosa e
+    contratti: la creazione finisce qui, e utente è il numero del club (LEG299)."""
     veri = dati
     if regole.oggi:
-        if not veri.oggi.get("giocatori"):
-            raise ValueError("Mancano i giocatori della stagione 2026-27 (strumenti/stagione_2026.py)")
-        inventati = inv.genera_oggi(veri, seme)
+        if not veri.oggi.get("giocatori") or (regole.nba and not nba.dati_nba(veri)):
+            raise ValueError("Mancano i giocatori della stagione 2026-27 (strumenti/stagione_2026.py, nba_oggi.py)")
+        if regole.nba and regole.squadre != nba.SQUADRE:
+            raise ValueError(f"Le squadre NBA sono {nba.SQUADRE}")
+        inventati = inv.genera_oggi(veri, seme, regole.nba)
     else:
         inventati = inv.genera(veri, seme) if regole.inventati else None
     dati = inv.dati_carriera(veri, inventati)
@@ -329,11 +338,13 @@ def crea(regole, dati, seme, utente=None):
     for i in ids:
         giocatori[i].z_pubblico = rnd.gauss(0, 1)
     rnd.shuffle(list(range(c.SQUADRE_MASSIME)))   # qui si mescolavano i nomi: il caso del resto della lega resta lo stesso
-    nomi = nc.componi(random.Random(f"{seme}|nomi"), regole.squadre)   # LEG238
+    nomi = ([q["nome"] for q in nba.dati_nba(veri)["squadre"]] if regole.nba   # LEG299
+            else nc.componi(random.Random(f"{seme}|nomi"), regole.squadre))   # LEG238
     squadre = [club.Squadra(numero=k, nome=nomi[k - 1], direttore=dr.nuovo(rnd, regole.livello))
                for k in range(1, regole.squadre + 1)]
     if regole.oggi:
-        bacino, riserva = draft.bacino_oggi(giocatori, veri.oggi["giocatori"], rnd)
+        di_oggi = nba.giocatori_di_oggi(veri) if regole.nba else veri.oggi["giocatori"]
+        bacino, riserva = draft.bacino_oggi(giocatori, di_oggi, rnd)
         scelti = set(inventati["oggi"]["tecnici"])
         tecnici = (tc.iniziali([t for t in dati.tecnici if t["id"] in scelti], rnd, quota=1.0)
                    + tc.iniziali([t for t in dati.tecnici if t["id"] not in scelti], rnd, quota=0.0))
@@ -347,8 +358,8 @@ def crea(regole, dati, seme, utente=None):
     cs.inizia(squadre, regole.cassa)
     if utente is not None:
         if not 1 <= utente <= len(squadre):
-            raise ValueError(f"posizione nel draft: da 1 a {len(squadre)}")
-        u = ordine[utente - 1]
+            raise ValueError(f"{'club' if regole.nba else 'posizione nel draft'}: da 1 a {len(squadre)}")
+        u = (squadre if regole.nba else ordine)[utente - 1]
         u.utente, u.direttore = True, dr.utente()
         u.conoscenza.seme = f"{seme}|utente"     # DEC32: le stime dell'utente non usano il caso della lega
     vietati = {x["nome"] for d in (dati, veri) for x in list(d.giocatori.values()) + list(d.tecnici)}
@@ -358,12 +369,21 @@ def crea(regole, dati, seme, utente=None):
                         medie_tre=medie_area([dati.giocatori[i] for i in ids], al.AREA_TRE),
                         media_tecnici=media_tecnici)
     turni = [s.numero for s in ordine[::-1]]
-    return Lega(regole=regole, seme=seme, rnd=rnd, contesto=contesto, dati=dati, squadre=squadre,
+    lega = Lega(regole=regole, seme=seme, rnd=rnd, contesto=contesto, dati=dati, squadre=squadre,
                 per_numero={s.numero: s for s in squadre}, giocatori=giocatori, liberi=[], riserva=riserva,
                 tecnici=tecnici, staff=mercato,
                 inizio={"ordine": [s.numero for s in ordine], "passo": 0, "bacino": bacino,
                         "turni_tecnici": list(turni), "turni_staff": list(turni), "draft": None},
                 inventati=inventati)
+    if regole.nba:
+        nba.comincia(lega, veri, bacino)
+        applica_regole(lega)
+    return lega
+
+
+def regole_nba(**altre):
+    """LEG299: le regole di una carriera con le squadre NBA: 30 club, due conference, 16 ai playoff con il play-in."""
+    return Regole(squadre=nba.SQUADRE, oggi=True, nba=True, conference=True, playoff=16, play_in=True, **altre)
 
 
 def rifornisci(lega):
@@ -560,7 +580,7 @@ def controlla(lega):
             problemi.append(f"{s.nome}: debiti troppo alti ({s.cassa:.1f})")
         if any(x.contratto is None for x in cs.persone(s)):
             problemi.append(f"{s.nome}: tecnico o staff senza contratto")
-    for nome, elenco in (("svincolati", lega.liberi), ("riserva", lega.riserva)):
+    for nome, elenco in (("svincolati", lega.liberi), ("riserva", lega.riserva), ("chi è in Europa", lega.europa)):
         for g in elenco:
             if g.id in visti:
                 problemi.append(f"{g.id} in rosa e tra {nome}")
@@ -570,8 +590,9 @@ def controlla(lega):
                 problemi.append(f"{g.id} tra {nome} con una squadra")
             if g.contratto is not None:
                 problemi.append(f"{g.id} tra {nome} con un contratto")
-    if len({g.id for g in lega.liberi} | {g.id for g in lega.riserva}) != len(lega.liberi) + len(lega.riserva):
-        problemi.append("giocatori ripetuti tra svincolati e riserva")
+    fuori = [g.id for g in lega.liberi + lega.riserva + lega.europa]
+    if len(set(fuori)) != len(fuori):
+        problemi.append("giocatori ripetuti tra svincolati, riserva ed Europa")
     occupati = [p for p in lega.staff.persone if p.stato == sf.SQUADRA]
     if len(occupati) != sum(len(s.staff) for s in lega.squadre):
         problemi.append("staff occupato fuori dai club")

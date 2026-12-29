@@ -44,6 +44,7 @@ import graduatorie as gd
 import intesa as it
 import lega as lg
 import mercato as mc
+import nba
 import nomi
 import nomi_club as nc
 import partita as pt
@@ -2517,7 +2518,8 @@ def inizio(lega):
         lega.contesto.riforme = {}
         lg.applica_regole(lega)
     fissa_conference(lega)
-    matricole = {x[3] for x in lega.stagione.scelte} if lega.stagione is not None else set()
+    matricole = ({x[3] for x in lega.stagione.scelte} if lega.stagione is not None
+                 else set(lega.inizio.get("matricole", ())))   # LEG299: gli ultimi scelti nella NBA
     prima = sts.valutazioni(lega.stagione.statistiche.get(REGULAR)) if lega.stagione is not None else {}
     if lega.stagione is not None:
         for g in [g for s in lega.squadre for g in s.tutti] + lega.liberi:
@@ -2526,7 +2528,7 @@ def inizio(lega):
     for s in lega.squadre:
         s.rapporto += pd.ESTATE * (pd.RAPPORTO_INIZIO - s.rapporto)   # LEG196
         cs.paga(s)
-        dovuta = ct.tassa(lega.regole.tetto, lega.contesto.tetto, s.monte())
+        dovuta = 0.0 if nba.esente(lega.regole, st.numero) else ct.tassa(lega.regole.tetto, lega.contesto.tetto, s.monte())
         mancano = cs.paga_tassa(s, dovuta)
         if dovuta > 0:
             st.tasse[s.numero] = (dovuta, mancano)
@@ -3297,6 +3299,7 @@ def contratti(lega):
         if lega.giocatori[gid].squadra == lega.utente.numero:
             lega.giocatori[gid].rinnovo_stagione = st.numero
     mc.rinnovi_anticipati(lega.squadre, modo, cx.tetto, cx.riferimento, lega.rnd, st.conteggi, q)
+    st.dall_europa = [g.id for g in nba.estate_europa(lega)]   # LEG301
     allinea_intesa(lega, estate=True)
 
 

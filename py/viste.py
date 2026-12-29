@@ -39,6 +39,7 @@ import intesa as it
 import inventati as inv
 import maglie as mg
 import mercato as mc
+import nba
 import partita as pt
 import presidente as pd
 import provini as pv
@@ -3547,11 +3548,13 @@ def contratti(car):
     for j in range(max([g.contratto.anni for g in u.rosa if g.contratto] + [1])):
         stagioni.append(round(sum(g.contratto.fra(j) for g in u.rosa if g.contratto and g.contratto.anni > j), 2))
     par = L.regole.cassa
+    estate = L.contesto.passo > sg.NOMI_PASSI.index("playoff")   # la tassa è quella della prossima stagione
     persone = [{"chi": "tecnico", "nome": u.tecnico.nome, "contratto": contratto(u.tecnico)}] if u.tecnico else []
     persone += [{"chi": r, "nome": p.nome, "contratto": contratto(p)} for r, p in u.staff.items()]
     return {"giocatori": righe, "monte": round(u.monte(), 2), "morto": round(u.morto, 2), "stagioni": stagioni,
             "tetto": tetto(L), "soglia_tassa": soglia(L),
-            "tassa": round(ct.tassa(L.regole.tetto, L.contesto.tetto, u.monte()), 2),
+            "tassa": (0.0 if nba.esente(L.regole, L.contesto.stagione + estate)
+                      else round(ct.tassa(L.regole.tetto, L.contesto.tetto, u.monte()), 2)),
             "tecnico_e_staff": persone,
             "cassa": {"cassa": round(u.cassa, 2), "disponibile": round(cs.disponibile(u), 2),
                       "massimo": round(par.massimo, 2),
@@ -3670,7 +3673,7 @@ def stipendi(car, club=None):
             "giocatori": sum(1 for r in righe if r["celle"][j] and r["celle"][j]["k"] == "c"),
             "opzioni": round(sum(r["celle"][j]["s"] for r in righe if r["celle"][j] and r["celle"][j]["k"] == "o"), 2),
             "spazio": None if math.isinf(valore_tetto) else round(valore_tetto - monte, 2),
-            "tassa": round(ct.tassa(modo, valore_tetto, monte), 2),
+            "tassa": 0.0 if nba.esente(L.regole, prima + j) else round(ct.tassa(modo, valore_tetto, monte), 2),
             "cassa": round(sum(r["celle"][j]["s"] for r in persone if r["celle"][j] and r["celle"][j]["k"] == "c"),
                            2)})
     return {"club": car.club(s), "utente": s is car.u, "stagioni": [prima + j for j in range(colonne)],

@@ -207,14 +207,16 @@ def firma(g, s, contratto):
     g.contratto, g.ex_squadra, g.pareggio = contratto, None, None
 
 
-def contratti_iniziali(squadre, modo, rif, rnd):
+def contratti_iniziali(squadre, modo, rif, rnd, in_corso=None):
     """LEG083: dopo il draft iniziale stipendio di mercato e durata casuale da 1 a 4 stagioni (al minimo fino a 2,
     LEG181). Metà dei contratti lunghi sale o scende ogni stagione, secondo l'età (LEG236): la prima è comunque al
     prezzo di mercato; alcuni hanno l'ultima stagione a scelta (LEG283). Restituisce il tetto: dipende dagli stipendi e
-    il massimo (LEG180) dipende dal tetto, quindi si ricalcolano a turno finché il tetto non si muove più."""
-    valore_tetto = math.inf
+    il massimo (LEG180) dipende dal tetto, quindi si ricalcolano a turno finché il tetto non si muove più. in_corso: id →
+    il contratto di chi ne ha già uno (LEG300)."""
+    valore_tetto, in_corso = math.inf, in_corso or {}
     for _ in range(TURNI_TETTO):
-        monti = [sum(richiesta(g, rif, valore_tetto) for g in s.rosa) for s in squadre]
+        monti = [sum(in_corso[g.id].stipendio if g.id in in_corso else richiesta(g, rif, valore_tetto) for g in s.rosa)
+                 for s in squadre]
         nuovo = ct.tetto(modo, statistics.fmean(monti))
         fermo = nuovo == valore_tetto or abs(nuovo - valore_tetto) < 0.001
         valore_tetto = nuovo
@@ -222,6 +224,9 @@ def contratti_iniziali(squadre, modo, rif, rnd):
             break
     for s in squadre:
         for g in s.rosa:
+            if g.id in in_corso:
+                g.contratto = in_corso[g.id]
+                continue
             stipendio = richiesta(g, rif, valore_tetto)
             anni = ct.durata_firmata(rnd.randint(*ct.DURATA_INIZIALE), stipendio, stipendio)
             g.contratto = ct.nuovo(stipendio, anni, variazione_iniziale(g, stipendio, anni), ultima_computer(

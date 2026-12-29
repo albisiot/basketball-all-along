@@ -47,6 +47,7 @@ import inventati as inv
 import lega as lg
 import maglie as mg
 import mercato as mc
+import nba
 import nomi_club as nc
 import presidente as pd
 import regolamento as rg
@@ -132,6 +133,14 @@ def leggi_cifra(x):
     return None if x in (None, "") else round(vs.numero_scritto(x, "Stipendio non valido"), 2)
 
 
+def incontri(gironi):
+    """DEC60: quante volte si incontrano due club, dalla pagina."""
+    try:
+        return int(gironi or 2)
+    except (TypeError, ValueError):
+        raise ValueError("Numero di incontri non valido") from None
+
+
 def sigla(nome):
     """Prime 3 lettere dell'ultima parola del nome, in maiuscolo."""
     parole = nome.split()
@@ -199,6 +208,7 @@ class Carriera:
         self.hall = []                    # LEG154: (id, stagione dell'ingresso, punteggio) nella Hall of Fame
         self.valutati = set()             # id dei ritirati già valutati per la Hall of Fame
         self.maglie = {}                  # LEG155: club → [(id, stagione)] delle maglie ritirate
+        self.sigle = {}                   # LEG299: club → la sigla vera delle squadre NBA (gli altri: sigla())
         self.presentato = None            # il club di cui si è già presentato il presidente (DEC84)
         self.valori = {}                  # DEC44: id → [(stagione, valore × 10)] a fine regular season e playoff
 
@@ -207,7 +217,7 @@ class Carriera:
     @classmethod
     def nuova(cls, dati, nome="", colori=None, squadre=c.SQUADRE_BASE, livello="Normale", posizione=None,
               esonero=True, tetto=ct.NBA, lotteria=draft.MODERNA, inventati=False, seme=None, motore=True,
-              nomi=None, playoff=0, play_in=True, gironi=2, oggi=False):
+              nomi=None, playoff=0, play_in=True, gironi=2, oggi=False, nba=""):
         """Carriera nuova (sezione 6, «Il percorso del giocatore»): posizione nel draft iniziale da 1 a N, o None per
         il sorteggio; inventati vero per giocatori e tecnici inventati (DEC37); oggi vero per i giocatori veri della
         stagione 2026-27, con i giovani del draft inventati e i tecnici della lega moderna (DEC62); nomi, i nomi degli altri club
@@ -215,9 +225,13 @@ class Carriera:
         16; 0 = secondo il numero di squadre) e play_in, se gli ultimi due posti si giocano nel play-in (DEC51);
         lotteria, il formato della lotteria del draft (moderna, 2027 per la 3-2-1, 1994, 1985 o nessuna; vero e falso
         valgono moderna e nessuna, DEC56, DEC61); gironi, quante volte si incontrano due club in regular season (2, 3 con il terzo in campo
-        neutro o 4, DEC60); motore falso solo per le prove (risultati estratti dalla forza)."""
+        neutro o 4, DEC60); motore falso solo per le prove (risultati estratti dalla forza); nba, la sigla della squadra
+        NBA dell'utente nella carriera «NBA di oggi»: nomi, colori, squadre e playoff sono quelli della NBA (DEC140)."""
         if dati is None:
             raise ValueError("Dati del gioco non caricati")
+        if nba:
+            return cls.nuova_nba(dati, nba, seme, livello=livello, motore=bool(motore), tetto=tetto, lotteria=lotteria,
+                                 esonero=bool(esonero), gironi=incontri(gironi))
         nome = (nome or "").strip()
         if len(nome) > NOME_MASSIMO:
             raise ValueError(f"Il nome del club ha al massimo {NOME_MASSIMO} caratteri")
@@ -233,10 +247,7 @@ class Carriera:
             playoff = int(playoff or 0)
         except (TypeError, ValueError):
             raise ValueError("Numero di squadre ai playoff non valido") from None
-        try:
-            gironi = int(gironi or 2)
-        except (TypeError, ValueError):
-            raise ValueError("Numero di incontri non valido") from None
+        gironi = incontri(gironi)
         regole = lg.Regole(squadre=squadre, lotteria=lotteria, livello=livello, motore=bool(motore),
                            tetto=tetto, esonero=bool(esonero), inventati=bool(inventati), playoff=playoff,
                            play_in=bool(play_in), gironi=gironi, oggi=bool(oggi))
@@ -262,6 +273,32 @@ class Carriera:
                          f"{', giocatori della stagione 2026-27' if regole.oggi else ''}. Scegli per "
                          f"{posizione}° nel draft iniziale.", "utente")
         lg.tecnici_iniziali(lega, fino_all_utente=True)
+        return carriera
+
+    @classmethod
+    def nuova_nba(cls, dati, sigla_utente, seme, **scelte):
+        """LEG299, DEC140: la carriera «NBA di oggi» comincia dalla pre-stagione della squadra scelta."""
+        squadre = nba.dati_nba(dati).get("squadre")
+        if not squadre:
+            raise ValueError("Mancano le squadre NBA (strumenti/nba_oggi.py)")
+        numero = nba.numero(dati, sigla_utente)
+        seme = random.SystemRandom().randrange(2 ** 31) if seme is None else int(seme)
+        lega = lg.crea(lg.regole_nba(**scelte), dati, seme, utente=numero)
+        carriera = cls(lega, numero, {k: list(q["colori"]) for k, q in enumerate(squadre, start=1)})
+        carriera.sigle = {k: q["sigla"] for k, q in enumerate(squadre, start=1)}
+        u = lega.utente
+        carriera.notizia(f"Comincia la stagione NBA {dati.oggi['stagione']}: guidi {u.nome}, con {u.tecnico.nome} in "
+                         f"panchina e {len(u.rosa)} giocatori. Tetto {lega.regole.tetto}, difficoltà "
+                         f"{lega.regole.livello}.", "utente")
+        nomi = [f"{p.nome} ({sf.NOMI_RUOLI[r].lower()})" for r, p in u.staff.items()]
+        carriera.notizia("Staff: " + (", ".join(nomi) if nomi else "nessuno") + ".", "utente")
+        tassa = ct.tassa(lega.regole.tetto, lega.contesto.tetto, u.monte())
+        if tassa > 0:
+            carriera.notizia(f"Gli stipendi superano la soglia della tassa di lusso. In questa stagione non si paga, dalla "
+                             f"prossima sì: con gli stipendi di oggi sarebbero {ct.in_crediti(tassa)}.", "utente")
+        carriera.inizia()
+        carriera.notizie_rivali({})
+        mg.sistema(lega, carriera.maglie)
         return carriera
 
     # ------------------------------------------------------------ utilità
@@ -1597,6 +1634,11 @@ class Carriera:
                 self.notizia(f"{g.nome} {come}" + (" (con l'accordo il nuovo stipendio non entra nelle regole del "
                                                    "tetto)" if g.id in accordi else "")
                              + ("; " if decide == ct.SQUADRA else ": ") + "puoi fargli un'offerta sul mercato.", "utente")
+        arrivati = [L.giocatori[i] for i in L.stagione.dall_europa]
+        if arrivati:   # LEG301
+            self.notizia("Dall'Europa: " + ", ".join(f"{g.nome} ({g.posizione}, {g.eta} anni)" for g in arrivati)
+                         + (" è svincolato e cerca" if len(arrivati) == 1 else " sono svincolati e cercano")
+                         + " un club.", "mercato")
         e = sg.apri_espansione(L)
         if e is not None:
             self.colori.update({s.numero: list(nc.COLORI[nc.soprannome(s.nome)]) for s in e.nuove})
@@ -2047,7 +2089,8 @@ class Carriera:
         return d
 
     def club(self, s):
-        return {"numero": s.numero, "nome": s.nome, "colori": self.colori[s.numero], "sigla": sigla(s.nome)}
+        return {"numero": s.numero, "nome": s.nome, "colori": self.colori[s.numero],
+                "sigla": self.sigle.get(s.numero) or sigla(s.nome)}
 
     def stato_conti(self):
         """DEC107: per l'Ufficio: la cassa attesa alla chiusura, se i conti sono in rosso e se il mercato è bloccato."""
@@ -2494,6 +2537,9 @@ class Carriera:
         self.lega.__dict__.setdefault("inventati", None)
         self.lega.regole.__dict__.setdefault("inventati", False)
         self.lega.regole.__dict__.setdefault("oggi", False)     # salvataggi di prima di DEC62
+        self.lega.regole.__dict__.setdefault("nba", False)      # salvataggi di prima di DEC140
+        self.lega.__dict__.setdefault("europa", [])
+        self.__dict__.setdefault("sigle", {})
         # salvataggi di prima dei formati della lotteria (DEC56): vero vale moderna, falso nessuna
         self.lega.regole.__dict__["lotteria"] = draft.modo_lotteria(self.lega.regole.lotteria)
         self.lega.__dict__.setdefault("leva", None)             # salvataggi di prima di DEC95
@@ -2542,6 +2588,7 @@ class Carriera:
             st.__dict__.setdefault("summer", None)
             st.__dict__.setdefault("provini", None)   # DEC113: chi è già al draft lo finisce senza provini
             st.__dict__.setdefault("rinunce", [])
+            st.__dict__.setdefault("dall_europa", [])   # DEC140
         if "rivali" not in self.lega.__dict__:   # DEC114: da quanto è nel suo club lo dicono le stagioni di fila
             self.lega.rivali = m = rv.Memoria()
             if st is not None:
@@ -2691,6 +2738,7 @@ def opzioni():
             "lotterie": dict(draft.NOMI_LOTTERIE), "gironi": list(cal.GIRONI),
             "predefiniti": predefiniti, "fasi": dict(FASI), "posizioni": list(c.POSIZIONI),
             "oggi": bool(dati is not None and dati.oggi.get("giocatori")),
+            "nba": nba.presenta(dati) if dati is not None else [],
             "ruoli": {p: c.RUOLO[p] for p in c.POSIZIONI}, "nomi": dati.nomi if dati is not None else {},
             "rosa": {"minimi": dict(c.MINIMI), "massimi": dict(c.MASSIMI), "minima": c.ROSA_MINIMA,
                      "massima": c.ROSA_MASSIMA},

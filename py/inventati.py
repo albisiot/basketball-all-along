@@ -69,17 +69,17 @@ def moderne(nazioni):
     return tuple(dict.fromkeys(oggi or [STORICHE[n] for n in nazioni]))
 
 
-def genera(dati, seme, con_tecnici=True):
+def genera(dati, seme, con_tecnici=True, altri=()):
     """Il catalogo inventato di una carriera (tipi di base, come il pacchetto): giocatori, informazioni, nazioni,
     tecnici e informazioni dei tecnici. dati: il catalogo vero (lega.Dati). Con con_tecnici falso solo i giocatori
-    (gli stessi, a parità di seme)."""
+    (gli stessi, a parità di seme). altri: altri nomi veri che nessun inventato può avere."""
     valori = random.Random(f"{seme}|inventati")
     fisico = random.Random(f"{seme}|inventati|fisico")
     per_nomi = random.Random(f"{seme}|inventati|nomi")
     giocatori, info, nazioni = _giocatori(dati, valori, fisico)
     tecnici, info_tecnici = _tecnici(dati, valori) if con_tecnici else ([], {})
     vietati = ({nomi.normalizza(x["nome"]) for x in dati.giocatori.values()}
-               | {nomi.normalizza(t["nome"]) for t in dati.tecnici})
+               | {nomi.normalizza(t["nome"]) for t in dati.tecnici} | {nomi.normalizza(x) for x in altri})
     usati = set()
     _battezza(giocatori, nazioni, per_nomi, vietati, usati)
     for t in tecnici:
@@ -120,16 +120,22 @@ def _posti_leva(schede, quanti, quote, rnd):
     return [fila[min(len(fila) - 1, bisect.bisect_right(somme, partenza + k * passo))] for k in range(quanti)]
 
 
-def genera_oggi(dati, seme):
+def genera_oggi(dati, seme, nba=False):
     """LEG166, DEC62: il catalogo di una carriera della stagione 2026-27: i giocatori inventati (la riserva da cui
     nascono le classi del draft), i tecnici inventati (la riserva dei tecnici, LEG167, DEC63) e, alla voce «oggi», gli
     id dei giocatori veri della stagione e dei tecnici della lega moderna, presi da dati.oggi al momento della
-    creazione e salvati con la carriera. I giocatori inventati sono gli stessi che senza i tecnici."""
-    inventati = genera(dati, seme)
-    tecnici = {t["id"] for t in dati.tecnici}
+    creazione e salvati con la carriera. I giocatori inventati sono gli stessi che senza i tecnici. Con nba (LEG299)
+    anche le schede dei tecnici NBA che non sono nel catalogo, le posizioni e le maglie di oggi."""
+    squadre = dati.oggi["nba"] if nba else {"tecnici": [], "aggiunti": {}}
+    inventati = genera(dati, seme, altri=[t["nome"] for t in squadre["tecnici"]])
+    tecnici, nuovi = {t["id"] for t in dati.tecnici}, [t["id"] for t in squadre["tecnici"]]
     inventati["oggi"] = {"stagione": dati.oggi.get("stagione", ""),
-                         "giocatori": sorted(i for i in dati.oggi["giocatori"] if i in dati.giocatori),
-                         "tecnici": [t for t in dati.oggi.get("tecnici", []) if t in tecnici]}
+                         "giocatori": sorted(i for i in {*dati.oggi["giocatori"], *squadre["aggiunti"]}
+                                             if i in dati.giocatori),
+                         "tecnici": [t for t in dati.oggi.get("tecnici", []) if t in tecnici] + nuovi}
+    if nba:
+        inventati["tecnici"] += squadre["tecnici"]
+        inventati["oggi"].update(posizioni=squadre["posizioni"], maglie=squadre["maglie"])
     return inventati
 
 
@@ -151,17 +157,23 @@ def catalogo_carriera(dati, inventati):
     nazioni e informazioni (niente compagni di squadra veri); il catalogo vero resta in «veri» per «Simile a»
     (LEG099). Nelle carriere della stagione 2026-27 (LEG166) i giocatori veri della stagione più gli inventati, i
     tecnici della lega moderna più gli inventati della riserva (LEG167; nessuno nelle carriere create prima), i
-    compagni di squadra veri."""
+    compagni di squadra veri; con le squadre NBA (LEG299) anche le posizioni di oggi, e la maglia di oggi prima delle
+    altre."""
     if not inventati:
         return dati
     if "oggi" in inventati:
         veri = [i for i in inventati["oggi"]["giocatori"] if i in dati.giocatori]
-        scelti = set(inventati["oggi"]["tecnici"])
-        return replace(dati, giocatori={**{i: dati.giocatori[i] for i in veri}, **inventati["giocatori"]},
+        scelti, maglie = set(inventati["oggi"]["tecnici"]), inventati["oggi"].get("maglie", {})
+        schede = {i: dati.giocatori[i] for i in veri}
+        for i, (posizione, secondarie) in inventati["oggi"].get("posizioni", {}).items():
+            schede[i] = {**schede[i], "posizione": posizione, "secondarie": secondarie}
+        return replace(dati, giocatori={**schede, **inventati["giocatori"]},
                        tecnici=[t for t in dati.tecnici if t["id"] in scelti] + list(inventati.get("tecnici", ())),
                        info_tecnici={**dati.info_tecnici, **inventati.get("info_tecnici", {})},
                        info={**{i: dati.info[i] for i in veri if i in dati.info}, **inventati["info"]},
                        nazioni={**{i: dati.nazioni[i] for i in veri if i in dati.nazioni}, **inventati["nazioni"]},
+                       maglie={**dati.maglie, **{i: [n, *(x for x in dati.maglie.get(i, ()) if x != n)]
+                                                 for i, n in maglie.items()}},
                        veri=dati)
     return replace(dati, giocatori=inventati["giocatori"], tecnici=inventati["tecnici"], info=inventati["info"],
                    info_tecnici=inventati["info_tecnici"], nazioni=inventati["nazioni"], compagni=frozenset(),

@@ -47,6 +47,9 @@ COORDINATE = {
     "Tucson": (32.2, -110.9), "Tulsa": (36.2, -96.0), "Vancouver": (49.3, -123.1), "Washington": (38.9, -77.0),
     "Wichita": (37.7, -97.3), "Winnipeg": (49.9, -97.1),
 }
+# LEG299: squadre che non hanno il nome della loro città: come comincia il nome → dove giocano
+ALTRI_LUOGHI = {"Golden State": "San Francisco", "Indiana": "Indianapolis", "LA": "Los Angeles", "Minnesota": "Minneapolis",
+                "Utah": "Salt Lake"}
 # soprannome → i due colori dello stemma. Nessuno è di una squadra NBA di oggi e le prime tre lettere sono tutte diverse:
 # sono la sigla del club
 COLORI = {
@@ -100,9 +103,11 @@ def soprannome(nome):
 
 
 def citta(nome):
-    """La città con cui comincia un nome, o None se non è una di quelle del gioco."""
+    """La città con cui comincia un nome, o dove gioca chi ha il nome di uno stato (LEG299); None se non è una di quelle
+    del gioco."""
     x = nome.casefold()
-    return next((k for k in CITTA if x == k.casefold() or x.startswith(k.casefold() + " ")), None)
+    return next((k for k in CITTA if x == k.casefold() or x.startswith(k.casefold() + " ")),
+                next((v for k, v in ALTRI_LUOGHI.items() if nome.startswith(k + " ")), None))
 
 
 def longitudine(nome):
@@ -132,13 +137,13 @@ def somiglia(nome, altri):
 
 def componi(rnd, quanti, usati=()):
     """Nomi nuovi a caso, con città e soprannomi che nei nomi già usati non ci sono."""
-    presi = [x.casefold() for x in usati]
-    citta = [x for x in CITTA if not any(n == x.casefold() or n.startswith(x.casefold() + " ") for n in presi)]
+    prese = {citta(x) for x in usati}
+    libere = [x for x in CITTA if x not in prese]
     liberi = [x for x in SOPRANNOMI if x not in {soprannome(n) for n in usati}]
-    rnd.shuffle(citta)
+    rnd.shuffle(libere)
     rnd.shuffle(liberi)
     esito = []
-    for x in citta[:quanti]:
+    for x in libere[:quanti]:
         s = next(s for s in liberi if x not in VERE.get(s, ()))
         liberi.remove(s)
         esito.append(f"{x} {s}")

@@ -887,10 +887,11 @@ const TESTI_TETTO = {
   Largo: "Tetto rigido, all'inizio ben sopra il monte medio della lega; poi sale ogni estate. Nelle riunioni la lega può votare un'eccezione per gli svincolati e una tassa di lusso.",
   Nessuno: "Senza limite agli stipendi: conta di più la forza del club.",
 };
-// DEC37, DEC62: da dove vengono giocatori e tecnici
+// DEC37, DEC62, DEC140: da dove vengono giocatori e tecnici
 const TESTI_GIOCATORI = {
   veri: "I giocatori di tutte le epoche, dall'NBA all'Europa, con un'età a caso: i draft degli anni dopo pescano tra quelli rimasti fuori e, quando finiscono, tra giovani inventati.",
   oggi: "Chi gioca in NBA e in EuroLeague nella stagione 2026-27, con l'età vera e il valore di oggi, e i tecnici di oggi. I giovani dei draft degli anni dopo sono inventati.",
+  nba: "Le 30 squadre NBA della stagione 2026-27, con le loro rose e i loro allenatori, divise tra Est e Ovest. Niente draft iniziale: ne scegli una e parti dalla pre-stagione. Gli stipendi li calcola il gioco; i giovani dei prossimi draft sono inventati.",
   inventati: "Gli inventati hanno le stesse fasce e gli stessi ruoli del catalogo vero, ma nessuno è un giocatore o un tecnico esistito.",
 };
 // DEC56, DEC61: i formati della lotteria del draft
@@ -958,12 +959,56 @@ async function mescolaNomi() {
 }
 const nomeScelto = (x) => x.value.trim() || (nomiCaso.length ? x.placeholder : "");
 
+// DEC140: nella carriera «NBA di oggi» si sceglie una delle 30 squadre; nomi, colori, conference e playoff sono quelli della NBA
+const LOTTERIA_NBA = "2027";   // il primo draft di questa carriera è quello del 2027
+const conNba = () => $("#n-inventati").value === "nba";
+const squadraNba = () => opzioni.nba.find((q) => q.sigla === $("#n-squadra").value);
+const quanteSquadre = () => (conNba() ? opzioni.nba.length : Number($("#n-squadre").value));
+function opzioniNba() {
+  return ["Est", "Ovest"].map((c) => `<optgroup label="${c}">${opzioni.nba.filter((q) => q.conference === c)
+    .map((q) => `<option value="${esc(q.sigla)}">${esc(q.nome)}</option>`).join("")}</optgroup>`).join("");
+}
+function schedaNba(q) {
+  return `<div class="voce">${stemma(q.colori, q.sigla)}<div class="corpo"><div class="nome">${esc(q.nome)}</div>
+    <div class="dett">Allenatore: ${esc(q.tecnico)}</div><div class="dett">I migliori: ${q.migliori.map(esc).join(", ")}</div>
+    <div class="dett tenue">Forza della rosa: ${q.posto}ª su ${opzioni.nba.length}</div></div></div>`;
+}
+function mostraSquadraNba() {
+  const q = squadraNba();
+  $("#n-squadra-scheda").innerHTML = schedaNba(q);
+  applicaTema(q.colori);
+}
+// Cambia il tipo di carriera: restano solo le scelte che servono
+function cambiaTipo() {
+  const nba = conNba(), lotteria = $("#n-lotteria");
+  $("#n-inventati-testo").textContent = TESTI_GIOCATORI[$("#n-inventati").value] || "";
+  $("#n-lega").hidden = nba;
+  $("#n-nba").hidden = !nba;
+  if (nba) mostraSquadraNba();
+  else applicaTema(null);
+  const [da, a] = nba ? [opzioni.predefiniti.lotteria, LOTTERIA_NBA] : [LOTTERIA_NBA, opzioni.predefiniti.lotteria];
+  if (lotteria.value === da) {
+    lotteria.value = a;
+    $("#n-lotteria-testo").textContent = TESTI_LOTTERIA[a];
+  }
+  $("#n-gironi-testo").textContent = testoGironi(quanteSquadre(), Number($("#n-gironi").value));
+}
+
 function moduloNuova() {
   const o = opzioni, p = o.predefiniti;
   const livelli = Object.entries(o.livelli).map(([nome, comp]) =>
     `<option value="${esc(nome)}" ${nome === p.livello ? "selected" : ""}>${esc(nome)} · direttori del computer con competenza ${comp}</option>`).join("");
   return `<div class="carta"><h2>Nuova carriera</h2>
     <p class="piccolo">Prima volta? <button class="link" data-azione="per-iniziare">Usa le scelte consigliate</button> <span class="tenue">(${PER_INIZIARE.squadre} squadre, difficoltà ${PER_INIZIARE.livello}, tetto ${PER_INIZIARE.tetto}, senza esonero)</span></p>
+    <div class="campo"><label for="n-inventati">Giocatori e tecnici</label><select id="n-inventati">
+        <option value="veri" ${p.inventati || p.oggi ? "" : "selected"}>Veri: i grandi di tutte le epoche</option>
+        ${o.nba.length ? '<option value="nba">NBA di oggi: le 30 squadre</option>' : ""}
+        ${o.oggi ? `<option value="oggi" ${p.oggi ? "selected" : ""}>Veri di oggi: 2026-27 con il draft</option>` : ""}
+        <option value="inventati" ${p.inventati ? "selected" : ""}>Inventati: nomi e profili tutti nuovi</option></select>
+      <div id="n-inventati-testo" class="tenue piccolo aiuto">${esc(TESTI_GIOCATORI[p.oggi ? "oggi" : p.inventati ? "inventati" : "veri"])}</div></div>
+    ${o.nba.length ? `<div id="n-nba" hidden><div class="campo"><label for="n-squadra">La tua squadra</label>
+      <select id="n-squadra">${opzioniNba()}</select></div><div id="n-squadra-scheda"></div></div>` : ""}
+    <div id="n-lega">
     <div class="campo"><label for="n-nome">Nome del tuo club</label>
       <input id="n-nome" maxlength="${o.nome_massimo}" autocomplete="off" placeholder="${esc(nomiCaso[0] || "Vuoto: un nome a caso")}">
       <div class="tenue piccolo aiuto">Città e soprannome in grigio sono a caso: scrivi il tuo, oppure lasciali.</div>
@@ -986,17 +1031,12 @@ function moduloNuova() {
         <option value="no" ${p.play_in ? "" : "selected"}>No</option></select></div>
     </div>
     <div id="n-playoff-testo" class="tenue piccolo aiuto">${testoFormatoPlayoff(p.squadre, playoffScelti(p.squadre, p.play_in, p.playoff), p.play_in)}</div>
+    <details class="nomi-altri"><summary>Nomi degli altri club</summary>
+      <p class="tenue piccolo">Scrivi solo quelli che vuoi cambiare: gli altri restano quelli in grigio.</p>
+      <div id="n-nomi" class="campo nomi-griglia">${campiNomi(p.squadre)}</div></details></div>
     <div class="campo"><label for="n-gironi">Incontri in regular season</label><select id="n-gironi">${(o.gironi || [2])
       .map((k) => `<option value="${k}" ${k === (p.gironi || 2) ? "selected" : ""}>${esc(NOMI_GIRONI[k] || `${k} volte`)}</option>`).join("")}</select>
       <div id="n-gironi-testo" class="tenue piccolo aiuto">${testoGironi(p.squadre, p.gironi || 2)}</div></div>
-    <details class="nomi-altri"><summary>Nomi degli altri club</summary>
-      <p class="tenue piccolo">Scrivi solo quelli che vuoi cambiare: gli altri restano quelli in grigio.</p>
-      <div id="n-nomi" class="campo nomi-griglia">${campiNomi(p.squadre)}</div></details>
-    <div class="campo"><label for="n-inventati">Giocatori e tecnici</label><select id="n-inventati">
-        <option value="veri" ${p.inventati || p.oggi ? "" : "selected"}>Veri: i grandi di tutte le epoche</option>
-        ${o.oggi ? `<option value="oggi" ${p.oggi ? "selected" : ""}>Veri di oggi: la stagione 2026-27</option>` : ""}
-        <option value="inventati" ${p.inventati ? "selected" : ""}>Inventati: nomi e profili tutti nuovi</option></select>
-      <div id="n-inventati-testo" class="tenue piccolo aiuto">${esc(TESTI_GIOCATORI[p.oggi ? "oggi" : p.inventati ? "inventati" : "veri"])}</div></div>
     <div class="campo"><label for="n-livello">Difficoltà</label><select id="n-livello">${livelli}</select></div>
     <div class="campo"><label for="n-tetto">Tetto ingaggi</label><select id="n-tetto">${o.tetti.map((t) =>
       `<option ${t === p.tetto ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>
@@ -1059,14 +1099,18 @@ function vistaIniziale() {
 
 async function nuovaCarriera() {
   if (!(await lasciaNonSalvata())) return;
+  const comuni = { livello: $("#n-livello").value, tetto: $("#n-tetto").value, lotteria: $("#n-lotteria").value,
+    esonero: $("#n-esonero").checked, gironi: Number($("#n-gironi").value) };
+  if (conNba()) {
+    return apriCarriera(nuovaChiave(), "nuova", { ...comuni, nba: squadraNba().sigla },
+      "Preparo le 30 squadre NBA e invento i giovani dei prossimi draft…");
+  }
   const posizione = $("#n-posizione").value;
   const args = {
-    nome: nomeScelto($("#n-nome")), colori: [$("#n-c1").value, $("#n-c2").value], squadre: Number($("#n-squadre").value),
-    livello: $("#n-livello").value, posizione: posizione ? Number(posizione) : null, tetto: $("#n-tetto").value,
-    lotteria: $("#n-lotteria").value, esonero: $("#n-esonero").checked,
+    ...comuni, nome: nomeScelto($("#n-nome")), colori: [$("#n-c1").value, $("#n-c2").value], squadre: Number($("#n-squadre").value),
+    posizione: posizione ? Number(posizione) : null,
     inventati: $("#n-inventati").value === "inventati", oggi: $("#n-inventati").value === "oggi",
     playoff: Number($("#n-playoff").value), play_in: $("#n-playin").value === "si",
-    gironi: Number($("#n-gironi").value),
     nomi: [...document.querySelectorAll(".n-altro")].map(nomeScelto),
   };
   const attesa = args.inventati ? "Invento giocatori e tecnici, poi creo la lega…"
@@ -1379,9 +1423,10 @@ document.addEventListener("change", (ev) => {
     $("#n-nomi").innerHTML = campiNomi(Number(ev.target.value), [...document.querySelectorAll(".n-altro")].map((x) => x.value));
   }
   if (id === "n-squadre" || id === "n-playin" || id === "n-playoff") aggiornaPlayoff(id === "n-playoff");
-  if (id === "n-squadre" || id === "n-gironi") $("#n-gironi-testo").textContent = testoGironi(Number($("#n-squadre").value), Number($("#n-gironi").value));
+  if (id === "n-squadre" || id === "n-gironi") $("#n-gironi-testo").textContent = testoGironi(quanteSquadre(), Number($("#n-gironi").value));
+  if (id === "n-squadra") mostraSquadraNba();
   if (id === "n-tetto") $("#n-tetto-testo").textContent = TESTI_TETTO[ev.target.value] || "";
-  if (id === "n-inventati") $("#n-inventati-testo").textContent = TESTI_GIOCATORI[ev.target.value] || "";
+  if (id === "n-inventati") cambiaTipo();
   if (id === "n-lotteria") $("#n-lotteria-testo").textContent = TESTI_LOTTERIA[ev.target.value] || "";
   if (ev.target.dataset.ordine || ev.target.dataset.ordineStagione) return cambiaOrdine(ev.target);
   if (["offerta-anni", "offerta-variazione", "offerta-ultima"].includes(id)) aggiornaOfferta();
@@ -3388,7 +3433,10 @@ async function rispondiRichiesta(el) {
   const daFinestra = !!el.closest("#foglio");
   const s = await azione("rispondi", { risposta: el.dataset.risposta }, null);
   const r = s && s.risposta_richiesta;
-  if (!r) return;
+  if (!r) {
+    if (daFinestra && !richiestaNuova()) chiudiFoglio();   // non c'è più niente da decidere
+    return;
+  }
   const cambi = [["fiducia", r.fiducia], ["rapporto", r.rapporto]].filter(([, [a, b]]) => a !== b).map(([k, [a, b]]) => `${k} ${a} → ${b}`);
   const testo = [r.testo, ...cambi].join(" · ");
   if (!daFinestra) return avviso(testo, true);
@@ -3409,6 +3457,7 @@ function dopoSimulazione(s, args, calendario = false) {
 
 function riprendi() {
   const x = ripresa;
+  ripresa = null;   // un doppio tocco non fa partire due simulazioni
   chiudiFoglio();
   if (!x) return null;
   if (!x.calendario || !calDati) return simula(x.args);
@@ -6809,7 +6858,7 @@ const CAPITOLI = [
     "La proprietà ti dà un obiettivo di classifica. Se lo raggiungi la <b>fiducia</b> sale, se lo manchi scende: a zero, se hai lasciato accesa la regola, ti esonera.",
     "Quasi tutto può farlo qualcun altro: il tecnico decide minuti e schemi, lo staff propone i giovani, «Scegli per me» sceglie nel draft. Comincia così e prendi in mano una cosa alla volta."]],
   ["prima", "La prima stagione, passo per passo", () => [`<ol class="passi"><li><b>Tecnico e staff.</b> Scegli chi puoi pagare: conta di più il tecnico.</li>
-      <li><b>Draft iniziale.</b> Prima i più forti, poi i ruoli che mancano.</li>
+      <li><b>Draft iniziale.</b> Prima i più forti, poi i ruoli che mancano. Con «NBA di oggi» questi due passi sono già fatti.</li>
       <li><b>Pre-stagione.</b> Guarda l'obiettivo e comincia a giocare.</li>
       <li><b>Regular season.</b> Gioca una partita alla volta o fino a una data. Se perdi spesso guarda in Rosa quale ruolo è debole.</li>
       <li><b>Metà stagione.</b> Di solito è l'ultima occasione per uno scambio.</li>

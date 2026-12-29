@@ -1,9 +1,9 @@
 """Il salvataggio di una carriera in due parti (DEC118; SPECIFICA, sezione 6, «Salvataggio»).
 
 - Il fondo: quello che nella carriera non cambia, circa due terzi di tutto. Le schede di ogni giocatore (aree,
-  tendenze, capacità e quote del declino, che il motore non tocca mai), i giocatori della riserva per intero, che
-  restano fermi finché non entrano nella lega, e i cataloghi inventati. Si scrive una volta sola e si rifà solo quando
-  entra una leva (LEG221).
+  tendenze, capacità e quote del declino, che il motore non tocca mai), i giocatori della riserva per intero e chi gioca
+  ancora in Europa (LEG301), che restano fermi finché non entrano nella lega, e i cataloghi inventati. Si scrive una
+  volta sola e si rifà solo quando entra una leva (LEG221).
 - La parte viva: tutto il resto, che si scrive dopo ogni azione. Ha la sigla del suo fondo: senza quello non si apre.
 
 Il file di una carriera esportata le tiene insieme. I salvataggi di prima (versione 1) erano un pickle solo: si aprono
@@ -57,14 +57,19 @@ class Fondo:
     def __init__(self, byte, fermi, quanti, inventati, leva):
         self.byte = byte
         self.sigla = sigla(byte)
-        self.fermi = fermi            # id dei giocatori che stavano nella riserva
+        self.fermi = fermi            # id dei giocatori che stavano nella riserva o in Europa
         self.quanti = quanti          # giocatori della carriera
         self.inventati = inventati
         self.leva = leva
 
     def vale(self, lega):
         return (self.quanti == len(lega.giocatori) and self.inventati is lega.inventati and self.leva is lega.leva
-                and all(g.id in self.fermi for g in lega.riserva))
+                and all(g.id in self.fermi for g in fuori_lega(lega)))
+
+
+def fuori_lega(lega):
+    """Chi non è ancora nella lega e resta fermo: la riserva e chi gioca in Europa (LEG301)."""
+    return lega.riserva + lega.europa
 
 
 def sigla(byte):
@@ -87,7 +92,7 @@ def senza_pause():
 # ---------------------------------------------------------------- scrittura
 
 def contenuto_fondo(lega):
-    fermi = {g.id: g for g in lega.riserva}
+    fermi = {g.id: g for g in fuori_lega(lega)}
     return {"versione": VERSIONE, "ordine": list(lega.giocatori), "fermi": fermi,
             "schede": {i: tuple(getattr(g, k) for k in SCHEDA) for i, g in lega.giocatori.items() if i not in fermi},
             "inventati": lega.inventati, "leva": lega.leva}
@@ -114,7 +119,7 @@ def scrivi_viva(stato, fondo):
     """I byte della parte viva, non compressi. stato: Carriera.__getstate__(). Salute e disciplina di chi le ha come
     nuove (quasi tutti gli svincolati) non si scrivono: il modello è alla voce «serie»."""
     lega = stato["lega"]
-    in_riserva = {g.id for g in lega.riserva}
+    in_riserva = {g.id for g in fuori_lega(lega)}
     serie = {"salute": sl.Salute().__dict__, "disciplina": sl.Disciplina().__dict__}
 
     def riduci(g):
@@ -130,7 +135,7 @@ def scrivi_viva(stato, fondo):
 
     stato = {**stato, "lega": dataclasses.replace(
         lega, giocatori={i: g for i, g in lega.giocatori.items() if i not in in_riserva},
-        riserva=tuple(g.id for g in lega.riserva), inventati=None, leva=None)}
+        riserva=tuple(g.id for g in lega.riserva), europa=tuple(g.id for g in lega.europa), inventati=None, leva=None)}
     uscita = io.BytesIO()
     p = pickle.Pickler(uscita, protocol=5)
     p.dispatch_table = {**copyreg.dispatch_table, gm.Giocatore: riduci}
@@ -237,6 +242,7 @@ def leggi(viva, byte_fondo):
             g.disciplina = sl.Disciplina(dict(serie["disciplina"]["tecnici"]), serie["disciplina"]["squalifica"])
     lega.giocatori = {i: vivi[i] if i in vivi else fermi[i] for i in f["ordine"]}
     lega.riserva = [fermi[i] for i in lega.riserva]
+    lega.europa = [fermi[i] for i in lega.__dict__.get("europa", ())]   # vuoto nei salvataggi di prima di DEC140
     lega.inventati, lega.leva = f["inventati"], f["leva"]
     return stato, fondo
 
@@ -262,7 +268,7 @@ def cambiati(lega, fondo):
     """Gli id di chi non è più come nel fondo, schede e giocatori della riserva (e «cataloghi» per quelli inventati):
     alla riapertura tornerebbe com'era. Deve essere sempre vuoto (tests/test_salvataggio.py)."""
     f = pickle.loads(zlib.decompress(fondo.byte))
-    in_riserva = {g.id for g in lega.riserva}
+    in_riserva = {g.id for g in fuori_lega(lega)}
     esito = []
     for i, g in lega.giocatori.items():
         nel_fondo = f["fermi"].get(i)
