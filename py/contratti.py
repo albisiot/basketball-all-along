@@ -8,7 +8,7 @@ rose (DEC04: nel calcio le funzioni del tetto erano due e non sapevano delle ecc
 """
 import itertools
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import NamedTuple
 
 import regolamento as rg
@@ -76,6 +76,7 @@ QUOTA_MEDIO = 0.08            # LEG248: lo stipendio medio dell'eccezione, in qu
 SECONDA_SOGLIA = 1.30         # LEG249: in quota del tetto
 MALUS_TASSA = 2.0             # punti di fiducia della proprietà per ogni credito di tassa che la cassa non copre
 EPS = 1e-9
+MEZZO_CENTESIMO = 0.005      # gli stipendi si scrivono al centesimo
 
 
 class Patto(NamedTuple):
@@ -134,6 +135,7 @@ class Contratto:
     giovane: bool = False      # occupa un posto per i giovani, fuori dalla rosa (LEG253)
     ultima: str = ""           # LEG281: chi decide se si gioca l'ultima stagione; "" se è sicura o già decisa
     qualificante: bool = False   # è l'offerta qualificante: alla fine non è più un restricted (LEG284)
+    firmate: tuple = ()        # LEG302: gli stipendi delle stagioni del contratto di prima, se è un prolungamento
 
     @property
     def scaduto(self):
@@ -150,10 +152,18 @@ class Contratto:
         return bool(self.ultima) and self.anni == 2
 
     def fra(self, stagioni):
-        """LEG236: lo stipendio tra tante stagioni (0: quella di adesso)."""
-        if not self.variazione or not stagioni:
+        """LEG236, LEG302: lo stipendio tra tante stagioni (0: quella di adesso)."""
+        if not stagioni or not (self.variazione or self.firmate):
             return self.stipendio
-        return round(self.primo * (1 + self.variazione * (self.durata - self.anni + stagioni)), 2)
+        passate = self.durata - self.anni + stagioni
+        if passate < len(self.firmate):
+            return self.firmate[passate]
+        return round(self.primo * (1 + self.variazione * (passate - len(self.firmate))), 2)
+
+    @property
+    def in_coda(self):
+        """LEG302: quante delle stagioni che restano sono ancora del contratto di prima (0: quello nuovo è cominciato)."""
+        return max(0, len(self.firmate) - (self.durata - self.anni))
 
     def passa_stagione(self):
         if self.anni > 1:
@@ -166,6 +176,17 @@ def nuovo(stipendio, anni, variazione=0.0, ultima="", **altro):
     variazione = variazione if anni > 1 else 0.0
     return Contratto(stipendio=stipendio, durata=anni, anni=anni, variazione=variazione,
                      primo=stipendio if variazione else 0.0, ultima=ultima if anni > 1 else "", **altro)
+
+
+def scende(k, x):
+    """LEG302: il contratto x, se cominciasse adesso al posto di k, darebbe meno di k in una stagione già firmata?"""
+    return any(x.fra(j) < k.fra(j) - MEZZO_CENTESIMO for j in range(min(k.anni, x.anni)))
+
+
+def prolunga(k, x):
+    """LEG302: il contratto k con in coda le stagioni nuove di x: quelle già firmate restano come sono."""
+    return replace(x, stipendio=k.stipendio, primo=x.stipendio, durata=k.anni + x.durata, anni=k.anni + x.anni, bird=k.bird,
+                   firmate=tuple(k.fra(j) for j in range(k.anni)))
 
 
 def gradito(medio, ultima=""):

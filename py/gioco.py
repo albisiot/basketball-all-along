@@ -1692,20 +1692,20 @@ class Carriera:
                              "giornate alla fine della regular season")
 
     def rinnova_anticipato(self, id, anni=None, variazione=None, ultima=None, stipendio=None):
-        """LEG087, LEG298: stipendio è quello della prima stagione, e il giocatore risponde subito; None = quello che chiede.
-        Ogni no gli fa chiedere il 5% in più."""
+        """LEG087, LEG298: stipendio è quello della prima stagione del contratto nuovo, e il giocatore risponde subito; None =
+        quello che chiede, in media. Se è meno di oggi il contratto nuovo comincia quando finisce quello in corso
+        (LEG302). Ogni no gli fa chiedere il 5% in più."""
         self.in_fase(*FASI_ANTICIPATO)
         g, u = self.lega.giocatori[id], self.u
-        offerto, oggi = leggi_cifra(stipendio), g.contratto.stipendio
         nuovo = sg.rinnovo_anticipato(self.lega, u, id, anni=anni, variazione=leggi_variazione(variazione),
-                                      ultima=ultima or "", offerto=offerto)
+                                      ultima=ultima or "", offerto=leggi_cifra(stipendio))
         dopo = None
         if nuovo["accetta"]:
             self.notizia(f"{g.nome} rinnova in anticipo: {vs.testo_contratto(g.contratto)}.", "utente")
         else:
             u.rifiuti[id] = u.rifiuti.get(id, 0) + 1
             dopo = sg.chiede_anticipato(self.lega, u, g)   # None se ora vuole provare il mercato
-            dopo = dopo and mc.con_opzione(g, dopo, nuovo["ultima"], self.lega.contesto.tetto, oggi)
+            dopo = dopo and mc.con_opzione(g, dopo, nuovo["ultima"], self.lega.contesto.tetto)
         return vs.risposta_rinnovo(g, nuovo["accetta"], nuovo["stipendio"], nuovo["chiede"], nuovo["basta"], dopo)
 
     # ------------------------------------------------------------ scambi
@@ -2428,8 +2428,8 @@ class Carriera:
                 tipo, x = "rinnovo", nuovo   # lo stesso contratto con un altro stipendio è solo passato alla stagione dopo
             else:
                 continue
-            nuovi.append((stagione, fase, tipo, gid, da, a, round(x.stipendio, 2) if x is not None else None,
-                          x.anni if x is not None else None))
+            stipendio, anni = (vs.parte_nuova(x) if tipo == "rinnovo" else (x.stipendio, x.anni)) if x is not None else (None, None)
+            nuovi.append((stagione, fase, tipo, gid, da, a, None if stipendio is None else round(stipendio, 2), anni))
         d = vs.draft_in_corso(self)
         if d is not None:
             ordine = {x[3]: i for i, x in enumerate(d.fatte)}

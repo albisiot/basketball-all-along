@@ -164,11 +164,21 @@ def posto_n(articolo, n):
 
 
 def testo_contratto(k):
-    """Un contratto che comincia, a parole: stagioni, stipendio e quanto cambia ogni anno (LEG236)."""
-    testo = f"{ct.in_stagioni(k.anni)} a {ct.in_crediti(k.stipendio)}"
-    if k.variazione and k.anni > 1:
+    """Un contratto che comincia, a parole: stagioni, stipendio e quanto cambia ogni anno (LEG236). Se parte dopo quello in
+    corso, anche che cosa c'è prima (LEG302)."""
+    stipendio, anni = parte_nuova(k)
+    testo = f"{ct.in_stagioni(anni)} a {ct.in_crediti(stipendio)}"
+    if k.variazione and anni > 1:
         testo += f", poi {abs(k.variazione):.0%} in {'più' if k.variazione > 0 else 'meno'} ogni stagione"
-    return testo + TESTI_ULTIMA[k.ultima]
+    testo += TESTI_ULTIMA[k.ultima]
+    if n := k.in_coda:
+        testo += ", dopo " + ("quella già firmata" if n == 1 else f"le {n} già firmate")
+    return testo
+
+
+def parte_nuova(k):
+    """LEG302: (stipendio, stagioni) di quello che si è firmato: in un prolungamento non le stagioni del contratto di prima."""
+    return (k.primo, k.anni - k.in_coda) if k.in_coda else (k.stipendio, k.anni)
 
 
 TESTI_ULTIMA = {"": "", ct.GIOCATORE: ", l'ultima a scelta del giocatore", ct.SQUADRA: ", l'ultima a scelta del club"}   # LEG281
@@ -219,7 +229,9 @@ def breve(car, g, stat=None, s=None):
     k = g.contratto
     if k is not None and g.squadra is not None:   # chi si ritira può avere ancora un contratto: non vale più
         d.update(stipendio=round(k.stipendio, 2), anni=k.anni, esordiente=k.esordiente)
-        if k.variazione and k.anni > 1:   # LEG236: cambia ancora
+        if k.in_coda:                     # LEG302: quanto cambia quando comincia il contratto nuovo
+            d["variazione"] = round(k.primo / k.fra(k.in_coda - 1) - 1, 3)
+        elif k.variazione and k.anni > 1:   # LEG236: cambia ancora
             d["variazione"] = k.variazione
         if k.ultima:                      # LEG281: chi decide se si gioca l'ultima stagione
             d["ultima"] = k.ultima
@@ -848,8 +860,8 @@ def tuoi_scaduti(car):
 
 def nuovo_contratto(car, g, q=None):
     """Il rinnovo anticipato che si può proporre adesso, a quello che il giocatore chiede (LEG205); fuori_tetto: quella cifra
-    non entra nel tetto, ma una più bassa può entrarci (LEG298). Chi resta allo stipendio di oggi non chiede di più.
-    Solleva ValueError se non si può."""
+    non entra nel tetto, ma una più bassa può entrarci (LEG298). firmate: gli stipendi delle stagioni che ha già firmato, che
+    non scendono (LEG302). Solleva ValueError se non si può."""
     tetto, fuori = car.lega.contesto.tetto, False
     try:
         nuovo = sg.rinnovo_anticipato(car.lega, car.u, g.id, conferma=False, q=q)
@@ -858,14 +870,14 @@ def nuovo_contratto(car, g, q=None):
             raise
         fuori = True
         nuovo = sg.rinnovo_anticipato(car.lega, car.u, g.id, conferma=False, q=q, offerto=g.contratto.stipendio)
-    base, oggi = nuovo["base"], g.contratto.stipendio
-    di_piu = base > oggi + 0.005
+    base, k = nuovo["base"], g.contratto
     return {"stipendio": round(base, 2), "anni": nuovo["anni"], "minimo": nuovo["minimo"],
-            "stipendi": stipendi_ultima(base, max(ct.minimo(tetto), oggi), ct.massimo(g.eta, tetto)),
+            "stipendi": stipendi_ultima(base, ct.minimo(tetto), ct.massimo(g.eta, tetto)),
+            "firmate": [round(k.fra(j), 2) for j in range(k.anni)],
             "massimo": ct.durata_firmata(nuovo["pieno"], base, base, ct.minimo(tetto)), "pieno": nuovo["pieno"],
-            "variazione_massima": ct.VARIAZIONE_SUOI, "in_piu": in_piu(nuovo["volte"]) if di_piu else 0,
-            "motivi": frasi_motivi(nuovo["motivi"]) if di_piu else [], "fuori_tetto": fuori,
-            "stipendio_massimo": finito(max(ct.massimo(g.eta, tetto), oggi)), "rifiuti": car.u.rifiuti.get(g.id, 0)}
+            "variazione_massima": ct.VARIAZIONE_SUOI, "in_piu": in_piu(nuovo["volte"]),
+            "motivi": frasi_motivi(nuovo["motivi"]), "fuori_tetto": fuori,
+            "stipendio_massimo": finito(max(ct.massimo(g.eta, tetto), k.stipendio)), "rifiuti": car.u.rifiuti.get(g.id, 0)}
 
 
 def anticipati(car):
@@ -1614,7 +1626,7 @@ def gia_finita(cx):
 def contratto_giocatore(car, g):
     k = g.contratto
     d = {"stipendio": round(k.stipendio, 2), "durata": k.durata, "anni": k.anni, "esordiente": k.esordiente,
-         "variazione": k.variazione, "prossimi": [k.fra(j) for j in range(k.anni)],   # LEG236
+         "variazione": k.variazione, "prossimi": [k.fra(j) for j in range(k.anni)], "in_coda": k.in_coda,   # LEG236, LEG302
          "opzione": k.opzione, "restricted": diventa_restricted(g, k, k.anni - gia_finita(car.lega.contesto)), "bird": k.bird, "minimo": k.minimo,
          "ultima": k.ultima, "qualificante": k.qualificante,
          "diritti_bird": mc.bird(g, car.lega.per_numero[g.squadra])}

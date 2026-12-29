@@ -18,6 +18,7 @@ const senzaDoppiPunti = (html) => String(html).replace(/([JS]r\.)((?:<\/\w+>)*)\
 // DEC103, LEG236: contratti che ogni stagione salgono o scendono, in quota dello stipendio della prima
 const stipendioAnno = (primo, v, i) => Math.round(primo * (1 + v * i) * 100) / 100;
 const mediaContratto = (primo, n, v) => Math.round(primo * (1 + (v * (n - 1)) / 2) * 100) / 100;
+const totaleContratto = (primo, n, v) => Array.from({ length: n }, (_, i) => stipendioAnno(primo, v, i)).reduce((a, b) => a + b, 0);
 const primaStagione = (medio, n, v) => (v && n > 1 ? Math.ceil((medio / (1 + (v * (n - 1)) / 2)) * 100 - 1e-6) / 100 : medio);
 const anniContratto = (primo, n, v) => Array.from({ length: n }, (_, i) => cr(stipendioAnno(primo, v, i))).join(" · ");
 const testoVariazione = (v) => `${v > 0 ? "+" : "−"}${Math.round(Math.abs(v) * 100)}% a stagione`;
@@ -2367,7 +2368,7 @@ function datiTrattativa(g) {
     impegni: p.firmati + p.scelti - (accordo ? t.primo : g.tieni ? g[g.tenibile].stipendio : 0),
     stipendi: t.stipendi, ultima: accordo ? g.ultima_scelta : "", anni: g.tratta ?? t.anni, minimo: t.minimo, massimo: t.massimo, pieno: t.pieno, in_piu: t.in_piu, motivi: t.motivi,
     variazione: accordo ? g.variazione_scelta : 0, variazione_massima: g.variazione_massima, basso: p.stipendio_minimo, stipendio_massimo: t.stipendio_massimo,
-    cifra: g.cifra_scelta != null ? cr(g.cifra_scelta) : null, rifiuti: g.rifiuti, fuori_tetto: t.perche === "tetto" };
+    cifra: g.cifra_scelta != null ? cr(g.cifra_scelta) : accordo && g.variazione_scelta ? cr(t.primo) : null, firmate: [], rifiuti: g.rifiuti, fuori_tetto: t.perche === "tetto" };
 }
 function bottoneTrattativa(g) {
   if (!siTratta(g)) return "";
@@ -3020,13 +3021,13 @@ function barraValore(nome, v, media = null) {
   return `<div class="area"><span>${esc(nome)}</span><div class="barra-area ${segno ? "con-media" : ""}"><div style="width:${entro(v)}%"></div>${segno}</div><b>${v}</b></div>`;
 }
 
-// L'offerta che stai scrivendo: quanto prende ogni stagione e in media (LEG236)
+// L'offerta che stai scrivendo: quanto prende ogni stagione, partendo dalla cifra (DEC141), e la media (LEG236)
 function riassuntoOfferta(primo, n, v, minimo, ultima = "", qualificante = 0) {
   if (!(primo > 0)) return "";
   if (primo < minimo - 1e-9) return `<span class="t-rossa">È sotto lo stipendio minimo di quest'anno, ${cr(minimo)}.</span>`;
   if (mediaContratto(primo, n, v) < qualificante - 1e-9) return testoSotto(qualificante);
   if (n < 2) return `Prende ${cr(primo)} per una stagione.`;
-  return `Prende ${v ? `${anniContratto(primo, n, v)}: in media <b>${cr(mediaContratto(primo, n, v))}</b>` : `${cr(primo)} ogni stagione`}, in tutto ${cr(mediaContratto(primo, n, v) * n)}.${ultima && primo > minimo + 1e-9 ? ` Con l'ultima stagione che ${NOMI_ULTIMA[ultima]}, per lui vale come ${cr(mediaContratto(primo, n, v) * SC().peso_ultima[ultima])} in media.`
+  return `Prende <b>${v ? anniContratto(primo, n, v) : `${cr(primo)} ogni stagione`}</b>, in tutto ${cr(totaleContratto(primo, n, v))}.${v ? ` Lui guarda la media: ${cr(mediaContratto(primo, n, v))}.` : ""}${ultima && primo > minimo + 1e-9 ? ` Con l'ultima stagione che ${NOMI_ULTIMA[ultima]}, per lui vale come ${cr(mediaContratto(primo, n, v) * SC().peso_ultima[ultima])} in media.`
     : ultima ? ' <span class="t-rossa">Al minimo l\'ultima stagione è sempre sicura.</span>' : ""}`;
 }
 
@@ -3111,8 +3112,9 @@ function azioniGiocatore(g) {
 // LEG087, DEC41, DEC53: il rinnovo anticipato si sceglie in un foglio (durata a bottoni, stipendio, monte e tetto);
 // il bottone porta i dati del rinnovo possibile, letti quando si disegna la pagina
 const rinnoviPossibili = new Map();
-// il rinnovo aperto nel foglio: {id, nome, oggi, restano, perde, stipendi, ultima, anni, minimo, massimo, pieno, cifra…}; cifra è
-// lo stipendio scritto per la prima stagione (LEG298), null finché resta quello che il giocatore chiede
+// il rinnovo aperto nel foglio: {id, nome, oggi, restano, perde, stipendi, ultima, anni, minimo, massimo, pieno, firmate, cifra…};
+// cifra è lo stipendio scritto per la prima stagione (LEG298), null finché resta quello che il giocatore chiede; firmate gli
+// stipendi delle stagioni che ha già firmato
 let rinnovo = null;
 const datiAnticipato = (id, nome, oggi, x) => ({ id, nome, oggi: oggi.stipendio, restano: oggi.anni, perde: !!oggi.perde, variazione: 0, ultima: "", cifra: null, basso: stato.stipendio_minimo, ...x });
 function bottoneAnticipato(id, nome, oggi, x, classe = "", testo = "Rinnova in anticipo…") {
@@ -3127,23 +3129,34 @@ const ULTIMA_IN_BREVE = { "": "Il contratto vale fino in fondo. Se lasci a lui l
   giocatore: "Chiede meno, ma l'estate prima può andarsene se sul mercato prenderebbe di più.",
   squadra: "Chiede di più, ma l'estate prima puoi lasciarlo andare senza pagargliela." };
 const STAGIONI_AL_MINIMO = 2;   // LEG181: al minimo si firma al massimo per 2 stagioni
-// Quello che viene fuori dalle scelte del foglio. LEG281: quanto chiede dipende da chi decide l'ultima stagione; al minimo o
-// per una stagione sola è sempre sicura. LEG236: per una stagione sola lo stipendio non cambia; se cambia, il primo anno sta
-// sopra il minimo e l'ultimo non ci va sotto.
+// LEG302: una stagione già firmata non scende: se succederebbe, il contratto nuovo comincia quando finisce quello di oggi
+const inCoda = (r, primo, anni, v) => r.firmate.slice(0, anni).some((x, j) => stipendioAnno(primo, v, j) < x - 0.005);
+// Quello che viene fuori dalle scelte del foglio. DEC141: lo stipendio sale o scende partendo dalla cifra, che non si muove.
+// LEG281: quanto chiede dipende da chi decide l'ultima stagione; al minimo o per una stagione sola è sempre sicura. LEG236: per
+// una stagione sola lo stipendio non cambia; se cambia, il primo anno sta sopra il minimo e l'ultimo non ci va sotto. nuove:
+// le stagioni del contratto nuovo, che con LEG302 possono essere meno di quelle da adesso (anni).
 function contiRinnovo() {
   const r = rinnovo, scritta = r.cifra == null ? null : numeroScritto(r.cifra), buona = scritta == null || scritta > 0;
   const massimo = scritta == null || !buona ? r.massimo : scritta > r.basso + 0.004 ? r.pieno : Math.min(r.pieno, STAGIONI_AL_MINIMO);
   const anni = Math.min(r.anni, Math.max(r.minimo, massimo));
-  const prima = (u, v) => (scritta != null && buona ? scritta : primaStagione(r.stipendi[u], anni, v));
-  const ultime = anni < 2 ? [""] : Object.keys(NOMI_ULTIMA).filter((u) => !u || prima(u, Math.max(0, r.variazione)) > r.basso + 0.004);
-  const ultima = ultime.includes(r.ultima) ? r.ultima : "";
-  const forme = anni < 2 ? [0] : variazioniPossibili(r.variazione_massima).filter((x) => {
-    const p = prima(ultima, x);
-    return !x || (p > r.basso + 0.004 && p * (1 + x * (anni - 1)) > r.basso - 0.001);
+  const cifraCon = (u) => (scritta != null && buona ? scritta : r.stipendi[u]);
+  const nuoveCon = (p, v) => (inCoda(r, p, anni, v) ? anni - r.firmate.length : anni);
+  const p = cifraCon(r.ultima);
+  const forme = variazioniPossibili(r.variazione_massima).filter((x) => {
+    const n = nuoveCon(p, x);
+    return !x || (n > 1 && p > r.basso + 0.004 && p * (1 + x * (n - 1)) > r.basso - 0.001);
   });
   const v = forme.includes(r.variazione) ? r.variazione : 0;
-  const primo = scritta == null ? Math.max(r.basso, prima(ultima, v)) : scritta;
-  return { massimo, anni, ultime, ultima, forme, v, primo, media: mediaContratto(primo, anni, v), chiede: r.stipendi[ultima] };
+  const ultime = Object.keys(NOMI_ULTIMA).filter((u) => !u || (nuoveCon(cifraCon(u), v) > 1 && cifraCon(u) > r.basso + 0.004));
+  const ultima = ultime.includes(r.ultima) ? r.ultima : "";
+  const primo = scritta == null ? cifraCon(ultima) : scritta, nuove = nuoveCon(cifraCon(ultima), v);
+  return { massimo, anni, nuove, coda: nuove < anni, ultime, ultima, forme, v, primo, media: mediaContratto(primo, nuove, v), chiede: r.stipendi[ultima] };
+}
+
+// La prima stagione con cui, salendo o scendendo così, in media prende quello che chiede: può essere oltre il massimo
+function primaChiesta(c) {
+  const r = rinnovo, da = (n) => Math.max(r.basso, primaStagione(c.chiede, n, c.v)), subito = da(c.anni);
+  return inCoda(r, subito, c.anni, c.v) ? da(c.anni - r.firmate.length) : subito;
 }
 
 // Se la cifra va bene, e se è quella che vuole lui: chi offre meno rischia un no
@@ -3152,20 +3165,25 @@ function giudizioCifra(c) {
   if (!(c.primo > 0)) return rosso("Scrivi quanto gli dai nella prima stagione.");
   if (c.primo < r.basso - 0.004) return rosso(`È sotto lo stipendio minimo, ${cr(r.basso)}.`);
   if (r.stipendio_massimo != null && c.primo > r.stipendio_massimo + 0.004) return rosso(`Alla sua età lo stipendio massimo è ${cr(r.stipendio_massimo)}.`);
-  if (!r.trattativa && c.media < r.oggi - 0.006) return rosso(`Se rinnova in anticipo non prende meno di oggi: in media almeno ${cr(r.oggi)}.`);
-  if (r.cifra != null && c.media < c.chiede - 0.005) return r.accordo ? "È meno di quello che chiede." : rosso("È meno di quello che chiede: può dire di no, e ogni no gli fa chiedere il 5% in più.");
-  if (r.fuori_tetto) return rosso("Per il tetto è troppo: puoi provare con meno.");
-  return `<span class="t-verde">${r.cifra != null && c.media > c.chiede + 0.005 ? "È più di quello che chiede" : "È quello che chiede"}: accetta.</span>`;
+  const conta = c.v ? `Lui guarda la media, ${cr(c.media)},` : "È";
+  if (r.cifra != null && c.media < c.chiede - 0.005) {
+    const meno = `${conta} meno di quello che chiede`, da = primaChiesta(c), limite = r.stipendio_massimo;
+    const arriva = !c.v ? "" : limite != null && da > limite + 0.004 ? ` Così non ci arrivi: la prima stagione può essere al massimo di ${cr(limite)}.` : ` Per arrivarci parti da ${cr(da)}.`;
+    return r.accordo ? `${meno}.${arriva}` : rosso(`${meno}: può dire di no, e ogni no gli fa chiedere il 5% in più.${arriva}`);
+  }
+  if (r.fuori_tetto && !c.coda) return rosso("Per il tetto è troppo: puoi provare con meno.");
+  return `<span class="t-verde">${conta} ${r.cifra != null && c.media > c.chiede + 0.005 ? "più di quello" : "quello"} che chiede: accetta.</span>`;
 }
 
 function restoRinnovo() {
   const r = rinnovo, c = contiRinnovo(), buona = c.primo > 0, primo = buona ? c.primo : 0;
   const durate = Array.from({ length: Math.max(1, c.massimo - r.minimo + 1) }, (_, i) => r.minimo + i);
   const monte = r.trattativa ? r.impegni : stato.monte, tetto = r.trattativa ? r.tetto : stato.tetto;
-  const dopo = monte + (r.trattativa ? primo : primo - r.oggi);
-  const sopra = tetto != null && dopo > tetto + 1e-9 && (r.trattativa || primo > r.oggi + 0.005);
-  const prende = !buona ? "" : c.anni < 2 ? `Prende ${cr(primo)} per una stagione.`
-    : `Prende ${c.v ? `${anniContratto(primo, c.anni, c.v)}: in media <b>${cr(c.media)}</b>` : `${cr(primo)} ogni stagione`}, in tutto ${cr(c.media * c.anni)}.`;
+  const dopo = monte + (r.trattativa ? primo : c.coda ? 0 : primo - r.oggi);
+  const sopra = tetto != null && dopo > tetto + 1e-9 && (r.trattativa || !c.coda && primo > r.oggi + 0.005);
+  const prima = c.coda ? `Prima finisce il contratto di oggi (${r.firmate.map(cr).join(" · ")}), poi prende` : "Prende";
+  const prende = !buona ? "" : c.nuove < 2 ? `${prima} <b>${cr(primo)}</b> per una stagione.`
+    : `${prima} <b>${c.v ? anniContratto(primo, c.nuove, c.v) : `${cr(primo)} ogni stagione`}</b>, in tutto ${cr(totaleContratto(primo, c.nuove, c.v))}.`;
   const chiede = c.ultima ? ` Con l'ultima stagione che ${NOMI_ULTIMA[c.ultima]} chiede ${cr(c.chiede)}.` : "";
   return `<div class="carta"><p class="piccolo">${prende}${chiede} ${giudizioCifra(c)}</p>
       ${durate.length > 1 ? `<div class="campo"><label>Quante stagioni?</label><div class="chips">${durate.map((n) =>
@@ -3180,27 +3198,35 @@ function restoRinnovo() {
         <span>Monte</span><b>${cr(monte)} → <span class="${sopra ? "t-rossa" : ""}">${cr(dopo)}</span></b><small class="tenue">tetto ${tettoT(tetto)}</small>
       </div>
       ${r.perde ? '<p class="t-rossa piccolo">È un esordiente: con il rinnovo perde l\'opzione.</p>' : ""}</div>
-    <div class="bottoni"><button class="bottone" data-azione="offri-rinnovo">Offri ${cr(primo)} per ${stagioni(c.anni)}</button>
+    <div class="bottoni"><button class="bottone" data-azione="offri-rinnovo">Offri ${cr(primo)} per ${!c.coda ? stagioni(c.anni) : c.nuove > 1 ? `altre ${stagioni(c.nuove)}` : "un'altra stagione"}</button>
       <button class="bottone secondario" data-azione="indietro">Annulla</button></div>`;
 }
 
 function htmlRinnovo() {
   const r = rinnovo;
   return `<div class="carta">${r.risposta ? `<p class="t-rossa"><b>${esc(r.risposta)}.</b></p>` : ""}
-      <p><b>${esc(r.nome)}</b>: ${r.trattativa ? `ha finito un contratto da ${cr(r.oggi)} a stagione` : `oggi ${cr(r.oggi)} a stagione, ancora ${stagioni(r.restano)}`}. ${r.trattativa ? "Il nuovo contratto comincia dalla prossima stagione" : "Il nuovo contratto vale da subito"}.</p>
+      <p><b>${esc(r.nome)}</b>: ${r.trattativa ? `ha finito un contratto da ${cr(r.oggi)} a stagione` : `oggi ${cr(r.oggi)} a stagione, ancora ${stagioni(r.restano)}`}. ${r.trattativa ? "Il nuovo contratto comincia dalla prossima stagione." : ""}</p>
       <p>Chiede <b>${cr(r.stipendi[""])} a stagione</b>, per ogni durata.${testoInPiu(r)}${r.fuori_tetto ? ' <span class="t-rossa">Non entra nelle regole del tetto: con meno potrebbe.</span>' : ""}</p>
       ${r.accordo ? '<p class="piccolo">Vi siete già accordati: puoi cambiare durata e forma o dargli di più, ma per meno non cambia idea.</p>' : testoNo(r.rifiuti) && !r.risposta ? `<p class="piccolo">${testoNo(r.rifiuti).trim()}</p>` : ""}
       <div class="campo"><label for="cifra-rinnovo">Stipendio della prima stagione</label><div class="cifra-libera"><input id="cifra-rinnovo" inputmode="decimal" autocomplete="off" value="${cr(contiRinnovo().primo)}">
         <button class="bottone secondario piccolo" data-azione="cifra-chiesta">Quello che chiede</button></div></div>
-      <p class="tenue piccolo">Puoi scrivere la cifra che vuoi${r.trattativa ? `, da ${cr(r.basso)}` : ""}${r.stipendio_massimo != null ? `${r.trattativa ? "" : ","} fino a ${cr(r.stipendio_massimo)}` : r.trattativa ? " in su" : ""}${r.trattativa ? "" : "; in media non può prendere meno di oggi"}.${r.trattativa || r.stipendi[""] > r.oggi + 0.005 ? " Chi sta bene da voi a volte si accontenta di un po' meno." : ""}</p></div>
+      <p class="tenue piccolo">Puoi scrivere la cifra che vuoi, da ${cr(r.basso)}${r.stipendio_massimo != null ? ` fino a ${cr(r.stipendio_massimo)}` : " in su"}. Chi sta bene da voi a volte si accontenta di un po' meno.${r.trattativa ? "" : " Se è meno di oggi, le stagioni già firmate non cambiano e il contratto nuovo comincia dopo; altrimenti vale da subito."}</p></div>
     <div id="rinnovo-resto">${restoRinnovo()}</div>`;
 }
 
-// Mentre si scrive cambia tutto meno il campo; finché vale «quello che chiede», il campo segue le altre scelte
+// Mentre si scrive cambia tutto meno il campo; finché vale «quello che chiede», il campo segue chi decide l'ultima stagione
 function cambiaRinnovo(x) {
   Object.assign(rinnovo, x);
   $("#rinnovo-resto").innerHTML = restoRinnovo();
   if (rinnovo.cifra == null) $("#cifra-rinnovo").value = cr(contiRinnovo().primo);
+}
+
+// DEC141: scelto quanto sale o scende, la cifra del campo resta quella e le altre stagioni partono da lì
+const scegliVariazione = (v) => cambiaRinnovo({ variazione: v, cifra: rinnovo.cifra ?? cr(contiRinnovo().primo) });
+function cifraChiesta() {
+  const c = contiRinnovo(), cifra = c.v ? cr(Math.min(primaChiesta(c), rinnovo.stipendio_massimo ?? Infinity)) : null;
+  if (cifra != null) $("#cifra-rinnovo").value = cifra;
+  cambiaRinnovo({ cifra });
 }
 
 const titoloRinnovo = () => `<h2>${rinnovo.trattativa ? "Trattativa" : "Rinnovo anticipato"}</h2>`;
@@ -3239,8 +3265,8 @@ function cartaRinnovabili(xs, inStagione) {
       <div class="dett">${inStagione ? "in scadenza, oggi" : `ancora ${stagioni(x.anni)} a`} ${cr(x.stipendio)} · per rinnovare chiede ${cr(x.nuovo.stipendio)}</div></div>
       ${bottoneAnticipato(x.id, x.nome, x, x.nuovo, "piccolo", "Rinnova…")}</div>`).join("");
   return `<div class="carta"><h3>${inStagione ? "Contratti in scadenza" : "Rinnovi anticipati"}</h3>
-      <p class="tenue piccolo">${inStagione ? "Il loro contratto finisce quest'estate. Puoi rinnovarli già ora, e il nuovo vale da subito, o parlarne a fine stagione prima che il mercato apra."
-    : `Ora puoi rinnovare in anticipo ${xs.length === 1 ? "un giocatore" : `${xs.length} giocatori`}: il nuovo contratto vale da subito. Prima chi ha meno stagioni di contratto.`}</p>
+      <p class="tenue piccolo">${inStagione ? "Il loro contratto finisce quest'estate. Puoi rinnovarli già ora, o parlarne a fine stagione prima che il mercato apra."
+    : `Ora puoi rinnovare in anticipo ${xs.length === 1 ? "un giocatore" : `${xs.length} giocatori`}. Prima chi ha meno stagioni di contratto.`}</p>
       <div class="lista">${righe}</div>
       <div class="bottoni"><button class="bottone secondario piccolo" data-azione="vai-contratti">${xs.length > 3 ? `Tutti e ${xs.length} in Contratti` : "Vai ai contratti"}</button></div></div>`;
 }
@@ -3257,7 +3283,8 @@ function cartaContratto(g) {
   }
   if (k) {
     const et = etichetteContratto(k);
-    return `<div class="carta"><h3>Contratto</h3><p class="piccolo">${crediti1(k.stipendio)} ${k.variazione ? "in questa stagione di contratto" : "a stagione"} · firmato per ${stagioni(k.durata)}, ancora ${stagioni(k.anni)}</p>${k.variazione && k.anni > 1 ? `
+    return `<div class="carta"><h3>Contratto</h3><p class="piccolo">${crediti1(k.stipendio)} ${k.variazione || k.in_coda ? "in questa stagione di contratto" : "a stagione"} · firmato per ${stagioni(k.durata)}, ancora ${stagioni(k.anni)}</p>${k.in_coda ? `
+      <p class="piccolo">Stagione per stagione: ${k.prossimi.map(cr).join(" · ")}. Ha già rinnovato: il contratto nuovo comincia tra ${stagioni(k.in_coda)}.</p>` : k.variazione && k.anni > 1 ? `
       <p class="piccolo">${testoVariazione(k.variazione)}: ${k.prossimi.map(cr).join(" · ")}.</p>` : ""}${g.somma ? `
       <p class="tenue piccolo">Arrivato da poco con uno scambio: si può scambiare, ma il suo stipendio si somma a quello di altri giocatori solo ${esc(g.somma)}.</p>` : ""}
       ${et ? `<div class="etichette">${et}</div>` : ""}</div>`;
@@ -6638,7 +6665,7 @@ async function mercatoContratti() {
     const durate = x.massimo > x.minimo ? `da ${x.minimo} a ${stagioni(x.massimo)}` : stagioni(x.anni);
     const rinnovo = aperto && x.stipendio != null ? `rinnovo anticipato possibile: ${durate}, chiede ${cr(x.stipendio)}` : "";
     return `<div class="con-bottoni"><button class="voce" data-giocatore="${esc(g.id)}">${posB(g.pos)}<div class="corpo"><div class="nome">${esc(g.nome)}</div>
-        <div class="dett">${g.eta} anni · firmato per ${stagioni(g.durata)}, ancora ${stagioni(g.anni)}${g.variazione && g.anni > 1 ? ` · ${testoVariazione(g.variazione)}` : ""}</div>${rinnovo ? `<div class="dett">${maiuscola(rinnovo)}</div>` : ""}
+        <div class="dett">${g.eta} anni · firmato per ${stagioni(g.durata)}, ancora ${stagioni(g.anni)}${g.in_coda ? ` · ${cr(g.prossimi[g.in_coda])} dal contratto nuovo, tra ${stagioni(g.in_coda)}` : g.variazione && g.anni > 1 ? ` · ${testoVariazione(g.variazione)}` : ""}</div>${rinnovo ? `<div class="dett">${maiuscola(rinnovo)}</div>` : ""}
         ${et ? `<div class="etichette">${et}</div>` : ""}</div><div class="valore">${cr(g.stipendio)}<small>a stagione</small></div></button>
       ${aperto && x.stipendio != null ? `<div class="bottoni">${bottoneAnticipato(g.id, g.nome, { stipendio: g.stipendio, anni: g.anni, perde: g.esordiente && g.opzione }, x, "piccolo")}</div>` : ""}</div>`;
   }).join("");
@@ -6649,7 +6676,7 @@ async function mercatoContratti() {
       ${c.soglia_tassa != null ? cifra("soglia tassa", cr(c.soglia_tassa)) : ""}${cifra("tassa", cr(c.tassa))}${c.morto ? cifra("tagliati", cr(c.morto)) : ""}</div>
       <p class="tenue piccolo">Stipendi già firmati: ${c.stagioni.map((x, j) => `${j ? `tra ${stagioni(j)}` : "ora"} ${cr(x)}`).join(" · ")}.</p>
       <p class="tenue piccolo">${aperto ? "Ora puoi rinnovare in anticipo chi ha il bottone; per gli altri il motivo è nella loro scheda, sotto «Contratto»."
-        : "Chi è in scadenza si rinnova per tutta la stagione; gli altri a metà stagione e in estate, dopo le scadenze."} Il nuovo contratto vale da subito.</p></div>
+        : "Chi è in scadenza si rinnova per tutta la stagione; gli altri a metà stagione e in estate, dopo le scadenze."} Il nuovo contratto vale da subito o, se è meno di oggi, quando finisce quello in corso.</p></div>
     <div class="carta"><h3>Giocatori</h3><div class="lista">${giocatoriC}</div></div>
     ${gruppo("", [tendina("c-staff", `<div class="carta"><h3>Tecnico e staff</h3><div class="lista">${persone || '<p class="tenue piccolo">Nessuno.</p>'}</div></div>`, `${c.tecnico_e_staff.length} sotto contratto`),
     tendina("c-cassa", `<div class="carta"><h3>Cassa</h3><div class="cifre">${cifra("in cassa", importo(k.cassa))}${cifra("da spendere", cr(k.disponibile))}${cifra("massimo", cr(k.massimo))}</div>
@@ -7145,8 +7172,8 @@ const AZIONI_PAGINA = {
     && fatto("taglia", { id: el.dataset.id }, `${el.dataset.nome} tagliato`),
   "apri-rinnovo": apriRinnovo,
   "offri-rinnovo": offriRinnovo,
-  "cifra-chiesta": () => cambiaRinnovo({ cifra: null }),
-  "variazione-rinnovo": (el) => cambiaRinnovo({ variazione: Number(el.dataset.variazione) }),
+  "cifra-chiesta": cifraChiesta,
+  "variazione-rinnovo": (el) => scegliVariazione(Number(el.dataset.variazione)),
   "ultima-rinnovo": (el) => cambiaRinnovo({ ultima: el.dataset.ultima }),
   "anni-rinnovo": (el) => cambiaRinnovo({ anni: Number(el.dataset.anni) }),
   "vai-contratti": () => { scheda = "mercato"; sezioneMercato = "contratti"; inCima(); disegna(); },
