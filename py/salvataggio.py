@@ -146,6 +146,16 @@ def componi(viva, fondo):
 
 # ---------------------------------------------------------------- lettura
 
+def completa(*oggetti):
+    """Mette i campi nati dopo il salvataggio, con il loro valore di partenza, agli oggetti (dataclass) che non li hanno.
+    Quelli con un valore semplice li dà già la classe: mancano solo dizionari, liste e insiemi."""
+    for o in oggetti:
+        if o is not None:
+            for f in dataclasses.fields(o):
+                if f.name not in o.__dict__ and f.default_factory is not dataclasses.MISSING:
+                    o.__dict__[f.name] = f.default_factory()
+
+
 def decomprimi(byte):
     """I byte aperti, mai più di MASSIMO: poche migliaia di byte compressi possono diventare miliardi."""
     z = zlib.decompressobj()

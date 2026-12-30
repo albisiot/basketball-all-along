@@ -620,9 +620,11 @@ def _tratta(g, s, q, modo, valore_tetto, rif, monte, rnd):
 
 def con_ultima(dado, g, medio, anni, valore_tetto):
     """LEG283: un accordo del computer con il suo giocatore: lo stipendio medio, che con l'opzione cambia (LEG281), e chi
-    decide l'ultima stagione."""
+    decide l'ultima stagione. Al minimo opzioni non ce ne sono: se ci si arriverebbe con quella, si firma senza (sennò
+    varrebbero al minimo anche più stagioni di quelle di LEG181)."""
     ultima = ultima_computer(dado, medio, anni, valore_tetto)
-    return con_opzione(g, medio, ultima, valore_tetto), ultima
+    con = con_opzione(g, medio, ultima, valore_tetto)
+    return (con, ultima) if con > ct.minimo(valore_tetto) + EPS else (medio, "")
 
 
 def stime(s, rnd):

@@ -4217,7 +4217,9 @@ def da_presentare(car, r, decido=False):
             p = ru.Proposta(tema, prima[tema], x)
             conviene, non_conviene = ru.ragioni(p)
             opzioni.append({"titolo": ru.titolo(p), "dopo": ru.testo_valore(tema, x, r.squadre), "conviene": conviene,
-                            "non_conviene": non_conviene, "quando": ru.quando(p)})
+                            "non_conviene": non_conviene, "quando": ru.quando(p),
+                            **({"nuove": x, "partite": car.lega.regole.gironi * (r.squadre + x - 1)}
+                               if tema == ru.ESPANSIONE else {})})   # LEG310
         esito.append({"tema": tema, "nome": ru.NOMI[tema], "gruppo": rg.GRUPPI[ru.GRUPPO[tema]],
                       "oggi": ru.testo_valore(tema, prima[tema], r.squadre), "opzioni": opzioni})
     return sorted(esito, key=lambda x: list(rg.GRUPPI.values()).index(x["gruppo"]))

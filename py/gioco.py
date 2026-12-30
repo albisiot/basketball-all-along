@@ -2655,6 +2655,11 @@ class Carriera:
             s.__dict__.setdefault("giovani", [])  # DEC111
             s.__dict__.setdefault("osservazioni", {})   # LEG272
             s.__dict__.setdefault("rapporti", [])
+        # quello che le righe qui sopra non sanno: i campi nuovi senza un valore da ricavare (come i numeri delle scelte nel
+        # quadro degli scambi, LEG296). Senza, i comandi che li leggono non riescono
+        if st is not None:
+            sv.completa(st, st.quadro, st.finestra, st.mercato)
+        sv.completa(cx, self.lega, *self.lega.squadre, *nuove)
         lg.applica_regole(self.lega)              # DEC111: tetto e limiti dei club con le regole in vigore
         europa = self.lega.__dict__.pop("europa", None)
         if europa:   # LEG301: carriere con le squadre NBA create prima di DEC144
@@ -2754,7 +2759,7 @@ def opzioni():
                    "senza": cal.playoff_possibili(n, False)} for n in squadre}
     return {"squadre": list(squadre), "playoff": playoff,
             "livelli": dict(dr.LIVELLI), "tetti": list(ct.TETTI), "nome_massimo": NOME_MASSIMO,
-            "soprannomi": list(nc.SOPRANNOMI),
+            "soprannomi": [*nc.SOPRANNOMI, *(nba.soprannomi(dati) if dati is not None else [])],
             "lotterie": dict(draft.NOMI_LOTTERIE), "gironi": list(cal.GIRONI),
             "predefiniti": predefiniti, "fasi": dict(FASI), "posizioni": list(c.POSIZIONI),
             "oggi": bool(dati is not None and dati.oggi.get("giocatori")),

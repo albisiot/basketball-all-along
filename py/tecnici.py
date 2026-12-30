@@ -346,13 +346,13 @@ def invecchia(tecnici, per_numero, rnd):
     return ritirati, entrati
 
 
-def ingressi(tecnici, rnd):
-    """LEG031: 3 tecnici del catalogo entrano dalla riserva a ogni stagione."""
+def ingressi(tecnici, rnd, quanti=INGRESSI):
+    """LEG031: 3 tecnici del catalogo entrano dalla riserva a ogni stagione; LEG310: e uno per ogni squadra nuova."""
     riserva = [t for t in tecnici if t.stato == RISERVA]
     rnd.shuffle(riserva)
-    for t in riserva[:INGRESSI]:
+    for t in riserva[:quanti]:
         t.stato, t.eta = LIBERO, round(rnd.triangular(*ETA_INGRESSO))
-    return riserva[:INGRESSI]
+    return riserva[:quanti]
 
 
 def giudizi(classifica, tecnici, livello, rnd, media, par, esonero_utente=True):

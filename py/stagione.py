@@ -3358,6 +3358,7 @@ def apri_espansione(lega):
         nuove = [club.Squadra(numero=primo + i, nome=nomi_club[i], direttore=dr.nuovo(rnd, lega.regole.livello))
                  for i in range(cx.nuove_squadre)]
         cs.inizia(nuove, par)
+        tc.ingressi(lega.tecnici, rnd, len(nuove))      # LEG310: più club, più tecnici: ne servono per tutti
         tc.assumi(nuove, lega.tecnici, rnd, par, cx.media_tecnici)
         sf.iniziali(nuove, lega.staff, par)
         st.espansione = es.Espansione(nuove)
@@ -3745,7 +3746,7 @@ def riunione_aperta(lega):
 
 def presentabili(lega, decido=False):
     """LEG230: tema → i valori che l'utente può proporre quest'estate; nessuno se ha già presentato la sua. Con decido
-    (LEG237) sempre, su ogni tema che non è già sul tavolo."""
+    (LEG237) sempre, su ogni tema che non è già sul tavolo (l'espansione anche se c'è, per cambiarne il numero)."""
     r = apri_riunione(lega)
     if not decido and any(p.utente for p in r.proposte):
         return {}

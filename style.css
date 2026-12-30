@@ -342,8 +342,8 @@ body.conferma-aperta { overflow: hidden; }
 .trofeo .coppa { width: 64px; height: 64px; }
 .trofeo h3 { margin: 6px 0 10px; font-size: 21px; }
 .fascia-trofeo { position: absolute; top: 0; left: 0; right: 0; height: 10px; }
-.vince { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 4px 0 10px; font-size: 19px; }
-.vince b { min-width: 0; overflow-wrap: anywhere; text-align: left; }
+.club-trofeo { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 4px 0 10px; font-size: 19px; }
+.club-trofeo b { min-width: 0; overflow-wrap: anywhere; text-align: left; }
 .mvp-trofeo span:first-child { display: block; color: var(--tenue); font-size: 13px; font-weight: 600; }
 .mvp-trofeo small { display: block; }
 .mvp-trofeo .link { font-size: 17px; }
@@ -464,8 +464,16 @@ button.voce {
 button.risultato { cursor: pointer; border-color: var(--bordo-forte); }
 .risultato.mio { background: var(--accento-tenue); }
 .risultato .squadra { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 13px; font-weight: 600; }
-.risultato .squadra span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.risultato.stelle .squadra span { white-space: normal; overflow-wrap: anywhere; hyphens: auto; }
+.risultato .squadra > span { min-width: 0; line-height: 1.2; overflow-wrap: anywhere; }   /* un nome lungo va intero, su più righe */
+.risultato .squadra > .lungo { font-size: 12px; }
+@media (max-width: 350px) {
+  .risultato { gap: 5px; padding-left: 6px; padding-right: 6px; }
+  .risultato .squadra { gap: 5px; font-size: 12px; }
+  .risultato .squadra > .lungo { font-size: 10.5px; letter-spacing: -.3px; }
+  .risultato .stemma.mini { width: 18px; height: 18px; }
+  .risultato .stemma.mini span { font-size: 6px; }
+  .risultato .punteggio { font-size: 14px; }
+}
 .risultati + p { margin-top: 12px; }
 .risultato .squadra.destra { justify-content: flex-end; text-align: right; }
 .risultato .squadra.vince { font-weight: 700; }
@@ -559,9 +567,9 @@ button.risultato { cursor: pointer; border-color: var(--bordo-forte); }
 .area b { text-align: right; }
 .barra-area { height: 8px; border-radius: 4px; background: var(--bordo); overflow: hidden; }
 .barra-area div { height: 100%; background: var(--accento); }
-.punteggio-grande { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 10px; margin: 10px 0 14px; }
-.punteggio-grande > div { display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; font-size: 13px; font-weight: 700; }
-.punteggio-grande > b { font-size: 30px; font-weight: 700; }
+.punteggio-grande { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: start; gap: 10px; margin: 10px 0 14px; }
+.punteggio-grande > div { display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; font-size: 13px; font-weight: 700; overflow-wrap: anywhere; }
+.punteggio-grande > b { font-size: 30px; font-weight: 700; line-height: 36px; }   /* all'altezza degli stemmi, anche se un nome va a capo */
 .carta > .campo:last-child { margin-bottom: 0; }
 
 /* ------------------------------------------------------------ Rosa, Lega, Mercato, Notizie e fogli */
@@ -721,6 +729,7 @@ button.voce[disabled] { opacity: 0.5; cursor: default; }
 .parte-tavolo { padding: 8px 0; border-bottom: 1px solid var(--bordo); }
 .parte-tavolo:first-child { padding-top: 0; }
 .parte-tavolo .chi, .nota-prezzo { display: flex; align-items: center; gap: 6px; }
+.nota-prezzo { margin: 8px 0; }
 .parte-tavolo .pillole { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .parte-tavolo p { margin: 4px 0 0; }
 .parte-tavolo ~ .effetti { margin-top: 10px; }
@@ -827,7 +836,7 @@ button.voce[disabled] { opacity: 0.5; cursor: default; }
 /* DEC71: il tabellone dei playoff e della coppa: una colonna per turno, le linee negli spazi tra le colonne */
 .scorre.tabellone { margin: 0 -14px 8px; padding: 0 14px; }   /* senza colonna fissa: da bordo a bordo */
 .bracket { display: flex; min-width: 100%; width: max-content; }
-.bracket .turno { flex: 1 0 138px; width: 138px; display: flex; flex-direction: column; }
+.bracket .turno { flex: 1 0 150px; width: 150px; display: flex; flex-direction: column; }
 .bracket .titolo { font-size: 11px; font-weight: 700; color: var(--tenue); text-align: center; padding-bottom: 4px; }
 .bracket .incontri { flex: 1; display: flex; flex-direction: column; }
 .bracket .nodo { flex: 1; display: flex; align-items: center; position: relative; padding: 5px 8px; }
@@ -837,10 +846,10 @@ button.voce[disabled] { opacity: 0.5; cursor: default; }
 }
 .bracket button.incontro { cursor: pointer; }
 .bracket .centro .incontro { border: 2px solid var(--accento); }
-.bracket .posto { display: flex; align-items: center; gap: 4px; height: 28px; padding: 0 6px 0 4px; font-size: 12px; }
+.bracket .posto { display: flex; align-items: center; gap: 4px; min-height: 28px; padding: 2px 6px 2px 4px; font-size: 12px; }
 .bracket .posto + .posto { border-top: 1px solid var(--bordo); }
 .bracket .posto small { flex: none; width: 13px; font-size: 10px; color: var(--tenue); text-align: right; }
-.bracket .posto .nome { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bracket .posto .nome { flex: 1; min-width: 0; line-height: 1.15; overflow-wrap: anywhere; }
 .bracket .posto.vince { font-weight: 700; }
 .bracket .posto.perde { color: var(--tenue); }
 .bracket .posto.mio { background: var(--accento-tenue); }

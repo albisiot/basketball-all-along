@@ -45,6 +45,7 @@ PARTITE_MASSIME = 90                   # non si propone di superarle in regular 
 QUOTA_PLAYOFF = (1 / 6, 2 / 3)         # ai playoff, tra un sesto e due terzi della lega
 AUMENTI = (0.03, 0.05)                 # quanto il tetto può salire in più: in tutto al massimo 10%, come nella NBA
 P_DUE = 0.7                            # con un numero pari di squadre: quante volte se ne propongono due
+UNA_OGNI = 3                           # LEG310: l'utente può proporre fino a una squadra nuova ogni 3 che ci sono
 # LEG215
 MAGGIORANZA = (2, 3)
 AIUTO = {draft.NESSUNA: 1.0, draft.NOVANTAQUATTRO: 0.7, draft.MODERNA: 0.4, draft.TORNEO: 0.25, draft.TRE_DUE_UNO: 0.15,
@@ -56,6 +57,7 @@ SIGMA_POSTO = 0.2                      # quanto può cambiare la classifica da u
 PESO_TETTO, TETTO_MASSIMO = 2.5, 0.8
 PESO_CONTI, CONTI_MASSIMO = 2.5, 0.8   # LEG244: chi ha poco in cassa vuole regole leggere, chi ne ha tanta severe
 PESO_ESPANSIONE = (1.0, 0.12, 0.3)     # cassa vuota, panchina lunga (per giocatore), posto in classifica
+COSTO_ESPANSIONE = 0.15                # LEG310: ogni squadra nuova oltre la seconda piace un po' meno a tutti
 VENTO = {ESPANSIONE: 0.3, AUMENTO: -0.1}   # che aria tira, in media (gli altri −0,3: di solito le regole restano)
 VENTO_BASE, VENTO_DEVIAZIONE = -0.3, 0.45
 TESTA_SUA = 0.45                       # deviazione del giudizio di ogni club
@@ -144,9 +146,15 @@ def servono(squadre):
 
 # ---------------------------------------------------------------- proposte (LEG214)
 
+def espansioni(squadre):
+    """LEG310: quante squadre nuove può proporre l'utente: da una a un terzo di quelle che ci sono, mai oltre 40 in
+    tutto (DEC101)."""
+    return list(range(1, min(squadre // UNA_OGNI, c.SQUADRE_ESPANSIONE - squadre) + 1))
+
+
 def possibili(regole, squadre, stagione, riunioni, libero=False):
     """Tema → i valori che oggi si possono proporre (senza quelli che non ne hanno). libero (LEG237): anche più passi in
-    una volta, e l'espansione senza aspettare 5 stagioni."""
+    una volta."""
     esito = {LOTTERIA: [k for k in draft.NOMI_LOTTERIE if k != regole.lotteria]}
     esito[INCONTRI] = [n for n in cal.GIRONI if n != regole.gironi and (libero or abs(n - regole.gironi) == 1)
                        and (n < regole.gironi or n * (squadre - 1) <= PARTITE_MASSIME)]
@@ -166,9 +174,10 @@ def possibili(regole, squadre, stagione, riunioni, libero=False):
     quanto = bl.REGOLE.index(regole.conti)
     esito[CONTI] = [x for i, x in enumerate(bl.REGOLE) if i != quanto and (libero or abs(i - quanto) == 1)]
     ultimo = max((r.stagione for r in riunioni for p in r.proposte if p.tema == ESPANSIONE), default=None)
-    posti = c.SQUADRE_ESPANSIONE - squadre   # DEC101
-    if posti > 0 and (libero or ultimo is None or stagione - ultimo >= OGNI_ESPANSIONE):
-        esito[ESPANSIONE] = [1] if posti == 1 or squadre % 2 else [1, 2]   # con i dispari una sola: nessuno riposa più
+    if libero:
+        esito[ESPANSIONE] = espansioni(squadre)
+    elif ultimo is None or stagione - ultimo >= OGNI_ESPANSIONE:
+        esito[ESPANSIONE] = espansioni(squadre)[:1 if squadre % 2 else 2]   # con i dispari una sola: nessuno riposa più
     esito.update({k: valori_regola(k, regole, squadre, libero) for k in rg.REGOLE})
     return {k: v for k, v in esito.items() if v}
 
@@ -274,7 +283,8 @@ def interesse(p, v, squadre):
     if p.tema in rg.REGOLE:
         return avanti(p) * rg.REGOLE[p.tema].interesse(v)
     cassa, panchina, posto = PESO_ESPANSIONE
-    return -cassa * v.cassa - panchina * v.panchina + posto * (2 * v.posto - 1)
+    return (-cassa * v.cassa - panchina * v.panchina + posto * (2 * v.posto - 1)
+            - COSTO_ESPANSIONE * max(0, p.dopo - 2))
 
 
 def vota(proposte, votanti, squadre, rnd, utente=None):
@@ -325,13 +335,20 @@ def orientamento(p, squadre):
 
 def presentabili(regole, squadre, stagione, riunioni, oggi, libero=False):
     """LEG230: tema → i valori che l'utente può proporre, con i limiti di LEG214: niente su cui la lega vota già, che ha
-    cambiato l'estate prima o che lui ha già proposto l'estate prima. libero (LEG237): ogni tema non ancora sul tavolo."""
+    cambiato l'estate prima o che lui ha già proposto l'estate prima. L'espansione invece ogni estate, con quante squadre
+    vuole (LEG310). libero (LEG237): ogni tema non ancora sul tavolo, e dell'espansione sul tavolo gli altri numeri."""
+    sul_tavolo = {p.tema: p.dopo for p in oggi.proposte}
     if libero:
-        sul_tavolo = {p.tema for p in oggi.proposte}
-        return {k: v for k, v in possibili(regole, squadre, stagione, riunioni, True).items() if k not in sul_tavolo}
-    scorse = [p for r in riunioni if r.stagione == stagione - 1 for p in r.proposte]
-    fermi = {p.tema for p in oggi.proposte} | {p.tema for p in scorse if p.approvata or p.utente}
-    return {k: v for k, v in possibili(regole, squadre, stagione, riunioni).items() if k not in fermi}
+        esito = {k: v for k, v in possibili(regole, squadre, stagione, riunioni, True).items() if k not in sul_tavolo}
+        altre = [n for n in espansioni(squadre) if n != sul_tavolo.get(ESPANSIONE)]
+    else:
+        scorse = [p for r in riunioni if r.stagione == stagione - 1 for p in r.proposte]
+        fermi = {*sul_tavolo, *(p.tema for p in scorse if p.approvata or p.utente)}
+        esito = {k: v for k, v in possibili(regole, squadre, stagione, riunioni).items() if k not in fermi}
+        altre = [] if ESPANSIONE in sul_tavolo else espansioni(squadre)
+    if altre:
+        esito[ESPANSIONE] = altre
+    return esito
 
 
 def di_oggi(regole, squadre):
@@ -344,7 +361,8 @@ def di_oggi(regole, squadre):
 
 def presenta(r, tema, prima, dopo, votanti, rnd, utente):
     """LEG230: la proposta dell'utente, una a estate; gli altri decidono subito, come per le altre (LEG215), e il suo
-    voto è sì."""
+    voto è sì. Prende il posto di quella che c'era sullo stesso tema (LEG310: un altro numero di squadre nuove)."""
+    r.proposte = [p for p in r.proposte if p.tema != tema]
     p = Proposta(tema=tema, prima=prima, dopo=dopo, vento=rnd.gauss(VENTO.get(tema, VENTO_BASE), VENTO_DEVIAZIONE),
                  utente=True)
     vota([p], votanti, r.squadre, rnd, utente)
@@ -521,8 +539,9 @@ def ragioni(p):
     if p.tema == CONTI:
         ricchi, poveri = "chi ha la cassa piena", "chi ha poco in cassa o è già in rosso"
         return (ricchi, poveri) if piu_severe(p) else (poveri, ricchi)
-    return ("chi ha poco in cassa: ogni club riceve crediti",
-            "chi ha una panchina lunga e rischia di perdere un giocatore")
+    # uno per squadra nuova tra i non protetti, che di solito sono 7: con tante squadre nuove finiscono quasi tutti
+    quanti = "perdere un giocatore" if p.dopo == 1 else f"perdere fino a {p.dopo} giocatori" if p.dopo <= 5 else "perderla quasi tutta"
+    return "chi ha poco in cassa: ogni club riceve crediti", f"chi ha una panchina lunga e rischia di {quanti}"
 
 
 def quando(p):
@@ -530,8 +549,7 @@ def quando(p):
     if p.tema in rg.REGOLE:
         return rg.QUANDO[rg.REGOLE[p.tema].quando]
     if p.tema == ESPANSIONE:
-        return "Entrano l'estate prossima, con un draft di espansione." if p.dopo > 1 else \
-            "Entra l'estate prossima, con un draft di espansione."
+        return f"Entra{'no' if p.dopo > 1 else ''} l'estate prossima, con un draft di espansione."
     if p.tema == AUMENTO:
         return "Vale una volta sola, l'estate prossima: poi il tetto torna a salire come sempre."
     if p.tema == TETTO:

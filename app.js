@@ -213,9 +213,9 @@ function stemma(colori, sigla, classe = "") {
 }
 // DEC106: dove lo spazio è poco, di «Seattle Comets» basta «Comets»; un nome scelto dall'utente resta intero
 function nomeBreve(nome) {
-  const ultima = String(nome).split(" ").pop();
-  const altri = ((stato && stato.club_lega) || []).filter((c) => c.nome !== nome && c.nome.split(" ").pop() === ultima);
-  return ((opzioni && opzioni.soprannomi) || []).includes(ultima) && !altri.length ? ultima : nome;
+  const soprannome = ((opzioni && opzioni.soprannomi) || []).find((x) => String(nome).endsWith(` ${x}`));
+  const altri = soprannome ? ((stato && stato.club_lega) || []).filter((c) => c.nome !== nome && c.nome.endsWith(` ${soprannome}`)) : [];
+  return soprannome && !altri.length ? soprannome : nome;
 }
 const mini = (club) => (club ? stemma(club.colori, club.sigla, "mini") : "");
 const posB = (pos) => `<span class="pos r-${esc(String((opzioni.ruoli || {})[pos] || "").toLowerCase())}">${esc(pos)}</span>`;
@@ -290,7 +290,7 @@ function sottotitolo(s) {
   else if (s.fase === "playoff" && p && p.turno) {
     parti.push(p.turno);
     if (!p.finita) parti.push(`gara ${p.vinte + p.perse + 1}`);
-    parti.push(`${p.vinte}-${p.perse}${p.fuori ? ", fuori" : ""}`);
+    parti.push(`${p.vinte}–${p.perse}${p.fuori ? ", fuori" : ""}`);
   } else if (s.fase === "playoff" && p) {
     parti.push(p.attesa ? "Playoff, in attesa" : "Playoff, fuori");
   } else {
@@ -377,7 +377,7 @@ document.querySelectorAll("#schede button").forEach((b) => b.addEventListener("c
 const PAGINE_RICORDATE = 30;
 let strada = [];        // le pagine lasciate, dalla più vecchia: {pos, alto, quadro, scelte, fase, fogli}
 const luoghi = new Map();   // posizione → l'ultima volta che si è lasciata, per le schede in basso
-let fogliSotto = [];    // i fogli coperti da quello aperto, dal più vecchio: {nodi, alto, contesto}
+let fogliSotto = [];    // i fogli coperti da quello aperto, dal più vecchio: {nodi, alto, lati, memoria}
 let pagina = null;      // la posizione della pagina disegnata
 let disegnata = null;   // la posizione della pagina che si vede: finché il motore risponde è ancora quella di prima
 let altoPagina = 0;     // quanto era scorsa la pagina, e con quali scelte, all'ultimo tocco
@@ -489,6 +489,8 @@ function segnaPagina() {
 }
 
 const fogliAperti = () => !$("#foglio").hidden;
+// Un foglio chiuso tiene il suo contenuto, nascosto: per sapere se una cosa si vede non basta trovarla
+const nelFoglio = (cosa) => fogliAperti() && !!$(cosa);
 const confermaAperta = () => !$("#conferma").hidden;
 const puoTornare = () => confermaAperta() || (!!stato && (fogliAperti() || strada.length > 0));
 
@@ -530,16 +532,21 @@ window.addEventListener("popstate", () => {
 });
 
 // ------------------------------------------------------------ foglio che sale dal basso
-// Un foglio aperto sopra un altro lo copre: quello sotto resta com'era (anche le scelte fatte) e la freccia ci torna
-function copriFoglio() {
+// Un foglio aperto sopra un altro lo copre: quello sotto resta com'era (anche le scelte fatte) e la freccia ci torna.
+// Con lui restano i dati su cui lavorano i suoi bottoni: chi li cambia prima di aprire il foglio nuovo passa la memoria
+// di prima, sennò «Accetta» varrebbe per la domanda dopo
+const memoriaFogli = () => ({ graficati, partitaAperta, confrontoDa, prezzo, ricerca, ruoloRicerca, rosaRicerca, offerteRicerca,
+  scambio: { ...scambio, dai: [...scambio.dai], ricevi: [...scambio.ricevi] }, scambioRose, anteprimaScambio, rispostaScambio,
+  partenzaScambio, latoScambio, ruoloScambio, tavolo });
+function copriFoglio(memoria = memoriaFogli()) {
   const c = $("#foglio-contenuto"), nodi = document.createDocumentFragment(), alto = $(".foglio-corpo").scrollTop;
   const lati = [...c.querySelectorAll(".scorre, .tabellone")].map((x) => x.scrollLeft);   // staccati li perdono
   while (c.firstChild) nodi.appendChild(c.firstChild);
-  fogliSotto.push({ nodi, alto, lati, contesto: { graficati, partitaAperta, confrontoDa } });
+  fogliSotto.push({ nodi, alto, lati, memoria });
 }
-function apriFoglio(html) {
+function apriFoglio(html, memoria) {
   const c = $("#foglio-contenuto");
-  if (fogliAperti() && c.firstChild) copriFoglio();
+  if (fogliAperti() && c.firstChild) copriFoglio(memoria);
   c.innerHTML = senzaDoppiPunti(html);
   mostraFoglio();
   $(".foglio-corpo").scrollTop = 0;
@@ -580,7 +587,8 @@ async function chiediFoglio(chiave, leggi, apri) {
 const doppioTocco = (ev) => ev.detail > 0 && performance.now() - apertoAlle < 300 && !!ev.target.closest("#foglio");
 function rimettiFoglio(f) {
   $("#foglio-contenuto").replaceChildren(f.nodi);
-  ({ graficati, partitaAperta, confrontoDa } = f.contesto);
+  ({ graficati, partitaAperta, confrontoDa, prezzo, ricerca, ruoloRicerca, rosaRicerca, offerteRicerca, scambio, scambioRose, anteprimaScambio,
+    rispostaScambio, partenzaScambio, latoScambio, ruoloScambio, tavolo } = f.memoria);
   $("#foglio-contenuto").querySelectorAll(".scorre, .tabellone").forEach((x, i) => { x.scrollLeft = f.lati[i] || 0; });
   $("#foglio-indietro").hidden = !fogliSotto.length;   // sta sopra il testo: se sparisce dopo, lo sposta
   nominaFoglio();
@@ -806,6 +814,7 @@ function azzeraPagina() {
   ultimoElenco = "";
   durata = null;
   colloquio = null;
+  espansioneAperta = null;
   rinnovo = null;
   ripresa = null;
   inAttesa = [];
@@ -1418,6 +1427,7 @@ document.addEventListener("change", (ev) => {
     return inFila(() => cambiaGerarchia(gerarchia, value));
   }
   if (ev.target.dataset.contro) return salvaContromosse(ev.target.dataset.contro, ev.target.value || null);
+  if (id === "esp-quante") return void ($("#esp-dettagli").innerHTML = dettagliEspansione(Number(ev.target.value)));
   if (id === "grafico-rivale") { sceltaGrafici.rivale = Number(ev.target.value); return disegna(); }
   if (id === "n-squadre") {
     const sel = $("#n-posizione");
@@ -1953,12 +1963,18 @@ function cartaRivali(r) {
 const rigaEx = (xs) => (xs || []).map((x) => `<p class="piccolo">Ex di <b>${esc(x.club.nome)}</b>: ${COME_EX[x.come]}. ${x.come === "partito"
   ? "In casa loro lo fischiano" : "Contro di loro vuole dimostrare qualcosa"}, fino alla stagione ${x.fino}.</p>`).join("");
 
+// Un club in una riga dei risultati: stemma verso il bordo e nome breve, più piccolo se una parola lunga si spezzerebbe
+function clubRiga(c, destra = false, vince = false) {
+  const nome = nomeBreve(c.nome), lungo = nome.split(" ").some((p) => p.length > 9);
+  const testo = `<span${lungo ? ' class="lungo"' : ""}>${esc(nome)}</span>`;
+  return `<span class="squadra${destra ? " destra" : ""}${vince ? " vince" : ""}">${destra ? testo + mini(c) : mini(c) + testo}</span>`;
+}
+
 function rigaRisultato(r) {
   const mia = [r.casa.numero, r.ospite.numero].includes(stato.club.numero);
   const ts = r.supplementari ? ` <small>${r.supplementari > 1 ? `${r.supplementari} t.s.` : "d.t.s."}</small>` : "";
-  const dentro = `<span class="squadra">${mini(r.casa)}<span>${esc(nomeBreve(r.casa.nome))}</span></span><b class="punteggio">${r.punti[0]}–${r.punti[1]}${ts}</b>`
-    + `<span class="squadra destra"><span>${esc(nomeBreve(r.ospite.nome))}</span>${mini(r.ospite)}</span>`;
-  const classe = mia ? "mio" : r.casa.numero == null ? "stelle" : "";   // DEC76: «Squadra Jokić» va intero, anche su due righe
+  const dentro = `${clubRiga(r.casa)}<b class="punteggio">${r.punti[0]}–${r.punti[1]}${ts}</b>${clubRiga(r.ospite, true)}`;
+  const classe = mia ? "mio" : "";
   return r.dettaglio ? `<button class="risultato ${classe}" data-partita="${esc(r.chiave)}">${dentro}</button>`
     : `<div class="risultato ${classe}">${dentro}</div>`;
 }
@@ -2153,9 +2169,8 @@ function rigaSerie(s) {
   const g = s.gare[0];
   const [a, b] = serie ? s.vittorie : g ? puntiAltaBassa(s, g) : ["", ""];
   const v = s.vincente && s.vincente.numero;
-  const dentro = `<span class="squadra ${v === s.alta.numero ? "vince" : ""}">${mini(s.alta)}<span>${esc(nomeBreve(s.alta.nome))}</span></span>`
-    + `<b class="punteggio">${g || serie ? `${a}–${b}` : "–"}</b>`
-    + `<span class="squadra destra ${v === s.bassa.numero ? "vince" : ""}"><span>${esc(nomeBreve(s.bassa.nome))}</span>${mini(s.bassa)}</span>`;
+  const dentro = `${clubRiga(s.alta, false, v === s.alta.numero)}<b class="punteggio">${g || serie ? `${a}–${b}` : "–"}</b>`
+    + clubRiga(s.bassa, true, v === s.bassa.numero);
   const classe = `risultato ${s.utente ? "mio" : ""}`;
   if (serie && s.gare.length) return `<button class="${classe}" data-serie="${esc(s.chiave)}">${dentro}</button>`;
   if (!serie && g && g.dettaglio) return `<button class="${classe}" data-partita="${esc(g.chiave)}">${dentro}</button>`;
@@ -2165,16 +2180,18 @@ function rigaSerie(s) {
 // DEC71: il tabellone disegnato: le due metà ai lati, la finale in mezzo. Scorre di lato dentro la sua carta e si apre
 // (centraBracket) sulla serie dell'utente ancora in corsa, altrimenti sul turno in corso: dalle semifinali in poi al
 // centro, dove si vedono tutte e due
-function incontroBracket(x, turno, vuoto) {
-  const mio = (p) => p.club && p.club.numero === stato.club.numero;
-  const posti = x.posti.map((p) => `<span class="posto ${p.vince ? "vince" : x.finito ? "perde" : ""} ${mio(p) ? "mio" : ""}">
+const postoMio = (p) => p.club && p.club.numero === stato.club.numero;
+
+function incontroBracket(x, turno, vuoto, segui) {
+  const posti = x.posti.map((p) => `<span class="posto ${p.vince ? "vince" : x.finito ? "perde" : ""} ${postoMio(p) ? "mio" : ""}">
     <small>${p.testa ?? ""}</small>${p.club ? mini(p.club) : ""}<span class="nome">${p.club ? esc(nomeBreve(p.club.nome)) : turno ? "" : vuoto}</span><b>${p.punti ?? ""}</b></span>`).join("");
-  const segui = x.utente && !(x.finito && !x.posti.some((p) => p.vince && mio(p)));
-  const attributi = `class="incontro ${segui ? "segui" : ""}" data-turno="${turno}"`;
+  const attributi = `class="incontro ${segui && x.utente ? "segui" : ""}" data-turno="${turno}"`;
   return `<div class="nodo">${x.chiave ? `<button ${attributi} data-${x.chiave[0] === "p" ? "serie" : "partita"}="${esc(x.chiave)}">${posti}</button>` : `<div ${attributi}>${posti}</div>`}</div>`;
 }
 
 function cartaBracket(b, vuoto = "dal play-in") {   // LEG258: chi manca può anche essere un avversario ancora da scegliere
+  // il tabellone si ferma sul tuo incontro finché sei in corsa; poi dove si gioca
+  const segui = !b.turni.flat().some((x) => x.utente && x.finito && !x.posti.some((p) => p.vince && postoMio(p)));
   const ultimo = b.turni.length - 1;
   const inCorso = b.turni.findIndex((t) => t.some((x) => !x.finito));
   const guarda = inCorso < 0 || inCorso >= ultimo - 1 ? "centro" : `sinistra-${inCorso}`;
@@ -2182,7 +2199,7 @@ function cartaBracket(b, vuoto = "dal play-in") {   // LEG258: chi manca può an
     const t = b.turni[i], meta = t.length / 2;
     const incontri = lato === "centro" ? t : lato === "sinistra" ? t.slice(0, meta) : t.slice(meta);
     const qui = guarda === lato || guarda === `${lato}-${i}` ? "guarda" : "";
-    return `<div class="turno ${lato} ${i ? "dopo" : ""} ${qui}"><div class="titolo">${esc(b.nomi[i])}</div><div class="incontri">${incontri.map((x) => incontroBracket(x, i, vuoto)).join("")}</div></div>`;
+    return `<div class="turno ${lato} ${i ? "dopo" : ""} ${qui}"><div class="titolo">${esc(b.nomi[i])}</div><div class="incontri">${incontri.map((x) => incontroBracket(x, i, vuoto, segui)).join("")}</div></div>`;
   };
   const prima = b.turni.slice(0, ultimo).map((_, i) => i);
   return `<div class="carta"><h3>Tabellone</h3><div class="scorre tabellone"><div class="bracket">${prima.map((i) => colonna(i, "sinistra")).join("")}${colonna(ultimo, "centro")}${prima.reverse().map((i) => colonna(i, "destra")).join("")}</div></div>
@@ -2286,7 +2303,7 @@ async function ufficioMeta() {
 function cartaScegliAvversario(p) {
   if (!p.scegli) return "";
   const voci = p.scegli.map((x) => `<button class="voce" data-azione="scegli-avversario" data-club="${x.club.numero}" data-nome="${esc(x.club.nome)}">${mini(x.club)}
-    <div class="corpo"><div class="nome">${esc(x.club.nome)}</div><div class="dett">${x.posizione}° in classifica · ${x.vinte}-${x.perse} · tu contro di loro ${x.contro[0]}-${x.contro[1]}</div></div>
+    <div class="corpo"><div class="nome">${esc(x.club.nome)}</div><div class="dett">${x.posizione}° in classifica · ${x.vinte}–${x.perse} · tu contro di loro ${x.contro[0]}–${x.contro[1]}</div></div>
     <div class="valore">Sfidala</div></button>`).join("");
   return `<div class="carta in-evidenza"><h2>Scegli l'avversario</h2><p>Sei arrivato tra le migliori: decidi tu contro chi giocare il primo turno.</p>
     <p class="tenue piccolo">Tocca un club. Se vai avanti senza scegliere, il tecnico prende quello più debole.</p><div class="lista">${voci}</div></div>`;
@@ -2295,12 +2312,12 @@ function cartaScegliAvversario(p) {
 // LEG261: il torneo per la prima scelta, turno per turno
 function cartaTorneo(t) {
   if (!t) return "";
-  const nome = (c) => `<span class="club-riga">${mini(c)}<span>${esc(c.nome)}</span></span>`;
+  const prossime = t.prossime.map((x) => rigaSerie({ chiave: "", gare: [], alta: x.casa, bassa: x.ospite, utente: x.utente })).join("");
   const turni = t.turni.map((x) => `<h4>${esc(x[0].turno)}</h4><div class="risultati">${x.map(rigaSerie).join("")}</div>`).reverse().join("");
   return `<div class="carta"><h3>${esc(t.nome)}</h3>
     ${t.scelte.length ? `<p class="piccolo">Prime scelte del draft: ${t.scelte.map((c, i) => `<b>${i + 1}ª</b> ${esc(c.nome)}`).join(", ")}.</p>`
     : `<p class="tenue piccolo">Gare secche, in casa di chi è arrivato più in basso. Chi vince ha la prima scelta, poi l'altra finalista, la terza e la quarta.</p>`}
-    ${t.prossime.length ? `<h4>${esc(t.prossime[0].turno)}</h4>${t.prossime.map((x) => `<p class="piccolo ${x.utente ? "forte" : ""}">${esc(x.casa.nome)} – ${esc(x.ospite.nome)}</p>`).join("")}` : ""}
+    ${prossime ? `<h4>${esc(t.prossime[0].turno)}</h4><div class="risultati">${prossime}</div>` : ""}
     ${t.riposano.length ? `<p class="tenue piccolo">Passano il turno senza giocare: ${t.riposano.map((c) => esc(c.nome)).join(", ")}.</p>` : ""}${turni}</div>`;
 }
 
@@ -2314,11 +2331,11 @@ function testoPlayoff(p) {
   if (p.scelta_vinta) return [`Hai vinto ${laN(p.scelta_vinta)} scelta`, "Il torneo è finito. Puoi guardare i playoff fino alla fine.", false];
   if (p.play_in) return ["Play-in", "Ti giochi l'accesso ai playoff in gare secche.", true];
   if (p.attesa) return ["Playoff: sei già dentro", "Aspetti la fine del play-in per conoscere l'avversaria.", false];
-  if (p.fuori && p.turno) return [`Eliminato: ${p.turno}`, `Fuori contro ${esc(p.avversario)}, ${p.vinte}-${p.perse}. Puoi guardare i playoff fino alla fine.`, false];
+  if (p.fuori && p.turno) return [`Eliminato: ${p.turno}`, `Fuori contro ${esc(p.avversario)}, ${p.vinte}–${p.perse}. Puoi guardare i playoff fino alla fine.`, false];
   if (p.torneo_poi) return ["Fuori dai playoff", "Finito il play-in, le squadre fuori si giocano le prime scelte del draft in un torneo.", false];
   if (p.fuori) return ["Fuori dai playoff", "Puoi guardare i playoff fino alla fine.", false];
-  if (p.finita) return [`${p.turno}: passi il turno`, `Battuti ${esc(p.avversario)} ${p.vinte}-${p.perse}. Aspetti la fine delle altre serie.`, false];
-  return [`${p.turno} contro ${esc(p.avversario)}`, `Serie ${p.vinte}-${p.perse}; la prossima è gara ${p.vinte + p.perse + 1}.`, true];
+  if (p.finita) return [`${p.turno}: passi il turno`, `Battuti ${esc(p.avversario)} ${p.vinte}–${p.perse}. Aspetti la fine delle altre serie.`, false];
+  return [`${p.turno} contro ${esc(p.avversario)}`, `Serie ${p.vinte}–${p.perse}; la prossima è gara ${p.vinte + p.perse + 1}.`, true];
 }
 
 async function ufficioPlayoff() {
@@ -2758,7 +2775,8 @@ async function ufficioRiunione() {
       <div class="bottoni"><button class="bottone secondario" data-azione="riunione-decido">Decido io</button></div>
       <p class="tenue piccolo">Con «Decido io» salti il voto: approvi o respingi ogni proposta e puoi aggiungerne altre.</p></div>${scambiDraft()}
     ${r.proposte.map(cartaRiforma).join("")}
-    ${r.presentata ? "" : `<div class="carta"><h3>La tua proposta</h3>${r.da_presentare.length ? `<p class="piccolo">Puoi presentarne una a estate, su un tema che la lega non sta già votando.</p>
+    ${r.presentata ? "" : `<div class="carta"><h3>La tua proposta</h3>${r.da_presentare.length ? `<p class="piccolo">Puoi presentarne una a estate, su un tema che la lega non sta già votando${r.da_presentare.some((t) => t.tema === "espansione") ? ": anche un draft di espansione, con quante squadre vuoi" : ""}.</p>
+      ${r.proposte.some((p) => p.tema === "espansione") ? '<p class="tenue piccolo">Un\'espansione è già al voto: con «Decido io» puoi cambiare quante squadre entrano.</p>' : ""}
       <div class="bottoni"><button class="bottone secondario" data-azione="riunione-presenta">Presenta una proposta</button></div>`
     : '<p class="tenue piccolo">Quest\'estate non c\'è un altro tema da proporre: sono già in discussione o sono stati decisi da poco.</p>'}</div>`}
     <div class="carta"><div class="bottoni"><button class="bottone" data-azione="riunione-vota">Conferma i voti</button></div></div>${cartaRegoleLega(d)}`;
@@ -2775,7 +2793,8 @@ function riunioneDecisa(d) {
   const r = d.oggi;
   const carta = (p) => `<div class="carta proposta-lega"><h3>${esc(p.titolo)}</h3>${cambioRegola(p)}
     <p class="tenue piccolo">${esc(p.quando)} ${testoPosizioni(p)}</p>
-    <div class="bottoni" data-voti="${esc(p.tema)}">${bottoneVoto(p.tema, true)}${bottoneVoto(p.tema, false)}</div></div>`;
+    <div class="bottoni" data-voti="${esc(p.tema)}">${bottoneVoto(p.tema, true)}${bottoneVoto(p.tema, false)}</div>
+    ${p.tema === "espansione" && r.da_decidere.some((t) => t.tema === p.tema) ? '<div class="bottoni"><button class="bottone secondario piccolo" data-azione="riunione-presenta">Cambia quante squadre</button></div>' : ""}</div>`;
   return `<div class="carta in-evidenza"><h2>Riunione di lega: decidi tu</h2>
       <p>Ogni proposta passa o non passa come dici tu: il voto degli altri club non conta, e nemmeno i voti che hai promesso.</p>
       <div class="bottoni"><button class="bottone secondario" data-azione="riunione-decido">Torna al voto della lega</button></div></div>
@@ -2785,13 +2804,36 @@ function riunioneDecisa(d) {
     <div class="carta"><div class="bottoni"><button class="bottone" data-azione="riunione-vota">Conferma le decisioni</button></div></div>${cartaRegoleLega(d)}`;
 }
 
+// LEG310: il draft di espansione sta in cima, con la scelta di quante squadre nuove
+let espansioneAperta = null;   // {tema, squadre, decido, giaDentro: a quante squadre porta la proposta già sul tavolo}
+function cartaProponiEspansione() {
+  const { tema: t, squadre, giaDentro } = espansioneAperta;
+  const parti = t.opzioni.findIndex((o) => o.nuove === (squadre % 2 ? 1 : 2));   // di solito si resta pari
+  return `<div class="carta"><h3>Draft di espansione</h3>
+    <p class="piccolo">L'estate prossima entrano squadre nuove, che scelgono tra i giocatori non protetti degli altri club. Oggi la lega ha ${esc(t.oggi)}.${giaDentro ? ` La proposta sul tavolo porta la lega a ${esc(giaDentro)}: qui la cambi.` : ""}</p>
+    <div class="campo"><label for="esp-quante">Quante squadre nuove</label><select id="esp-quante">${t.opzioni.map((o, i) =>
+      `<option value="${i}" ${i === Math.max(0, parti) ? "selected" : ""}>${o.nuove} · si passa a ${esc(o.dopo)}</option>`).join("")}</select></div>
+    <div id="esp-dettagli">${dettagliEspansione(Math.max(0, parti))}</div></div>`;
+}
+
+function dettagliEspansione(i) {
+  const { tema: t, squadre, decido, giaDentro } = espansioneAperta, o = t.opzioni[i];
+  return `<p class="piccolo">Ogni squadra giocherà ${o.partite} partite di regular season.${(squadre + o.nuove) % 2 ? " Con un numero dispari di squadre, a ogni giornata una riposa." : ""}</p>
+    <p class="piccolo"><b>Chi ci guadagna:</b> ${esc(o.conviene)}.</p><p class="piccolo"><b>Chi ci perde:</b> ${esc(o.non_conviene)}.</p>
+    ${decido ? "" : '<p class="tenue piccolo">Oltre le due squadre, più ne proponi e meno piace agli altri club.</p>'}
+    <div class="bottoni"><button class="bottone secondario piccolo" data-azione="riunione-proponi" data-tema="${esc(t.tema)}" data-opzione="${i}" data-titolo="${esc(o.titolo)}" data-dopo="${esc(o.dopo)}">${giaDentro ? "Cambiala" : decido ? "Aggiungila" : "Presentala"}</button></div>`;
+}
+
 // La proposta tua: ogni tema con i valori possibili e a chi convengono
 function apriPresenta() {
   return chiediFoglio("presenta", () => chiama("riunioni"), ({ oggi: r }) => {
-    const { decido } = sceltaVoti;
+    const { decido } = sceltaVoti, temi = decido ? r.da_decidere : r.da_presentare;
+    const tema = temi.find((t) => t.tema === "espansione"), sulTavolo = r.proposte.find((p) => p.tema === "espansione");
+    espansioneAperta = tema && { tema, squadre: r.squadre, decido, giaDentro: sulTavolo ? sulTavolo.dopo : "" };
     apriFoglio(`<h2>${decido ? "Aggiungi" : "Presenta"} una proposta</h2>
       <p class="tenue piccolo">${decido ? "Quante ne vuoi, una per tema: poi le approvi tu." : "Una sola a estate, e dopo non si ritira. Gli altri club decidono subito, guardando al loro interesse; il tuo voto è sì."}</p>
-      ${perGruppo(decido ? r.da_decidere : r.da_presentare).map(([nome, temi]) => `<details class="gruppo-regole temi"><summary>${esc(nome)} <span class="tenue">(${temi.length})</span></summary>${temi.map((t) => `<div class="carta"><h3>${esc(t.nome)}</h3><p class="tenue piccolo">Oggi: ${esc(t.oggi)}.</p>
+      ${tema ? cartaProponiEspansione() : ""}
+      ${perGruppo(temi.filter((t) => t !== tema)).map(([nome, temi]) => `<details class="gruppo-regole temi"><summary>${esc(nome)} <span class="tenue">(${temi.length})</span></summary>${temi.map((t) => `<div class="carta"><h3>${esc(t.nome)}</h3><p class="tenue piccolo">Oggi: ${esc(t.oggi)}.</p>
         ${t.opzioni.map((o, i) => `<div class="opzione-lega"><p><b>${esc(maiuscola(o.dopo))}</b></p>
           <p class="piccolo"><b>Chi ci guadagna:</b> ${esc(o.conviene)}.</p><p class="piccolo"><b>Chi ci perde:</b> ${esc(o.non_conviene)}.</p>
           <div class="bottoni"><button class="bottone secondario piccolo" data-azione="riunione-proponi" data-tema="${esc(t.tema)}" data-opzione="${i}" data-titolo="${esc(o.titolo)}" data-dopo="${esc(o.dopo)}">${decido ? "Aggiungila" : "Presentala"}</button></div></div>`).join("")}</div>`).join("")}</details>`).join("")}`);
@@ -2800,7 +2842,10 @@ function apriPresenta() {
 
 async function presentaProposta(el) {
   const { tema, opzione, titolo, dopo } = el.dataset;
-  if (sceltaVoti.decido) return azione("presenta", { tema, opzione: Number(opzione), decido: true }, "Aggiungo la proposta…");
+  if (sceltaVoti.decido) {
+    sceltaVoti.voti[tema] = true;
+    return azione("presenta", { tema, opzione: Number(opzione), decido: true }, "Aggiungo la proposta…");
+  }
   if (!(await conferma({ titolo: "Presentare questa proposta?", testo: `${titolo}: ${dopo}. È una sola a estate e non si ritira.`, si: "Presentala" }))) return;
   if (await azione("presenta", { tema, opzione: Number(opzione) }, "I club la leggono…")) avviso("Proposta presentata: guarda che aria tira", true);
 }
@@ -4930,11 +4975,11 @@ function controproponi(el) {
   const ricevuta = el.dataset.indice != null;
   const p = ricevuta ? f.ricevute[Number(el.dataset.indice)] : f.controproposte.find((x) => x.club.numero === Number(el.dataset.club));
   if (!p) return avviso("La proposta non c'è più");
-  const club = p.club.numero;
+  const club = p.club.numero, memoria = memoriaFogli();
   azzeraScambio(club);
   riempiScambio(p);
   const partenza = { tipo: ricevuta ? "ricevuta" : "contro", club, dai: p.dai, ricevi: p.ricevi };
-  if (!fogliAperti() || !$("#scambio")) return apriScambio(club, [], partenza);
+  if (!nelFoglio("#scambio")) return apriScambio(club, [], partenza, memoria);
   partenzaScambio = partenza;
   latoScambio = "ricevi";
   ruoloScambio = "";
@@ -4949,7 +4994,7 @@ function opzioniClubScambio(club, esclusi = []) {
   return opzioniSelect(altri, club ?? "", "Scegli un club");
 }
 
-function apriScambio(club = scambio.club, ricevi = [], partenza = null) {
+function apriScambio(club = scambio.club, ricevi = [], partenza = null, memoria = memoriaFogli()) {
   if (!stato.scambi) return avviso("La finestra degli scambi è chiusa");
   if (club !== scambio.club || (partenzaScambio && !partenza)) azzeraScambio(club);   // una controproposta lasciata a metà non resta
   partenzaScambio = partenza;
@@ -4962,7 +5007,7 @@ function apriScambio(club = scambio.club, ricevi = [], partenza = null) {
     <p class="tenue piccolo">Il club risponde secondo le sue stime: accetta se ci guadagna. I contratti passano come sono; se rifiuta, può farti una controproposta.</p>
     <div class="campo"><label for="sc-club">Con</label><select id="sc-club">${opzioniClubScambio(club)}</select>
       <button class="link piccolo" data-azione="apri-tavolo">Aggiungi un altro club</button></div>
-    <div id="scambio"></div>`);
+    <div id="scambio"></div>`, memoria);
   caricaScambio();
 }
 
@@ -5349,11 +5394,11 @@ async function proponiScambio() {
     disegna();
     return avviso(`Scambio fatto con ${nome}`, true);
   }
-  // DEC52: la risposta resta nel foglio dello scambio, con la proposta com'era
-  rispostaScambio = { club, motivo: r.motivo, ...proposti };
-  if (indicePartenza() < 0) partenzaScambio = null;   // la controproposta del club da cui eri partito non c'è più
+  // DEC52: la risposta resta nel foglio dello scambio, con la proposta com'era (prima ci si torna: ha i suoi dati)
   disegna();
   if ($("#riepilogo-scambio")) indietro();
+  rispostaScambio = { club, motivo: r.motivo, ...proposti };
+  if (indicePartenza() < 0) partenzaScambio = null;   // la controproposta del club da cui eri partito non c'è più
   const sel = $("#sc-club");
   if (sel) sel.innerHTML = opzioniClubScambio(club);
   await caricaScambio();
@@ -5390,12 +5435,13 @@ let offerteRicerca = null;    // l'ultima risposta del motore: {dai, offerte, in
 
 function apriRicerca(dai = []) {
   if (!stato.scambi) return avviso("La finestra degli scambi è chiusa");
+  const memoria = memoriaFogli();
   ricerca = [...dai];
   ruoloRicerca = "";
   rosaRicerca = null;
   apriFoglio(`<h2>Cerca offerte</h2>
     <p class="tenue piccolo">Scegli chi metti sul mercato: i club interessati ti fanno un'offerta, secondo le loro stime. Cercare non conta come proposta: nessun club diventa più esigente.</p>
-    <div id="ricerca"></div>`);
+    <div id="ricerca"></div>`, memoria);
   caricaRicerca();
 }
 
@@ -5462,10 +5508,11 @@ async function cercaOfferte() {
     return avviso(e.message);
   }
   if (s && s.fase) stato = s;
+  const memoria = memoriaFogli();
   // con i no detti a ogni club al momento della ricerca: le offerte valgono finché non cambiano
   offerteRicerca = { ...s.offerte_scambio, rifiuti: { ...((stato.scambi && stato.scambi.rifiuti) || {}) } };
-  if ($("#offerte-ricerca")) $("#foglio-contenuto").innerHTML = htmlOfferte();
-  else apriFoglio(htmlOfferte());
+  if (nelFoglio("#offerte-ricerca")) $("#foglio-contenuto").innerHTML = htmlOfferte();
+  else apriFoglio(htmlOfferte(), memoria);
 }
 
 function htmlOfferte() {
@@ -5527,9 +5574,9 @@ async function accettaPronto(club, dai, ricevi, rifiuti, titolo, rifai) {
 
 // Il foglio dello scambio con quel club, già compilato con l'offerta
 function modificaOfferta(el) {
-  const o = offerteRicerca, a = o.offerte[Number(el.dataset.indice)];
+  const o = offerteRicerca, a = o.offerte[Number(el.dataset.indice)], memoria = memoriaFogli();
   compilaScambio(a.club.numero, o.dai, a.ids);
-  apriScambio(a.club.numero);
+  apriScambio(a.club.numero, [], null, memoria);
 }
 
 function compilaScambio(club, dai, ricevi) {
@@ -5546,11 +5593,12 @@ let prezzo = null;   // {club, scelti, ruolo, rosa, risposta, rifiuti, daScambio
 
 function apriPrezzo(club = null, scelti = []) {
   if (!stato.scambi) return avviso("La finestra degli scambi è chiusa");
+  const memoria = memoriaFogli();
   prezzo = { club, scelti: [...scelti], ruolo: "", rosa: null, risposta: null, rifiuti: {}, daScambio: false };
   apriFoglio(`<h2 id="scelta-prezzo">Che cosa volete per lui?</h2>
     <p class="tenue piccolo">Scegli chi ti interessa di un club: ti dice che cosa vorrebbe in cambio. Chiedere non conta come proposta: il club non diventa più esigente.</p>
     <div class="campo"><label for="pz-club">Chiedi a</label><select id="pz-club">${opzioniClubScambio(club)}</select></div>
-    <div id="prezzo"></div>`);
+    <div id="prezzo"></div>`, memoria);
   return caricaPrezzo();
 }
 
@@ -5598,19 +5646,21 @@ async function chiediPrezzo(club, scelti, daScambio = false) {
     return avviso(e.message);
   }
   if (s && s.fase) stato = s;
+  const memoria = memoriaFogli();
   prezzo = { ...(prezzo && prezzo.club === club ? prezzo : { ruolo: "", rosa: null }), club, scelti: [...scelti], daScambio,
     risposta: s.prezzo_scambio, rifiuti: { ...((stato.scambi && stato.scambi.rifiuti) || {}) } };
-  if ($("#risposta-prezzo")) $("#foglio-contenuto").innerHTML = htmlPrezzo();
-  else apriFoglio(htmlPrezzo());
+  if (nelFoglio("#risposta-prezzo")) $("#foglio-contenuto").innerHTML = htmlPrezzo();
+  else apriFoglio(htmlPrezzo(), memoria);
 }
 
 function htmlPrezzo() {
   const r = prezzo.risposta, nome = esc(r.club.nome);
   const cosa = esc(inFilaE(r.chiesti.map((x) => x.breve || x.nome)));
   const titolo = `<h2 id="risposta-prezzo">Che cosa vogliono per ${cosa}</h2>`;
-  const altro = prezzo.daScambio ? "" : `<div class="bottoni"><button class="bottone secondario" data-azione="prezzo-cambia">Cambia che cosa chiedi</button></div>`;
+  const altro = prezzo.daScambio ? "" : `<div class="bottoni"><button class="bottone secondario" data-azione="prezzo-altro">Chiedi per qualcun altro</button>
+    <button class="bottone secondario" data-azione="prezzo-cambia">Cambia questa richiesta</button></div>`;
   if (!r.richieste.length) {
-    return `${titolo}<div class="carta"><h3>${mini(r.club)} ${nome} non ${r.chiesti.length === 1 && r.chiesti[0].tipo === "giocatore" ? "lo cede" : "accetta"}</h3><p>«${esc(r.motivo)}»</p>
+    return `${titolo}<div class="carta offerta"><h3>${mini(r.club)} <span>${nome} non ${r.chiesti.length === 1 && r.chiesti[0].tipo === "giocatore" ? "lo cede" : "accetta"}</span></h3><p>«${esc(r.motivo)}»</p>
       <p class="tenue piccolo">Prova a chiedere altro, o a cambiare prima la tua squadra. Puoi anche proporre tu uno scambio: se dice no, può farti una controproposta.</p></div>${altro}`;
   }
   const carte = r.richieste.map((a, i) => {
@@ -5622,7 +5672,7 @@ function htmlPrezzo() {
       <div class="bottoni"><button class="bottone" data-azione="accetta-prezzo" data-indice="${i}">Accetta</button>
         <button class="bottone secondario" data-azione="modifica-prezzo" data-indice="${i}">Modifica</button></div></div>`;
   }).join("");
-  return `${titolo}<p class="piccolo nota-prezzo">${mini(r.club)}<span><b>${nome}</b> ${r.richieste.length > 1 ? `ha ${r.richieste.length} richieste: ne basta una` : "ha una richiesta"}.</span></p>
+  return `${titolo}<div class="piccolo nota-prezzo">${mini(r.club)}<span><b>${nome}</b> ${r.richieste.length > 1 ? `ha ${r.richieste.length} richieste: ne basta una` : "ha una richiesta"}.</span></div>
     <p class="tenue piccolo">Se accetti, lo scambio è fatto subito. Con «Modifica» puoi offrire di meno, ma ogni no rende il club un po' più esigente.</p>
     ${carte}${altro}`;
 }
@@ -5636,17 +5686,21 @@ function accettaPrezzo(el) {
 function modificaPrezzo(el) {
   const p = prezzo, a = p.risposta.richieste[Number(el.dataset.indice)];
   if (p.daScambio) indietro();
+  const memoria = memoriaFogli();
   compilaScambio(p.club, ...a.ids);
-  if (!p.daScambio || !$("#scambio")) return apriScambio(p.club);
+  if (!p.daScambio || !nelFoglio("#scambio")) return apriScambio(p.club, [], null, memoria);
   caricaScambio();
   $(".foglio-corpo").scrollTop = 0;
 }
 
-// Dal foglio delle richieste a quello dove si sceglie che cosa chiedere, che può essere già lì sotto
-function cambiaPrezzo() {
-  const { club, scelti } = prezzo;
+// Dal foglio delle richieste a quello dove si sceglie che cosa chiedere, che può essere già lì sotto: con la scelta
+// di prima, o vuoto per chiedere di un altro
+function cambiaPrezzo(daCapo = false) {
+  const { club } = prezzo, scelti = daCapo ? [] : prezzo.scelti;
   indietro();
-  if (!fogliAperti() || !$("#scelta-prezzo")) apriPrezzo(club, scelti);
+  if (!nelFoglio("#scelta-prezzo") || prezzo.club !== club) return apriPrezzo(club, scelti);
+  prezzo.scelti = [...scelti];
+  ridisegnaPrezzo();
 }
 
 // ------------------------------------------------------------ scambi a 3 o 4 squadre (DEC130, LEG279, LEG280)
@@ -5668,12 +5722,12 @@ function mettiMosse(mosse) {
 
 function apriTavolo() {
   if (!stato.scambi) return avviso("La finestra degli scambi è chiusa");
-  const io = stato.club.numero, { club } = scambio, el = elementiScambio();
+  const io = stato.club.numero, { club } = scambio, el = elementiScambio(), memoria = memoriaFogli();
   tavolo = { club: [club, null], mosse: [], soldi: {}, rose: {}, scheda: io, ruolo: "", aperto: null, anteprima: null, risposta: null };
   if (club != null) mettiMosse([...el.dai.map((id) => ({ id, da: io, a: club })), ...el.ricevi.map((id) => ({ id, da: club, a: io }))]);
   apriFoglio(`<h2>Scambio a 3 o 4 squadre</h2>
     <p class="tenue piccolo">Tocca chi parte e scegli dove va. Ogni club deve dare e ricevere qualcosa, e lo scambio si fa solo se dicono tutti sì.</p>
-    <div id="tavolo"></div>`);
+    <div id="tavolo"></div>`, memoria);
   return caricaTavolo();
 }
 
@@ -6122,7 +6176,7 @@ function cartaTrofeo(x) {
   const mvp = (nome, p) => (p ? `<p class="mvp-trofeo"><span>${nome}</span>${premiato(p)}<small class="tenue">${cifrePremio(x.tipo === "all_star" ? "mvp_all_star" : x.tipo, p)}</small></p>` : "");
   const [a, b] = x.club ? x.club.colori : ["#d9a400", "#fff"];
   const testa = (titolo, nome, grande) => `<div class="fascia-trofeo" style="background:linear-gradient(100deg, ${esc(a)} 0 70%, ${esc(b)} 70% 78%, ${esc(a)} 78%)"></div>
-    ${COPPA_SVG}<h3>${titolo}</h3>${grande ? `<div class="vince">${stemma(x.club.colori, x.club.sigla)}<b>${esc(nome)}</b></div>` : ""}`;
+    ${COPPA_SVG}<h3>${titolo}</h3>${grande ? `<div class="club-trofeo">${stemma(x.club.colori, x.club.sigla)}<b>${esc(nome)}</b></div>` : ""}`;
   let dentro = "";
   if (x.tipo === "coppa") dentro = testa(`${x.mio ? "La coppa è tua" : esc(x.nome)}`, x.club.nome, true) + `<p>${x.mio ? "Hai vinto" : "Vince"} la ${esc(x.nome)} della stagione ${x.stagione}.</p>` + mvp("MVP", x.premiato);
   if (x.tipo === "titolo") dentro = testa(x.mio ? "Il titolo è tuo" : `Campioni della stagione ${x.stagione}`, x.club.nome, true) + `<p>${x.mio ? `Hai vinto il titolo della stagione ${x.stagione}.` : "Vince i playoff e il titolo."}</p>` + mvp("MVP delle finali", x.premiato);
@@ -7353,7 +7407,8 @@ const AZIONI_PAGINA = {
   "prezzo-azzera": () => { prezzo.scelti = []; ridisegnaPrezzo(); },
   "prezzo-cerca": () => chiediPrezzo(prezzo.club, prezzo.scelti),
   "prezzo-scambio": () => chiediPrezzo(scambio.club, elementiScambio().ricevi, true),
-  "prezzo-cambia": cambiaPrezzo,
+  "prezzo-cambia": () => cambiaPrezzo(),
+  "prezzo-altro": () => cambiaPrezzo(true),
   "accetta-prezzo": accettaPrezzo,
   "modifica-prezzo": modificaPrezzo,
   "apri-tavolo": apriTavolo,

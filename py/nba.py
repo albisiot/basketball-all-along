@@ -49,6 +49,11 @@ def anno(dati):
     return int(dati.oggi["stagione"][:4])
 
 
+def soprannomi(dati):
+    """I soprannomi delle 30 squadre, per i nomi brevi della pagina («Portland Trail Blazers» → Trail Blazers)."""
+    return [q["soprannome"] for q in dati_nba(dati).get("squadre", ())]
+
+
 def presenta(dati):
     """Le squadre tra cui sceglie l'utente, in ordine di nome: conference, tecnico, i tre migliori e, per dire a che punto
     è la squadra, il suo posto tra le 30 per la forza degli 8 migliori. Vuoto se i dati non ci sono."""
