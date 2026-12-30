@@ -7,7 +7,8 @@
   il primo escluso del suo ruolo.
 - Partita (LEG177): i due voti più alti sono i capitani e scelgono le squadre; in panchina i tecnici dei primi due club
   della classifica. Si gioca in campo neutro con il motore partita, a ritmo alto e con poca difesa.
-- Giocatore della settimana e del mese (LEG178): dal calendario (LEG156), con le partite di quel periodo.
+- Giocatore della settimana e del mese (LEG178): dal calendario (LEG156), con le partite di quel periodo. Con le
+  conference quelli del mese sono due, uno a Est e uno a Ovest (LEG311).
 
 Servono solo alla storia e alle notizie, come gli altri premi (LEG120): niente energia, infortuni, morale, intesa o
 record; il caso della partita è suo (un seme dalla carriera e dalla stagione), così la lega resta la stessa.
@@ -219,8 +220,10 @@ def finito(tipo, dal, giornata, giornate):
     return giornata - dal + 1 >= GIORNATE_SETTIMANA and oggi.isocalendar()[:2] != prossima.isocalendar()[:2]
 
 
-def chiudi(periodi, premi, giornata, giornate):
-    """Dopo una giornata: assegna i premi dei periodi finiti e li mette in premi (tipo → elenco, dal più vecchio)."""
+def chiudi(periodi, premi, giornata, giornate, est=()):
+    """Dopo una giornata: assegna i premi dei periodi finiti e li mette in premi (tipo → elenco, dal più vecchio).
+    est: i club della conference dell'Est (LEG259), vuoto senza conference; con le conference il giocatore del mese è uno
+    per ognuna, prima quello dell'Est (LEG311)."""
     for tipo in PERIODI:
         if tipo not in periodi:
             continue
@@ -228,16 +231,21 @@ def chiudi(periodi, premi, giornata, giornate):
         if not finito(tipo, dal, giornata, giornate):
             continue
         del periodi[tipo]
-        vince = migliore(stat, giornata - dal + 1)
-        if vince is not None:
+        ovest = [k for k in stat.squadre if k not in est]
+        for nome, club in ((cal.EST, est), (cal.OVEST, ovest)) if est and tipo == MESE else ((None, None),):
+            vince = migliore(stat, giornata - dal + 1, club)
+            if vince is None:
+                continue
             x = stat.giocatori[vince]
             s = stat.squadre[x["squadra"]]
             premi.setdefault(tipo, []).append({
                 "id": vince, "club": x["squadra"], "dal": dal, "al": giornata, "cifre": sts.cifre_premio(x),
-                "vinte": s["vinte"], "perse": s["giocate"] - s["vinte"]})
+                "vinte": s["vinte"], "perse": s["giocate"] - s["vinte"], **({"conference": nome} if nome else {})})
 
 
-def migliore(stat, giornate):
-    """LEG178: il voto più alto (LEG176) tra chi ha giocato almeno il 60% delle giornate del periodo."""
-    ammessi = [i for i, x in stat.giocatori.items() if x["partite"] >= sts.QUOTA_PREMI * giornate]
+def migliore(stat, giornate, club=None):
+    """LEG178: il voto più alto (LEG176) tra chi ha giocato almeno il 60% delle giornate del periodo; club: solo tra chi
+    alla fine del periodo gioca in uno di questi (LEG311), None = tutti."""
+    ammessi = [i for i, x in stat.giocatori.items()
+               if x["partite"] >= sts.QUOTA_PREMI * giornate and (club is None or x["squadra"] in club)]
     return max(ammessi, key=lambda i: (voto(stat, stat.giocatori[i]), i)) if ammessi else None

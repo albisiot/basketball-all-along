@@ -2033,7 +2033,8 @@ function cartaClassifica(tutta) {
   return `<div class="carta"><h3>Classifica${cl.nome ? ` · ${esc(cl.nome)}` : ""}${cl.finale ? "" : " provvisoria"}</h3><table class="tabella"><thead><tr><th></th><th class="sx">Club</th><th>V</th><th>P</th><th>%</th><th>Serie</th></tr></thead><tbody>
     ${cl.righe.slice(da, da + 7).map((r) => `<tr class="${r.club.numero === stato.club.numero ? "mia" : ""}"><td>${r.posizione}</td>
       <td class="sx"><span class="club-riga">${mini(r.club)}<span>${esc(r.club.nome)}</span></span></td><td>${r.vinte}</td><td>${r.perse}</td>
-      <td>${num(r.percentuale * 100, 0)}</td><td>${esc(r.striscia)}</td></tr>`).join("")}</tbody></table></div>`;
+      <td>${num(r.percentuale * 100, 0)}</td><td>${esc(r.striscia)}</td></tr>`).join("")}</tbody></table>
+    ${cl.nome ? `<p class="piccolo sotto">In tutta la lega sei ${tutta.righe.find(mio).posizione}° su ${tutta.righe.length}. <button class="link" data-azione="vai-totale">Classifica totale</button></p>` : ""}</div>`;
 }
 
 function cartaSquadra() {
@@ -5983,7 +5984,7 @@ const VOCI_SQUADRE = [["netto", "NET", "differenza tra i due rating"], ["offensi
 let sceltaSquadre = { voce: "netto", competizione: "regular" };
 let sceltaGrafici = { vista: "squadra", rivale: null, voce: "punti" };   // DEC133
 let sezioneLega = "classifica";
-let vistaClassifica = "vittorie";   // DEC127: vittorie o forza
+let vistaClassifica = "vittorie";   // DEC127: vittorie o forza; DEC147: con le conference anche totale
 let vistaDraft = "giovani";         // DEC128: giovani o mock
 let vistaStelle = "partita";        // DEC135: partita, gare o giovani
 let sceltaLeader = { statistica: "punti", competizione: "regular", ordine: "media" };
@@ -6011,15 +6012,22 @@ function gruppiClassifica(cl) {
   return cl.gruppi.map((g) => ({ nome: g.nome, righe: g.club.map((k, i) => ({ ...riga.get(k), posizione: i + 1, distacco: riga.get(k).distacco - riga.get(g.club[0]).distacco })) }));
 }
 
-function tabellaClassifica(cl) {
-  const z = cl.zone;
-  const righe = cl.righe.map((r) => `<tr class="${r.club.numero === stato.club.numero ? "mia" : ""} ${r.posizione <= z.playoff ? "z-playoff" : r.posizione <= z.play_in ? "z-playin" : ""}" data-rosa="${r.club.numero}" tabindex="0">
-    <td class="sx fisso"><span class="club-riga"><b class="num">${r.posizione}</b>${mini(r.club)}<span>${esc(r.club.nome)}</span></span></td>
+// DEC147: con le conference anche la classifica di tutta la lega; i posti ai playoff restano quelli della conference
+function righeTotali(cl) {
+  const posto = new Map(gruppiClassifica(cl).flatMap((g) => g.righe.map((r) => [r.club.numero, { conference: g.nome, posto: r.posizione }])));
+  return cl.righe.map((r) => ({ ...r, ...posto.get(r.club.numero) }));
+}
+
+function tabellaClassifica(cl, totale = false) {
+  const z = cl.zone, di = totale ? " di ogni conference" : "";
+  const zona = (n) => (n <= z.playoff ? "z-playoff" : n <= z.play_in ? "z-playin" : "");
+  const righe = cl.righe.map((r) => `<tr class="${r.club.numero === stato.club.numero ? "mia" : ""} ${zona(r.posto || r.posizione)}" data-rosa="${r.club.numero}" tabindex="0">
+    <td class="sx fisso"><span class="club-riga"><b class="num">${r.posizione}</b>${mini(r.club)}<span>${esc(r.posto ? nomeBreve(r.club.nome) : r.club.nome)}${r.posto ? `<span class="sotto-nome">${r.posto}° a ${esc(r.conference)}</span>` : ""}</span></span></td>
     <td>${r.vinte}</td><td>${r.perse}</td><td>${num(r.percentuale * 100, 0)}</td><td>${r.distacco ? num(r.distacco, r.distacco % 1 ? 1 : 0) : "–"}</td>
     <td>${esc(r.striscia)}</td><td>${r.ultime[0]}-${r.ultime[1]}</td></tr>`).join("");
   return `<div class="scorre"><table class="tabella classifica"><thead><tr><th class="sx fisso">Club</th><th>V</th><th>P</th><th>%</th><th>Dist.</th><th>Serie</th><th>Ult. 10</th></tr></thead>
     <tbody>${righe}</tbody></table></div>
-    <p class="tenue piccolo"><span class="zona z-playoff"></span> playoff (le prime ${z.playoff})${z.play_in > z.playoff ? ` · <span class="zona z-playin"></span> play-in (fino ${allaN(z.play_in)})` : ""}. Tocca un club per la sua rosa.</p>`;
+    <p class="tenue piccolo"><span class="zona z-playoff"></span> playoff (le prime ${z.playoff}${di})${z.play_in > z.playoff ? ` · <span class="zona z-playin"></span> play-in (fino ${allaN(z.play_in)})` : ""}. Tocca un club per la sua rosa.</p>`;
 }
 
 // DEC127, LEG275: la classifica di forza. Prima della stagione dice anche chi sono i più forti di ogni club
@@ -6113,9 +6121,9 @@ const cifrePremio = (k, x) => {
 };
 const PREMI_WEEKEND = ["mvp_giovani", "gara_tre", "gara_schiacciate", "gara_abilita"];   // DEC135
 const PREMI_DURANTE = ["all_star", "mvp_all_star", ...PREMI_WEEKEND, "mese", "settimana"];   // DEC76: non aspettano la fine della stagione
-const righePremio = (k, v) => (Array.isArray(v) ? v : [v]).map((x) => {
+const righePremio = (k, v, prima = () => "") => (Array.isArray(v) ? v : [v]).map((x) => {
   const c = cifrePremio(k, x);
-  return `<div class="premiato">${premiato(x)}${c ? `<div class="tenue piccolo">${c}</div>` : ""}</div>`;
+  return `<div class="premiato">${prima(x)}${premiato(x)}${c ? `<div class="tenue piccolo">${c}</div>` : ""}</div>`;
 }).join("");
 
 // ---------------- DEC125: gli avvisi dei trofei
@@ -6127,7 +6135,7 @@ const COPPA_SVG = '<svg class="coppa" viewBox="0 0 48 48" aria-hidden="true"><pa
 const elencoNomi = (xs) => xs.map((x) => esc(x.nome)).join(", ").replace(/, ([^,]*)$/, " e $1");
 const TESTI_TROFEI = {   // titolo e riga sotto di un premio piccolo
   settimana: (x) => [`Giocatore della settimana (${esc(x.quando)})`, premiatoBreve(x)],
-  mese: (x) => [`Giocatore del mese (${esc(x.quando)})`, premiatoBreve(x)],
+  mese: (x) => [`Giocatore del mese${x.conference ? ` dell'${esc(x.conference)}` : ""} (${esc(x.quando)})`, premiatoBreve(x)],   // LEG311
   convocati: (x) => (x.miei.length ? [`${x.miei.length === 1 ? "Convocato" : "Convocati"} all'All-Star Game`, elencoNomi(x.miei)] : ["All-Star Game: ecco i 24 convocati", `In testa ai voti ${elencoNomi(x.capitani)}`]),
   summer: (x) => [`${esc(x.club.nome)} vince la Summer League`, x.premiato ? `MVP ${esc(x.premiato.nome)}` : ""],
 };
@@ -6136,7 +6144,7 @@ const premiatoBreve = (x) => `${esc(x.premiato.nome)}, ${x.mio ? "della tua squa
 // Più premi piccoli insieme: in una riga chi li ha vinti; se sono tanti si parla solo dei tuoi, il resto con un tocco
 function rigaPremi(xs) {
   const nomi = { settimana: "settimana", mese: "mese", convocati: "All-Star", summer: "Summer League" };
-  const uno = (x) => `${nomi[x.tipo]}: ${x.tipo === "convocati" ? (x.miei.length ? elencoNomi(x.miei) : "ecco i convocati") : esc(x.premiato ? x.premiato.nome : x.club.nome)}`;
+  const uno = (x) => `${nomi[x.tipo]}${x.conference ? ` a ${esc(x.conference)}` : ""}: ${x.tipo === "convocati" ? (x.miei.length ? elencoNomi(x.miei) : "ecco i convocati") : esc(x.premiato ? x.premiato.nome : x.club.nome)}`;
   const miei = xs.filter((x) => x.mio);
   if (xs.length <= 3) return maiuscola(xs.map(uno).join(" · "));
   return miei.length ? `${miei.length === 1 ? "Uno è tuo" : `${miei.length} sono tuoi`} · ${miei.slice(-2).map(uno).join(" · ")}` : "Tocca per vedere chi li ha vinti";
@@ -6432,9 +6440,13 @@ const SEZIONI_LEGA_F = {
     const [cl, fo] = await Promise.all([chiama("classifica"), chiama("classifica_forza")]);
     const giocata = cl.righe.length && cl.giornata;
     if (!giocata) return fo.righe.length ? cartaForza(fo) : vuoto("La classifica comincia con la prima giornata.");
-    const scelta = fo.righe.length ? `<div class="carta filtri-leader">${segmenti([["vittorie", "Vittorie"], ["forza", "Forza"]], vistaClassifica, "vista-classifica", "Quale classifica")}</div>` : "";
-    if (scelta && vistaClassifica === "forza") return scelta + cartaForza(fo);
-    return `${scelta}<div class="carta"><h3>${cl.finale ? "Classifica finale" : `Giornata ${cl.giornata} di ${cl.giornate}`}</h3>${gruppiClassifica(cl).map((g) =>
+    const viste = [...(cl.gruppi.length ? [["vittorie", cl.gruppi.map((g) => g.nome).join(" e ")], ["totale", "Totale"]] : [["vittorie", "Vittorie"]]), ...(fo.righe.length ? [["forza", "Forza"]] : [])];
+    const vista = viste.some(([k]) => k === vistaClassifica) ? vistaClassifica : "vittorie";
+    const scelta = viste.length > 1 ? `<div class="carta filtri-leader">${segmenti(viste, vista, "vista-classifica", "Quale classifica")}</div>` : "";
+    if (vista === "forza") return scelta + cartaForza(fo);
+    const titolo = `<h3>${cl.finale ? "Classifica finale" : `Giornata ${cl.giornata} di ${cl.giornate}`}</h3>`;
+    if (vista === "totale") return `${scelta}<div class="carta">${titolo}${tabellaClassifica({ ...cl, righe: righeTotali(cl) }, true)}</div>`;
+    return `${scelta}<div class="carta">${titolo}${gruppiClassifica(cl).map((g) =>
       `${g.nome ? `<h4>${esc(g.nome)}</h4>` : ""}${tabellaClassifica({ ...cl, righe: g.righe })}`).join("")}</div>`;
   },
   async risultati() {
@@ -6588,7 +6600,10 @@ const SEZIONI_LEGA_F = {
     const righe = Object.keys(SC().premi).filter((k) => p.premi[k] && !PREMI_DURANTE.includes(k)).map((k) => voce(nomePremio(k), righePremio(k, p.premi[k]))).join("");
     // DEC76: i premi dati durante la stagione, dal più recente
     const periodi = (k) => (p.premi[k] || []).slice().reverse().map((x) => voce(maiuscola(x.quando), righePremio(k, x)));
-    const mesi = periodi("mese"), settimane = periodi("settimana");
+    const settimane = periodi("settimana");
+    // LEG311: con le conference ogni mese ha due premiati, uno a Est e uno a Ovest
+    const diMese = [...new Set((p.premi.mese || []).map((x) => x.quando))].map((q) => p.premi.mese.filter((x) => x.quando === q)).reverse();
+    const mesi = diMese.map((xs) => voce(maiuscola(xs[0].quando), righePremio("mese", xs, (x) => (x.conference ? `<span class="tenue">${esc(x.conference)}:</span> ` : ""))));
     const stelle = p.premi.all_star;
     const corsa = p.stagione === stato.stagione ? cartaCorsa(co) : "";   // DEC127: in cima finché l'MVP non c'è
     return `${p.finita ? "" : corsa}<div class="carta"><h3>Premi della stagione ${p.stagione}</h3>${stagioniP.length > 1 ? `<select id="premi-stagione" aria-label="Stagione">${opzioniSelect(stagioniP, p.stagione)}</select>` : ""}
@@ -6596,7 +6611,7 @@ const SEZIONI_LEGA_F = {
       <div class="tendine">${p.finita && corsa ? tendina("premi-corsa", corsa, "l'ultima classifica", { titolo: "Corsa all'MVP" }) : ""}
       ${stelle ? tendina("premi-stelle", `<div class="carta"><h3>All-Star Weekend</h3>${p.gara ? `<p class="piccolo"><b>${esc(p.gara.squadre[0])} ${p.gara.punti[0]}–${p.gara.punti[1]} ${esc(p.gara.squadre[1])}</b></p>` : ""}
         <div class="lista">${["mvp_all_star", ...PREMI_WEEKEND].filter((k) => p.premi[k]).map((k) => voce(nomePremio(k), righePremio(k, p.premi[k]))).join("")}${voce("Convocati", stelle.map(premiato).join(", "))}</div></div>`, p.premi.mvp_all_star ? `MVP ${esc(p.premi.mvp_all_star.nome)}` : "i convocati") : ""}
-      ${mesi.length ? tendina("premi-mese", `<div class="carta"><h3>${esc(nomePremio("mese"))}</h3><div class="lista">${mesi.join("")}</div></div>`, esc(p.premi.mese[p.premi.mese.length - 1].nome)) : ""}
+      ${mesi.length ? tendina("premi-mese", `<div class="carta"><h3>${esc(nomePremio("mese"))}</h3><div class="lista">${mesi.join("")}</div></div>`, elencoNomi(diMese[0])) : ""}
       ${settimane.length ? tendina("premi-settimana", `<div class="carta"><h3>${esc(nomePremio("settimana"))}</h3><div class="lista">${aPezzi(settimane, 6)}</div></div>`, esc(p.premi.settimana[p.premi.settimana.length - 1].nome)) : ""}</div>`;
   },
   async albo() {
@@ -7350,6 +7365,7 @@ const AZIONI_PAGINA = {
   // DEC48: tabellino ordinabile
   "ordina-tabellino": ordinaTabellino,
   "cal-simula": simulaCalendario,
+  "vai-totale": () => { scheda = "lega"; sezioneLega = "classifica"; vistaClassifica = "totale"; inCima(); disegna(); },   // DEC147
   "vai-forza": () => { scheda = "lega"; sezioneLega = "classifica"; vistaClassifica = "forza"; inCima(); disegna(); },
   "vai-calendario": () => { scheda = "lega"; sezioneLega = "calendario"; calVista = "mese"; calMese = null; inCima(); disegna(); },
   "vai-all-star": () => { scheda = "lega"; sezioneLega = "all_star"; inCima(); disegna(); },

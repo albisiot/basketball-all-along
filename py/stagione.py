@@ -2782,7 +2782,7 @@ def gioca_giornate(lega, fino):
                 sl.da_svincolato(g)
             settimana(lega)
             umore_giornata(lega)
-            asg.chiudi(st.periodi, st.premi_periodi, st.giornata, len(st.calendario))
+            asg.chiudi(st.periodi, st.premi_periodi, st.giornata, len(st.calendario), formato(lega).est)
             if asg.MESE not in st.periodi:   # è finito il mese
                 aggiorna_graduatorie(lega)
         mercato_giornata(lega)

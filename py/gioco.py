@@ -1074,19 +1074,18 @@ class Carriera:
                     self.notizia(f"Tripla doppia di {self.lega.giocatori[gid].nome}: {', '.join(cifre)}.", "utente")
 
     def notizie_premi(self):
-        """DEC76, LEG178: i premi assegnati dopo l'ultima giornata: sempre il giocatore del mese, quello della settimana
-        solo se è dell'utente."""
+        """DEC76, LEG178: i premi assegnati dopo l'ultima giornata: sempre il giocatore del mese (due con le conference,
+        LEG311), quello della settimana solo se è dell'utente."""
         st = self.lega.stagione
-        for tipo, voci in st.premi_periodi.items():
-            if not voci or voci[-1]["al"] != st.giornata:
-                continue
-            v = voci[-1]
-            mio = v["club"] == self.numero
+        for tipo, v in [(tipo, v) for tipo, voci in st.premi_periodi.items() for v in voci if v["al"] == st.giornata]:
+            mio, conference = v["club"] == self.numero, v.get("conference")
             quando = vs.periodo_premio(tipo, v, len(st.calendario))
             nome = self.lega.giocatori[v["id"]].nome
-            self.trofeo(tipo, v["club"], quando=quando, premiato={**vs.giocatore_premio(self, v["id"], v["club"]), "cifre": v["cifre"]})
+            self.trofeo(tipo, v["club"], quando=quando, conference=conference,
+                        premiato={**vs.giocatore_premio(self, v["id"], v["club"]), "cifre": v["cifre"]})
             if tipo == asg.MESE:
-                self.notizia(f"Giocatore del mese ({quando}): {nome} ({self.nome(v['club'])}).",
+                di = f" dell'{conference}" if conference else ""
+                self.notizia(f"Giocatore del mese{di} ({quando}): {nome} ({self.nome(v['club'])}).",
                              "utente" if mio else "lega")
             elif mio:
                 self.notizia(f"Giocatore della settimana ({quando}): {nome}.", "utente")

@@ -2529,8 +2529,8 @@ def mock_draft(car):
 
 def premi_in_corso(car):
     """DEC76, DEC135: i premi che si danno durante la stagione: gli All-Star (con chi è entrato al posto degli
-    infortunati), l'MVP dell'All-Star Game e chi ha vinto le gare del weekend, i giocatori del mese e della settimana, con
-    il club di quel momento e le cifre."""
+    infortunati), l'MVP dell'All-Star Game e chi ha vinto le gare del weekend, i giocatori del mese (con le conference uno
+    per ognuna, e quale: LEG311) e della settimana, con il club di quel momento e le cifre."""
     st = car.lega.stagione
     esito, a = {}, st.all_star
     if a is not None:
@@ -2542,7 +2542,7 @@ def premi_in_corso(car):
         voci = st.premi_periodi.get(tipo)
         if voci:
             esito[tipo] = [{**giocatore_premio(car, v["id"], v["club"]), "cifre": v["cifre"],
-                            "quando": periodo_premio(tipo, v, len(st.calendario)),
+                            "quando": periodo_premio(tipo, v, len(st.calendario)), "conference": v.get("conference"),
                             "squadra": [v["vinte"], v["perse"]]} for v in voci]
     return esito
 
