@@ -1,22 +1,21 @@
 """La carriera «NBA di oggi» (DEC140; SPECIFICA, sezione 4, «NBA di oggi»; LEG299-LEG301): le 30 squadre NBA della
 stagione 2026-27, ognuna con la sua rosa e il suo tecnico, al posto del draft iniziale.
 
-- LEG299: la partenza: 30 club numerati in ordine di nome, tecnico e rosa di oggi, staff scelto dai club, gli altri
-  giocatori NBA svincolati, ogni club conosce i suoi come a fine stagione, i rivali di sempre sono quelli veri;
+- LEG299: la partenza: 30 club numerati in ordine di nome, tecnico e rosa di oggi, staff scelto dai club; ogni club
+  conosce i suoi come a fine stagione, i rivali di sempre sono quelli veri;
 - LEG300: i contratti: chi è stato scelto da poco ha quello da esordiente, con le stagioni che gli restano; gli altri
   come dopo il draft iniziale (LEG083);
-- LEG301: i giocatori di EuroLeague restano in Europa e ogni estate alcuni diventano svincolati.
+- LEG301: tutti gli altri giocatori di oggi, NBA ed EuroLeague, sono svincolati dall'inizio.
 
 Nessun nome di squadra o di persona sta qui: arrivano tutti dal pacchetto (dati.oggi["nba"], strumenti/dati_lega.py).
 Il modulo riceve la Lega come parametro e non importa lega.py.
 """
-import copy
 import math
-import random
 
 import conoscenza as cn
 import contratti as ct
 import draft
+import giocatori as gm
 import mercato as mc
 import staff as sf
 import tecnici as tc
@@ -25,11 +24,6 @@ SQUADRE = 30
 SCELTE = 60                  # scelte di un draft NBA: dove cade un esordiente tra la prima e l'ultima (LEG084)
 ROTAZIONE = 8                # chi conta per dire a che punto è una squadra
 STAGIONI_INTERIM = 1         # LEG299: il contratto di un tecnico ad interim
-# LEG301: chi arriva dall'Europa
-ARRIVI = 4                   # al massimo, ogni estate
-ETA_ARRIVO = 32              # dopo non si muove più
-VALORE_ARRIVO = 60.0         # chi vale meno non ha mercato: resta dov'è
-SCALA_ARRIVO = 4.0           # la probabilità raddoppia ogni 4 punti di valore
 
 
 def dati_nba(dati):
@@ -74,7 +68,7 @@ def presenta(dati):
 
 def comincia(lega, dati, liberi):
     """Tecnici, staff, rose, conoscenza e contratti dei 30 club. dati: quelli del pacchetto; liberi: tutti i giocatori veri
-    di oggi, che da qui stanno nelle rose, tra gli svincolati o in Europa."""
+    di oggi, che da qui stanno nelle rose o tra gli svincolati (LEG301)."""
     nba, per_id = dati_nba(dati), {t.id: t for t in lega.tecnici}
     par, media = lega.regole.cassa, lega.contesto.media_tecnici
     per_sigla = {q["sigla"]: s for q, s in zip(nba["squadre"], lega.squadre)}
@@ -84,9 +78,7 @@ def comincia(lega, dati, liberi):
             draft.prendi(s, lega.giocatori[i])
         lega.rivali.storici[s.numero] = per_sigla[q["rivale"]].numero
     sf.iniziali([lega.per_numero[k] for k in lega.inizio["turni_staff"]], lega.staff, par)
-    svincolati = set(nba["svincolati"])
-    lega.liberi = [g for g in liberi if g.id in svincolati]
-    lega.europa = [g for g in liberi if g.squadra is None and g.id not in svincolati]
+    lega.liberi = [g for g in liberi if g.squadra is None]
     conosce(lega)
     draft.nuove_scelte(lega.squadre, lega.regole.giri_annuali, lega.contesto.stagione)
     rif = lega.contesto.riferimento = mc.riferimento(lega.squadre)
@@ -123,34 +115,14 @@ def esente(regole, stagione):
 
 # ---------------------------------------------------------------- dall'Europa (LEG301)
 
-def valore_oggi(g, stagioni):
-    """Il valore di chi sta ancora in Europa: la sua scheda resta ferma all'inizio della carriera."""
-    g = copy.copy(g)
-    g.imposta_eta(g.eta + stagioni)
-    return g.valore
-
-
-def arrivano(europa, stagioni, rnd, quanti=ARRIVI):
-    """Chi lascia l'Europa quest'estate, tolto dall'elenco: più facilmente i più forti di adesso, mai oltre l'età massima o
-    sotto il valore minimo. stagioni: quante ne sono passate dall'inizio della carriera. Arriva con l'età e il valore di
-    adesso."""
-    valori = {g.id: valore_oggi(g, stagioni) for g in europa if g.eta + stagioni <= ETA_ARRIVO}
-    adatti = [g for g in europa if valori.get(g.id, 0.0) >= VALORE_ARRIVO]
-    pesi = [2 ** ((valori[g.id] - VALORE_ARRIVO) / SCALA_ARRIVO) for g in adatti]
-    scelti = []
-    while adatti and len(scelti) < quanti:
-        k = rnd.choices(range(len(adatti)), weights=pesi)[0]
-        pesi.pop(k)
-        scelti.append(adatti.pop(k))
-    for g in scelti:
-        europa.remove(g)
+def svincola_europei(lega, europa, stagioni):
+    """LEG301: nelle carriere create prima di DEC144 chi giocava in EuroLeague era fuori dalla lega, fermo all'inizio.
+    Quando si riaprono diventano tutti svincolati, con l'età e il valore di adesso (stagioni: quanti anni sono passati);
+    chi intanto ha superato l'età massima si è ritirato."""
+    for g in europa:
         g.imposta_eta(g.eta + stagioni)
-    return sorted(scelti, key=lambda g: (-g.valore, g.id))
-
-
-def estate_europa(lega):
-    """LEG301: gli arrivi dell'estate, tra gli svincolati; il caso è della carriera e della stagione, non della lega."""
-    stagione = lega.contesto.stagione
-    scelti = arrivano(lega.europa, stagione, random.Random(f"{lega.seme}|europa|{stagione}"))
-    lega.liberi += scelti
-    return scelti
+        if g.eta_effettiva >= gm.ETA_MASSIMA:
+            g.ritirato = True
+            lega.ritirati.add(g.id)
+        else:
+            lega.liberi.append(g)

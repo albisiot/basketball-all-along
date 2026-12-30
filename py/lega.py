@@ -240,6 +240,7 @@ class Stagione:
     rifiuti_svincolati: dict = field(default_factory=dict)   # id → offerte dell'utente rifiutate in stagione (LEG160)
     coperti: set = field(default_factory=set)         # id degli infortunati per cui il computer ha cercato un sostituto
     firme_stagione: list = field(default_factory=list)   # (giornata, club, id, stipendio, tagliato) del computer (LEG161)
+    prime_firme: bool = False                         # LEG309: i club del computer hanno guardato gli svincolati dell'inizio
     matricole: set = field(default_factory=set)       # id scelti nel draft annuale della stagione prima
     valutazioni_prima: dict = None                    # id → valutazione media della regular season prima (LEG120)
     premi: dict = field(default_factory=dict)
@@ -257,7 +258,6 @@ class Stagione:
     anno_draft: int = 0                               # il draft delle scelte di questa stagione (DEC57)
     esiti_scelte: list = field(default_factory=list)  # protette e coppie risolte al draft (LEG162, LEG163)
     scelte: list = field(default_factory=list)
-    dall_europa: list = field(default_factory=list)   # LEG301: id di chi è arrivato dall'Europa d'estate, dal più forte
     rinunce: list = field(default_factory=list)       # id delle scelte che l'utente non ha firmato (DEC100, LEG234)
     draft: object = None                              # draft.Draft annuale in corso o finito (DEC31)
     ex_in_campo: list = field(default_factory=list)   # DEC114: (casa, ospite, id, il club che ha lasciato, come, punti) degli
@@ -299,7 +299,6 @@ class Lega:
     inizio: dict = field(default_factory=dict)   # creazione: ordine del draft iniziale, tappa, turni; poi le scelte
     inventati: dict | None = None   # catalogo inventato della carriera (inventati.genera), None con quello vero
     riunioni: list = field(default_factory=list)   # tutte le riunioni di lega, dalla più vecchia (DEC93)
-    europa: list = field(default_factory=list)     # LEG301: chi gioca ancora in EuroLeague, solo con le squadre NBA
     rivali: rv.Memoria = field(default_factory=rv.Memoria)   # DEC114: rivalità, scontri diretti, arrivi e addii
     leva: dict | None = None   # giocatori inventati entrati a riserva finita: numero di leve, giocatori, info, nazioni
                                #  (inventati.genera_leva, LEG221); None finché basta la riserva di partenza
@@ -316,17 +315,17 @@ def crea(regole, dati, seme, utente=None):
     iniziale del club dell'utente (da 1 a N), o None; il suo direttore è quello dell'utente (LEG040). Con
     regole.inventati giocatori e tecnici sono quelli inventati dal seme della carriera (LEG027, LEG035): dati resta il
     catalogo vero, la carriera usa quello inventato. Con regole.oggi il bacino sono i giocatori veri della stagione
-    2026-27 con l'età e il valore di oggi, la riserva da cui nascono le classi del draft è inventata, i tecnici della
-    lega moderna sono tutti sul mercato da subito (LEG166, DEC62) e quelli inventati stanno nella riserva, da cui ne
-    entrano 3 a stagione (LEG167, DEC63). Con regole.nba i club sono le 30 squadre NBA, già con tecnico, staff, rosa e
-    contratti: la creazione finisce qui, e utente è il numero del club (LEG299)."""
+    2026-27 con l'età e il valore di oggi, la riserva da cui nascono le classi del draft è inventata (LEG166, DEC62), i
+    30 tecnici NBA di oggi e 15 inventati sono sul mercato da subito (LEG308) e gli altri inventati stanno nella riserva,
+    da cui ne entrano 3 a stagione (LEG167, DEC63). Con regole.nba i club sono le 30 squadre NBA, già con tecnico,
+    staff, rosa e contratti: la creazione finisce qui, e utente è il numero del club (LEG299)."""
     veri = dati
     if regole.oggi:
-        if not veri.oggi.get("giocatori") or (regole.nba and not nba.dati_nba(veri)):
+        if not veri.oggi.get("giocatori") or not nba.dati_nba(veri):
             raise ValueError("Mancano i giocatori della stagione 2026-27 (strumenti/stagione_2026.py, nba_oggi.py)")
         if regole.nba and regole.squadre != nba.SQUADRE:
             raise ValueError(f"Le squadre NBA sono {nba.SQUADRE}")
-        inventati = inv.genera_oggi(veri, seme, regole.nba)
+        inventati = inv.genera_oggi(veri, seme)
     else:
         inventati = inv.genera(veri, seme) if regole.inventati else None
     dati = inv.dati_carriera(veri, inventati)
@@ -343,11 +342,8 @@ def crea(regole, dati, seme, utente=None):
     squadre = [club.Squadra(numero=k, nome=nomi[k - 1], direttore=dr.nuovo(rnd, regole.livello))
                for k in range(1, regole.squadre + 1)]
     if regole.oggi:
-        di_oggi = nba.giocatori_di_oggi(veri) if regole.nba else veri.oggi["giocatori"]
-        bacino, riserva = draft.bacino_oggi(giocatori, di_oggi, rnd)
-        scelti = set(inventati["oggi"]["tecnici"])
-        tecnici = (tc.iniziali([t for t in dati.tecnici if t["id"] in scelti], rnd, quota=1.0)
-                   + tc.iniziali([t for t in dati.tecnici if t["id"] not in scelti], rnd, quota=0.0))
+        bacino, riserva = draft.bacino_oggi(giocatori, nba.giocatori_di_oggi(veri), rnd)
+        tecnici = tc.iniziali_oggi(dati.tecnici, set(inventati["oggi"]["tecnici"]), rnd)
     else:
         bacino, riserva = draft.estrai_bacino(list(giocatori.values()), rnd)
         tecnici = tc.iniziali(dati.tecnici, rnd)
@@ -580,7 +576,7 @@ def controlla(lega):
             problemi.append(f"{s.nome}: debiti troppo alti ({s.cassa:.1f})")
         if any(x.contratto is None for x in cs.persone(s)):
             problemi.append(f"{s.nome}: tecnico o staff senza contratto")
-    for nome, elenco in (("svincolati", lega.liberi), ("riserva", lega.riserva), ("chi è in Europa", lega.europa)):
+    for nome, elenco in (("svincolati", lega.liberi), ("riserva", lega.riserva)):
         for g in elenco:
             if g.id in visti:
                 problemi.append(f"{g.id} in rosa e tra {nome}")
@@ -590,9 +586,9 @@ def controlla(lega):
                 problemi.append(f"{g.id} tra {nome} con una squadra")
             if g.contratto is not None:
                 problemi.append(f"{g.id} tra {nome} con un contratto")
-    fuori = [g.id for g in lega.liberi + lega.riserva + lega.europa]
+    fuori = [g.id for g in lega.liberi + lega.riserva]
     if len(set(fuori)) != len(fuori):
-        problemi.append("giocatori ripetuti tra svincolati, riserva ed Europa")
+        problemi.append("giocatori ripetuti tra svincolati e riserva")
     occupati = [p for p in lega.staff.persone if p.stato == sf.SQUADRA]
     if len(occupati) != sum(len(s.staff) for s in lega.squadre):
         problemi.append("staff occupato fuori dai club")

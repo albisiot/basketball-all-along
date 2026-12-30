@@ -27,6 +27,7 @@ PESO_TECNICO = 0.1
 QUOTA_INIZIALE = 0.6
 ETA_INIZIALE = (40, 64)
 INGRESSI = 3
+LIBERI_OGGI = 15             # LEG308: tecnici inventati sul mercato dall'inizio, oltre ai 30 veri di oggi
 ETA_INGRESSO = (40, 55, 46)
 RITIRO = {64: 0.10, 65: 0.15, 66: 0.20, 67: 0.25, 68: 0.30, 69: 0.35, 70: 0.45, 71: 0.60}
 ETA_MASSIMA = 72
@@ -212,16 +213,24 @@ def filosofia_da_tendenze(tendenze, dimensioni, medie, rnd):
     return {v: max(0, min(100, round(filosofia[v]))) for v in medie}
 
 
-def iniziali(catalogo, rnd, quota=QUOTA_INIZIALE):
-    """LEG031: istanze della carriera; il 60% di ogni fascia entra subito, gli altri restano in riserva. Nelle
-    carriere della stagione 2026-27 entrano subito tutti i tecnici veri (quota 1, LEG166) e restano in riserva tutti
-    quelli inventati (quota 0, LEG167)."""
+def iniziali(catalogo, rnd):
+    """LEG031: istanze della carriera; il 60% di ogni fascia entra subito, gli altri restano in riserva."""
     tecnici = [da_catalogo(t) for t in catalogo]
     for fascia in "SABC":
         gruppo = [t for t in tecnici if t.fascia == fascia]
         rnd.shuffle(gruppo)
-        for t in gruppo[:round(quota * len(gruppo))]:
+        for t in gruppo[:round(QUOTA_INIZIALE * len(gruppo))]:
             t.stato, t.eta = LIBERO, rnd.randint(*ETA_INIZIALE)
+    return tecnici
+
+
+def iniziali_oggi(catalogo, veri, rnd):
+    """LEG308: nelle due carriere della stagione 2026-27 entrano subito i 30 tecnici veri (veri: i loro id) e 15
+    inventati, a caso; gli altri inventati restano in riserva (LEG167)."""
+    tecnici = [da_catalogo(t) for t in catalogo]
+    subito = [t for t in tecnici if t.id in veri] + rnd.sample([t for t in tecnici if t.id not in veri], LIBERI_OGGI)
+    for t in subito:
+        t.stato, t.eta = LIBERO, rnd.randint(*ETA_INIZIALE)
     return tecnici
 
 

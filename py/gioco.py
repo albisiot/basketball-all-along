@@ -71,6 +71,7 @@ NOTIZIE_TENUTE = 300        # notizie conservate nella carriera
 NOTIZIE_STATO = 40          # notizie restituite con lo stato
 ULTIME_SCELTE = 6           # scelte del draft mostrate nello stato
 MOVIMENTI_TENUTI = 3000     # movimenti della lega conservati nella carriera
+PRIME_FIRME_NOTE = 5        # LEG309: firme elencate per nome nella notizia dell'inizio
 FIRME_NOTIZIA = 3           # le firme più ricche del mercato che diventano notizia
 FASCE_NOTIZIA = ("S", "A")  # ritiri dei club del computer che diventano notizia
 PUNTI_EX = 30               # DEC114: punti di un ex contro l'utente che diventano notizia ogni volta
@@ -292,6 +293,8 @@ class Carriera:
                          f"{lega.regole.livello}.", "utente")
         nomi = [f"{p.nome} ({sf.NOMI_RUOLI[r].lower()})" for r, p in u.staff.items()]
         carriera.notizia("Staff: " + (", ".join(nomi) if nomi else "nessuno") + ".", "utente")
+        carriera.notizia("Sul mercato ci sono tutti gli svincolati, compreso chi gioca in EuroLeague, e scegli per primo: "
+                         "appena ne firmi uno, o quando giochi la prima partita, firmano anche le altre squadre.", "mercato")
         tassa = ct.tassa(lega.regole.tetto, lega.contesto.tetto, u.monte())
         if tassa > 0:
             carriera.notizia(f"Gli stipendi superano la soglia della tassa di lusso. In questa stagione non si paga, dalla "
@@ -981,10 +984,13 @@ class Carriera:
                 raise ValueError("Fino a quel giorno non c'è nessuna giornata da giocare")
         else:
             obiettivo = st.giornata + 1 if fino == "giornata" else fine
-        self.fase, fermata = "stagione", None
+        self.fase, fermata, prime = "stagione", None, sg.prime_firme_attese(L)
         while st.giornata < min(obiettivo, fine):
             storie = len(st.storie)
             sg.gioca_giornate(L, st.giornata + 1)
+            if prime:
+                prime = False
+                self.notizie_prime_firme()
             self.notizie_umore()
             self.notizie_spogliatoio(storie)
             self.notizie_triple()
@@ -1634,11 +1640,6 @@ class Carriera:
                 self.notizia(f"{g.nome} {come}" + (" (con l'accordo il nuovo stipendio non entra nelle regole del "
                                                    "tetto)" if g.id in accordi else "")
                              + ("; " if decide == ct.SQUADRA else ": ") + "puoi fargli un'offerta sul mercato.", "utente")
-        arrivati = [L.giocatori[i] for i in L.stagione.dall_europa]
-        if arrivati:   # LEG301
-            self.notizia("Dall'Europa: " + ", ".join(f"{g.nome} ({g.posizione}, {g.eta} anni)" for g in arrivati)
-                         + (" è svincolato e cerca" if len(arrivati) == 1 else " sono svincolati e cercano")
-                         + " un club.", "mercato")
         e = sg.apri_espansione(L)
         if e is not None:
             self.colori.update({s.numero: list(nc.COLORI[nc.soprannome(s.nome)]) for s in e.nuove})
@@ -1733,6 +1734,19 @@ class Carriera:
             if giornata == st.giornata:
                 self.notizia(f"{self.nome(numero)} firma {L.giocatori[gid].nome} per l'infortunio di un suo giocatore"
                              + (f" e taglia {L.giocatori[tagliato].nome}" if tagliato else "") + ".", "mercato")
+
+    def notizie_prime_firme(self):
+        """LEG309: gli svincolati firmati dai club del computer prima della prima giornata, in una notizia sola con i più
+        noti; tutti gli altri si leggono nei movimenti della lega."""
+        L = self.lega
+        firme = [(L.giocatori[gid], numero) for giornata, numero, gid, *_ in L.stagione.firme_stagione if giornata == 0]
+        if not firme:
+            return
+        firme.sort(key=lambda x: (-cn.pubblico(x[0]), x[0].id))
+        noti = "; ".join(f"{g.nome} a {self.nome(numero)}" for g, numero in firme[:PRIME_FIRME_NOTE])
+        quanti = f"{len(firme)} svincolati" if len(firme) > 1 else "uno svincolato"
+        self.notizia(f"Prima dell'inizio della stagione le altre squadre firmano {quanti}: {noti}"
+                     + (". Le altre firme sono nei Movimenti della lega." if len(firme) > PRIME_FIRME_NOTE else "."), "mercato")
 
     def notizie_finestra(self):
         """Scambi tra club del computer e proposte all'utente del giro appena fatto: all'apertura della finestra
@@ -1940,11 +1954,13 @@ class Carriera:
         if self.fase not in FASI_STAGIONE:
             sg.offri(self.lega, self.u, id, stipendio, anni, variazione, ultima)
             return None
-        g = self.lega.giocatori[id]
+        g, prime = self.lega.giocatori[id], sg.prime_firme_attese(self.lega)
         firmato = sg.firma_in_stagione(self.lega, self.u, id, stipendio, anni, variazione, ultima)
         if firmato:
             self.notizia(f"{g.nome} firma per te: {vs.testo_contratto(g.contratto)}.", "utente")
-        return {"risposta_offerta": {"firmato": firmato, "nome": g.nome,
+            if prime:
+                self.notizie_prime_firme()
+        return {"risposta_offerta": {"firmato": firmato, "nome": g.nome, "altre": firmato and prime,
                                      "motivo": "Firma subito." if firmato else
                                      "Chiede di più: ogni offerta rifiutata lo rende un po' più esigente."}}
 
@@ -2206,7 +2222,7 @@ class Carriera:
                                "dopo_meta": bool(f.meta and sg.scade_dopo(L)),
                                "massimi": {"giocatori": sc.MASSIMO_PER_PARTE, "scelte": sc.MASSIMO_SCELTE}}
         if self.fase in FASI_STAGIONE and st is not None and st.calendario:   # DEC54: svincolati in stagione
-            esito["mercato_stagione"] = {"aperto": sg.svincolati_aperti(L),
+            esito["mercato_stagione"] = {"aperto": sg.svincolati_aperti(L), "scegli_prima": sg.prime_firme_attese(L),
                                          "fino_giornata": len(st.calendario) - mc.MANCANO_FIRME}
         if L.contesto.nuove_squadre:   # DEC94: quante ne entrano la prossima estate
             esito["squadre_in_arrivo"] = L.contesto.nuove_squadre
@@ -2538,7 +2554,6 @@ class Carriera:
         self.lega.regole.__dict__.setdefault("inventati", False)
         self.lega.regole.__dict__.setdefault("oggi", False)     # salvataggi di prima di DEC62
         self.lega.regole.__dict__.setdefault("nba", False)      # salvataggi di prima di DEC140
-        self.lega.__dict__.setdefault("europa", [])
         self.__dict__.setdefault("sigle", {})
         # salvataggi di prima dei formati della lotteria (DEC56): vero vale moderna, falso nessuna
         self.lega.regole.__dict__["lotteria"] = draft.modo_lotteria(self.lega.regole.lotteria)
@@ -2588,7 +2603,6 @@ class Carriera:
             st.__dict__.setdefault("summer", None)
             st.__dict__.setdefault("provini", None)   # DEC113: chi è già al draft lo finisce senza provini
             st.__dict__.setdefault("rinunce", [])
-            st.__dict__.setdefault("dall_europa", [])   # DEC140
         if "rivali" not in self.lega.__dict__:   # DEC114: da quanto è nel suo club lo dicono le stagioni di fila
             self.lega.rivali = m = rv.Memoria()
             if st is not None:
@@ -2604,7 +2618,8 @@ class Carriera:
             for nome, vuoto in (("all_star", None), ("periodi", {}), ("premi_periodi", {}), ("attese", {}), ("panchine", {})):
                 st.__dict__.setdefault(nome, vuoto)
         if st is not None:   # DEC54: mercato in stagione
-            for nome, vuoto in (("rifiuti_svincolati", {}), ("coperti", set()), ("firme_stagione", [])):
+            for nome, vuoto in (("rifiuti_svincolati", {}), ("coperti", set()), ("firme_stagione", []),
+                                ("prime_firme", False)):   # LEG309
                 st.__dict__.setdefault(nome, vuoto)
             if st.__dict__.get("mercato") is not None:   # DEC132
                 for nome, vuoto in (("fogli", []), ("pareggi", []), ("riservati", {})):
@@ -2641,6 +2656,11 @@ class Carriera:
             s.__dict__.setdefault("osservazioni", {})   # LEG272
             s.__dict__.setdefault("rapporti", [])
         lg.applica_regole(self.lega)              # DEC111: tetto e limiti dei club con le regole in vigore
+        europa = self.lega.__dict__.pop("europa", None)
+        if europa:   # LEG301: carriere con le squadre NBA create prima di DEC144
+            nba.svincola_europei(self.lega, europa, cx.stagione - (cx.passo <= sg.NOMI_PASSI.index("invecchiamento")))
+            self.notizia("I giocatori che erano in Europa sono tutti tra gli svincolati: da adesso li può firmare "
+                         "qualunque club.", "mercato")
         migra_scelte(self.lega)
         if self.fase in FASI_DOPO_LOTTERIA:   # DEC137: carriere già oltre la lotteria: si può scambiare da adesso
             sg.apri_finestra_draft(self.lega, proposte=False)

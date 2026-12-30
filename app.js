@@ -892,8 +892,8 @@ const TESTI_TETTO = {
 // DEC37, DEC62, DEC140: da dove vengono giocatori e tecnici
 const TESTI_GIOCATORI = {
   veri: "I giocatori di tutte le epoche, dall'NBA all'Europa, con un'età a caso: i draft degli anni dopo pescano tra quelli rimasti fuori e, quando finiscono, tra giovani inventati.",
-  oggi: "Chi gioca in NBA e in EuroLeague nella stagione 2026-27, con l'età vera e il valore di oggi, e i tecnici di oggi. I giovani dei draft degli anni dopo sono inventati.",
-  nba: "Le 30 squadre NBA della stagione 2026-27, con le loro rose e i loro allenatori, divise tra Est e Ovest. Niente draft iniziale: ne scegli una e parti dalla pre-stagione. Gli stipendi li calcola il gioco; i giovani dei prossimi draft sono inventati.",
+  oggi: "Chi gioca in NBA e in EuroLeague nella stagione 2026-27, con l'età vera e il valore di oggi, e i 30 allenatori NBA di oggi: gli stessi di «NBA di oggi», ma liberi, da dividere con il draft. I giovani dei draft degli anni dopo sono inventati.",
+  nba: "Le 30 squadre NBA della stagione 2026-27, con le loro rose e i loro allenatori, divise tra Est e Ovest. Niente draft iniziale: ne scegli una e parti dalla pre-stagione. Chi non è in una squadra, compreso chi gioca in EuroLeague, è svincolato: scegli tu per primo, poi firmano anche le altre squadre. Gli stipendi li calcola il gioco; i giovani dei prossimi draft sono inventati.",
   inventati: "Gli inventati hanno le stesse fasce e gli stessi ruoli del catalogo vero, ma nessuno è un giocatore o un tecnico esistito.",
 };
 // DEC56, DEC61: i formati della lotteria del draft
@@ -2126,12 +2126,15 @@ async function ufficioStagione() {
   return obiettivo + daRispondere() + cartaProssima(cal, cl) + gruppiUfficio({ cl, tecnico: tec, rapporto: rap, lavoro: true });
 }
 
+// LEG309: con le squadre NBA vere, prima che gli altri club guardino gli svincolati dell'inizio
+const SCEGLI_PRIMA = "<b>Scegli per primo:</b> appena firmi uno svincolato, o quando giochi la prima partita, firmano anche le altre squadre.";
 // DEC54: in stagione gli svincolati firmano subito, finché mancano almeno 10 giornate
 function cartaMercatoStagione() {
   const m = stato.mercato_stagione;
   if (!m || !m.aperto) return "";
   const r = stato.rosa;
   return `<div class="carta"><h3>Svincolati · fino alla giornata ${m.fino_giornata}</h3>
+    ${m.scegli_prima ? `<p class="piccolo">${SCEGLI_PRIMA}</p>` : ""}
     <p class="tenue piccolo">Se offri almeno quello che chiede e il tetto lo permette, firma subito; ogni offerta rifiutata lo rende un po' più esigente.
       Lo stipendio minimo di quest'anno è <b>${cr(stato.stipendio_minimo)}</b>.
       ${r >= stato.rosa_massima ? `La tua rosa è piena (${r}): per fare posto taglia qualcuno dalla sua scheda; ${taglioBreve()}.` : `In rosa hai ${r} giocatori su ${stato.rosa_massima}.`}${stato.posto_infortunio ? " Hai un posto in più per un infortunio lungo, fino a fine stagione." : ""}
@@ -6692,6 +6695,7 @@ function testaMercato() {
       : "La finestra degli scambi è chiusa: si apre in estate, dopo la lotteria del draft, e in stagione fino alla scadenza."];
   if (s.fase === "svincolati") righe.push(`Mercato degli svincolati, giornata ${s.mercato.giorno} di ${s.mercato.giorni}: l'offerta si fa dalla scheda del giocatore, la risposta arriva alla fine della giornata.`);
   if (m && m.aperto) righe.push(`Gli svincolati si firmano fino alla giornata ${m.fino_giornata}: dalla scheda del giocatore, firma subito se offri almeno quello che chiede.`);
+  if (m && m.scegli_prima) righe.push(SCEGLI_PRIMA);
   if (m && !m.aperto) righe.push("Gli svincolati non si firmano più fino all'estate: mancano meno di 10 giornate alla fine della regular season.");
   if (s.fase === "completamento") righe.push("Gli svincolati rimasti firmano al minimo, dalla loro scheda.");
   return `<div class="carta ${s.scambi || s.fase === "svincolati" || (m && m.aperto) ? "in-evidenza" : ""}"><h2>Mercato</h2>${righe.map((t) => `<p class="piccolo">${t}</p>`).join("")}
@@ -7096,7 +7100,7 @@ async function offriSvincolato(id, stipendio, anni, variazione = 0, ultima = "")
     return v.ostacolo ? avviso(`Offerta fatta, ma adesso non vale: ${OSTACOLI[v.ostacolo]}`)
       : avviso("Offerta fatta: risponde alla fine della giornata", true);
   }
-  if (r.firmato) return avviso(`${r.nome} firma per te`, true);
+  if (r.firmato) return avviso(`${r.nome} firma per te${r.altre ? ". Ora hanno firmato anche le altre squadre" : ""}`, true);
   avviso(`${r.nome} dice di no. ${r.motivo}`);
   apriGiocatore(id);
 }

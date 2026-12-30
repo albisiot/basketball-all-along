@@ -70,6 +70,7 @@ REGULAR, FINAL_EIGHT, PLAY_IN, PLAYOFF, FINALI = "regular", "final_eight", "play
 TORNEO = "torneo"                       # LEG261: torneo per la prima scelta
 SENZA_SQUALIFICHE = (FINAL_EIGHT, TORNEO)
 # DEC32: dettagli delle gare per l'app
+GIRI_PRIME_FIRME = 2       # LEG309: firme di ogni club del computer prima della prima partita, al massimo
 CRONACHE_UTENTE = 10       # gare dell'utente che tengono cronaca e andamento (le altre il tabellino)
 VOCI_TABELLINO = ("minuti", "punti", "t2f", "t2t", "t3f", "t3t", "tlf", "tlt", "rimbalzi_offensivi",
                   "rimbalzi_difensivi", "assist", "recuperi", "stoppate", "palle_perse", "falli", "piu_meno",
@@ -1601,17 +1602,53 @@ def firme_computer(lega):
         if not nuovi:
             continue
         st.coperti |= nuovi
-        esito = mc.firma_per_infortunio(s, lunghi, lega.liberi, lega.regole.tetto, cx.tetto, cx.riferimento, lega.rnd)
-        if esito is None:
-            continue
-        g, stipendio, tagliato = esito
-        lega.liberi.remove(g)
-        if tagliato is not None:
-            lega.liberi.append(tagliato)
-        st.firme_stagione.append((st.giornata, s.numero, g.id, stipendio, tagliato.id if tagliato else None))
-        st.conteggi["firme_stagione"] = st.conteggi.get("firme_stagione", 0) + 1
-        s.calcola_rotazione()
-        allinea_intesa(lega)
+        if firma_computer(lega, s, lunghi):
+            st.conteggi["firme_stagione"] = st.conteggi.get("firme_stagione", 0) + 1
+            allinea_intesa(lega)
+
+
+def firma_computer(lega, s, assenti=(), **limiti):
+    """LEG161, LEG309: il club del computer cerca uno svincolato che entrerebbe nella sua rotazione, senza gli «assenti».
+    limiti: gli altri argomenti di mercato.firma_per_infortunio. Restituisce vero se ha firmato."""
+    st, cx = lega.stagione, lega.contesto
+    esito = mc.firma_per_infortunio(s, assenti, lega.liberi, lega.regole.tetto, cx.tetto, cx.riferimento, lega.rnd,
+                                    **limiti)
+    if esito is None:
+        return False
+    g, stipendio, tagliato = esito
+    lega.liberi.remove(g)
+    if tagliato is not None:
+        lega.liberi.append(tagliato)
+    st.firme_stagione.append((st.giornata, s.numero, g.id, stipendio, tagliato.id if tagliato else None))
+    s.calcola_rotazione()
+    return True
+
+
+def prime_firme_attese(lega):
+    """LEG309: con le squadre NBA vere, i club del computer devono ancora guardare gli svincolati dell'inizio."""
+    st = lega.stagione
+    return (lega.regole.nba and lega.contesto.stagione == 1 and st is not None and bool(st.calendario)
+            and st.giornata == 0 and not st.prime_firme)
+
+
+def prime_firme(lega):
+    """LEG309: nella prima stagione con le squadre NBA vere i club del computer firmano gli svincolati che entrerebbero
+    nella loro rotazione, quella vera e quella che farebbero con le loro stime, uno a testa per giro, dal club più debole
+    al più forte. Se la rosa è piena fa posto una riserva che per il club vale almeno 8 di meno, come a fine estate
+    (LEG233), mai chi ha ancora il contratto da esordiente o è appena arrivato. Succede appena l'utente firma il suo
+    primo svincolato, o al più tardi prima della prima giornata."""
+    if not prime_firme_attese(lega):
+        return
+    lega.stagione.prime_firme = True
+    ordine = sorted((s for s in lega.squadre if not s.utente),
+                    key=lambda s: (c.rotazione(s.rosa, lambda g: g.valore).forza, s.numero))
+    for _ in range(GIRI_PRIME_FIRME):
+        presi = {gid for _, _, gid, *_ in lega.stagione.firme_stagione}
+        firmano = [firma_computer(lega, s, scarto=draft.SCARTO_PANCHINA, davvero=True,
+                                  protetti=presi | {g.id for g in s.rosa if g.contratto.esordiente}) for s in ordine]
+        if not any(firmano):
+            break
+    allinea_intesa(lega)
 
 
 def dopo_scambi(lega, estate):
@@ -1959,6 +1996,7 @@ def firma_in_stagione(lega, s, gid, stipendio, anni=None, variazione=0.0, ultima
     lega.liberi.remove(g)
     st.conteggi["firme_stagione_utente"] = st.conteggi.get("firme_stagione_utente", 0) + 1
     dopo_scambi(lega, estate=False)
+    prime_firme(lega)
     return True
 
 
@@ -2716,6 +2754,8 @@ def completa_classe(lega):
 
 def gioca_giornate(lega, fino):
     st = lega.stagione
+    if fino > 0:
+        prime_firme(lega)   # LEG309
     apri_panchine(lega)
     gioca = gare(lega, REGULAR)
     while st.giornata < fino:
@@ -3299,7 +3339,6 @@ def contratti(lega):
         if lega.giocatori[gid].squadra == lega.utente.numero:
             lega.giocatori[gid].rinnovo_stagione = st.numero
     mc.rinnovi_anticipati(lega.squadre, modo, cx.tetto, cx.riferimento, lega.rnd, st.conteggi, q)
-    st.dall_europa = [g.id for g in nba.estate_europa(lega)]   # LEG301
     allinea_intesa(lega, estate=True)
 
 

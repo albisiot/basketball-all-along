@@ -792,10 +792,12 @@ def contratto_esordiente(g, s, numero, totale, valore_tetto=None):
 
 class _Club:
     """Quello che un club sa di sé durante la sessione degli svincolati: stime, rotazione, forza vera. In stagione
-    (DEC54) la rotazione si fa senza gli «assenti» (gli infortunati lunghi), che non si tagliano."""
+    (DEC54) la rotazione si fa senza gli «assenti» (gli infortunati lunghi), che non si tagliano. scarto: quanto deve
+    valere in più di un tagliato chi ne prende il posto."""
 
-    def __init__(self, s, rnd, assenti=frozenset(), protetti=()):
+    def __init__(self, s, rnd, assenti=frozenset(), protetti=(), scarto=SCARTO_TAGLIO):
         self.s, self.rnd, self.assenti, self.protetti = s, rnd, frozenset(assenti), frozenset(protetti)
+        self.scarto = scarto
         self.libera_tenuti()
         self.aggiorna()
 
@@ -880,7 +882,7 @@ def da_tagliare(stato, g, v, monte, limite, tagli):
         return None
     possibili = [x for x in s.rosa if x.id not in stato.dentro and not club.taglio_caro(s, x)
                  and s.conta(x.ruolo) - 1 + (g.ruolo == x.ruolo) >= c.MINIMI[x.ruolo]
-                 and v >= max(stato.valori[x.id] + SCARTO_TAGLIO, club.tetto_visto(x, stato.valori[x.id]))
+                 and v >= max(stato.valori[x.id] + stato.scarto, club.tetto_visto(x, stato.valori[x.id]))
                  and (limite is None or monte - club.risparmio(s, x) <= limite + EPS)]
     return min(possibili, key=lambda x: (stato.valori[x.id], x.id), default=None)
 
@@ -1511,13 +1513,16 @@ def firma_in_stagione(g, s, stipendio, anni, modo, valore_tetto, rif, rifiuti, v
     return True
 
 
-def firma_per_infortunio(s, assenti, liberi, modo, valore_tetto, rif, rnd):
+def firma_per_infortunio(s, assenti, liberi, modo, valore_tetto, rif, rnd, protetti=(), scarto=SCARTO_TAGLIO,
+                         davvero=False):
     """DEC54, LEG161: in stagione un club del computer con giocatori della rotazione fuori a lungo («assenti») cerca
     tra i 40 svincolati migliori per stima pubblica chi entrerebbe nella sua rotazione senza di loro: gli offre quello
     che offrirebbe d'estate (LEG088, con il taglio di una riserva se la rosa è piena) e, se l'offerta arriva alla
-    richiesta, firma il migliore secondo le sue stime per una stagione. Restituisce (giocatore, stipendio, tagliato)
-    o None."""
-    stato = _Club(s, rnd, assenti)
+    richiesta, firma il migliore secondo le sue stime per una stagione. Senza assenti cerca chi entrerebbe nella
+    rotazione di sempre (LEG309); protetti: gli id di chi non si taglia, scarto: quanto deve valere in più del tagliato,
+    davvero: deve entrare anche nella rotazione vera, non solo in quella che farebbe il club. Restituisce (giocatore,
+    stipendio, tagliato) o None."""
+    stato = _Club(s, rnd, assenti, protetti, scarto)
     candidati = sorted(liberi, key=lambda g: (-club.stima_pubblica(g), g.id))[:CONSIDERATI_STAGIONE]
     migliore = None
     for g in candidati:
@@ -1531,6 +1536,8 @@ def firma_per_infortunio(s, assenti, liberi, modo, valore_tetto, rif, rnd):
         rich = richiesta(g, rif, valore_tetto)
         o = offerta_computer(stato, g, rich, modo, valore_tetto, {})
         if o is None or o[0] < rich - EPS or not ruolo_promesso(stato, g, v)[0]:
+            continue
+        if davvero and g.id not in club.in_rotazione(c.rotazione(s.rosa + [g], lambda x: x.valore)):
             continue
         migliore = (v, g, o)
     if migliore is None:

@@ -120,22 +120,20 @@ def _posti_leva(schede, quanti, quote, rnd):
     return [fila[min(len(fila) - 1, bisect.bisect_right(somme, partenza + k * passo))] for k in range(quanti)]
 
 
-def genera_oggi(dati, seme, nba=False):
+def genera_oggi(dati, seme):
     """LEG166, DEC62: il catalogo di una carriera della stagione 2026-27: i giocatori inventati (la riserva da cui
-    nascono le classi del draft), i tecnici inventati (la riserva dei tecnici, LEG167, DEC63) e, alla voce «oggi», gli
-    id dei giocatori veri della stagione e dei tecnici della lega moderna, presi da dati.oggi al momento della
-    creazione e salvati con la carriera. I giocatori inventati sono gli stessi che senza i tecnici. Con nba (LEG299)
-    anche le schede dei tecnici NBA che non sono nel catalogo, le posizioni e le maglie di oggi."""
-    squadre = dati.oggi["nba"] if nba else {"tecnici": [], "aggiunti": {}}
+    nascono le classi del draft), i tecnici inventati (LEG167, DEC63) e, alla voce «oggi», gli id dei giocatori veri
+    della stagione e dei 30 tecnici NBA (LEG308), le posizioni e le maglie di oggi, presi da dati.oggi al momento della
+    creazione e salvati con la carriera, con le schede dei tecnici NBA che non sono nel catalogo. È lo stesso con le
+    squadre vere e con il draft iniziale (DEC144)."""
+    squadre = dati.oggi["nba"]
     inventati = genera(dati, seme, altri=[t["nome"] for t in squadre["tecnici"]])
-    tecnici, nuovi = {t["id"] for t in dati.tecnici}, [t["id"] for t in squadre["tecnici"]]
-    inventati["oggi"] = {"stagione": dati.oggi.get("stagione", ""),
+    inventati["oggi"] = {"stagione": dati.oggi["stagione"],
                          "giocatori": sorted(i for i in {*dati.oggi["giocatori"], *squadre["aggiunti"]}
                                              if i in dati.giocatori),
-                         "tecnici": [t for t in dati.oggi.get("tecnici", []) if t in tecnici] + nuovi}
-    if nba:
-        inventati["tecnici"] += squadre["tecnici"]
-        inventati["oggi"].update(posizioni=squadre["posizioni"], maglie=squadre["maglie"])
+                         "tecnici": sorted(q["tecnico"] for q in squadre["squadre"]),
+                         "posizioni": squadre["posizioni"], "maglie": squadre["maglie"]}
+    inventati["tecnici"] += squadre["tecnici"]
     return inventati
 
 
@@ -156,9 +154,8 @@ def catalogo_carriera(dati, inventati):
     """I dati della carriera alla creazione: il catalogo vero, o con il catalogo inventato al posto di giocatori, tecnici,
     nazioni e informazioni (niente compagni di squadra veri); il catalogo vero resta in «veri» per «Simile a»
     (LEG099). Nelle carriere della stagione 2026-27 (LEG166) i giocatori veri della stagione più gli inventati, i
-    tecnici della lega moderna più gli inventati della riserva (LEG167; nessuno nelle carriere create prima), i
-    compagni di squadra veri; con le squadre NBA (LEG299) anche le posizioni di oggi, e la maglia di oggi prima delle
-    altre."""
+    tecnici veri di oggi (LEG308) più gli inventati (LEG167; nessuno nelle carriere create prima), i compagni di
+    squadra veri, le posizioni di oggi e la maglia di oggi prima delle altre."""
     if not inventati:
         return dati
     if "oggi" in inventati:
