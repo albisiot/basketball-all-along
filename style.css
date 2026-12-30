@@ -381,6 +381,17 @@ body.conferma-aperta { overflow: hidden; }
   background: var(--accento); color: var(--sul-accento); cursor: pointer;
 }
 
+/* ------------------------------------------------------------ DEC148: tastiera e controller
+   La selezione: un bordo arancione, sempre lo stesso, staccato da un filo bianco perché si veda su ogni colore di club.
+   Si vede solo dopo un tasto, non toccando. Nelle righe a tutta larghezza sta dentro, sennò il riquadro lo taglia. */
+body.tasti :focus { outline: none; }
+body.tasti .scelto { outline: 3px solid var(--pallone); outline-offset: 2px; box-shadow: 0 0 0 2px var(--carta); opacity: 1; }
+body.tasti :is(summary, tr, button.voce, .segmenti button, .schede button).scelto { outline-offset: -3px; box-shadow: none; }
+kbd {
+  flex: none; min-width: 34px; padding: 4px 8px; border: 1px solid var(--bordo-forte); border-bottom-width: 3px;
+  border-radius: 6px; background: var(--carta2); font: inherit; font-size: 13px; font-weight: 700; text-align: center;
+}
+
 /* ------------------------------------------------------------ Ufficio: voci, etichette, scelte, tabelle */
 button.voce {
   width: 100%; background: none; border: 0; text-align: left; font: inherit; color: inherit; cursor: pointer;

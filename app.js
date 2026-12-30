@@ -549,6 +549,7 @@ function apriFoglio(html, memoria) {
   if (fogliAperti() && c.firstChild) copriFoglio(memoria);
   c.innerHTML = senzaDoppiPunti(html);
   mostraFoglio();
+  scelti.delete(schermata());   // un foglio nuovo si guarda dall'inizio
   $(".foglio-corpo").scrollTop = 0;
   apertoAlle = performance.now();
   aggiornaIndietro();
@@ -651,7 +652,8 @@ function conferma({ titolo, testo = "", si = "Conferma", pericolo = false }) {
   $("#conferma").hidden = false;
   document.body.classList.add("conferma-aperta");
   aggiornaIndietro();
-  $("#conferma-si").focus({ preventScroll: true });
+  // con un controller A si preme anche due volte di fila: dove non si torna indietro parte da «Annulla»
+  $(pericolo && conTasti ? "#conferma-no" : "#conferma-si").focus({ preventScroll: true });
   return new Promise((ok) => { rispostaConferma = ok; });
 }
 function rispondi(si) {
@@ -667,14 +669,390 @@ $("#conferma").addEventListener("click", (ev) => {
   const b = ev.target.closest("[data-risposta]");
   if (b) rispondi(b.dataset.risposta === "si");
 });
-// Esc fa come la freccia: prima la conferma, poi il foglio di sopra. Invio e spazio toccano le righe delle tabelle.
+
+// ------------------------------------------------------------ DEC148: tastiera e controller
+// Si gioca anche senza toccare: la croce sposta una selezione, un tasto conferma, uno torna indietro. Un controller che fa
+// da tastiera (l'8BitDo Micro in modalità tastiera) manda tasti qualunque: ognuno sceglie i suoi in «Tasti e controller»,
+// e quelli di partenza valgono sempre, se non servono ad altro. Chi tocca lo schermo non vede cambiare niente.
+const COMANDI = [   // nome, che cosa fa, dove sta su un controller, tasto di partenza
+  ["su", "Su", "sposta la selezione", "croce in su", "ArrowUp"],
+  ["giu", "Giù", "sposta la selezione", "croce in giù", "ArrowDown"],
+  ["sinistra", "Sinistra", "sposta la selezione e cambia i menu", "croce a sinistra", "ArrowLeft"],
+  ["destra", "Destra", "sposta la selezione e cambia i menu", "croce a destra", "ArrowRight"],
+  ["conferma", "Conferma", "tocca quello che è selezionato", "A", "Enter"],
+  ["indietro", "Indietro", "torna alla schermata di prima", "B", "Escape"],
+  ["prima", "Scheda precedente", "per esempio da Rosa a Ufficio", "L", "KeyQ"],
+  ["dopo", "Scheda successiva", "per esempio da Ufficio a Rosa", "R", "KeyW"],
+  ["scorriSu", "Scorri in su", "per leggere senza muovere la selezione", "L2", "PageUp"],
+  ["scorriGiu", "Scorri in giù", "per leggere senza muovere la selezione", "R2", "PageDown"],
+];
+const CHIAVE_TASTI = "baa-tasti";   // {comando: codice del tasto}: sul dispositivo, vale per tutte le carriere
+function leggiTasti() {
+  try {
+    const t = JSON.parse(localStorage.getItem(CHIAVE_TASTI)) || {};
+    return Object.fromEntries(COMANDI.map(([k]) => [k, t[k]]).filter(([, c]) => c && typeof c === "string"));
+  } catch (e) { return {}; }
+}
+function salvaTasti(t) {
+  tasti = t;
+  try {
+    if (Object.keys(t).length) localStorage.setItem(CHIAVE_TASTI, JSON.stringify(t));
+    else localStorage.removeItem(CHIAVE_TASTI);
+  } catch (e) { /* senza localStorage valgono finché l'app è aperta */ }
+}
+let tasti = leggiTasti();      // solo quelli scelti dall'utente
+let attesaTasto = null;        // {fila, i, nuovi, nota}: «Premi il tasto per…» aspetta un tasto
+let conTasti = false;          // l'ultimo comando è arrivato da un tasto: la selezione si vede
+let scelto = null;             // l'elemento selezionato
+let toccato = null;            // {el}: l'ultimo tocco sullo schermo, da dove ripartono i tasti
+let colonna = null;            // scendendo e salendo si resta sulla stessa colonna
+let cambioTasti = null;        // {el, timer}: un menu cambiato con i tasti che non l'ha ancora detto alla pagina
+let guardiano = null;          // guarda la pagina che si ridisegna, per ritrovare la selezione
+let saltoAlle = -1000;         // quando la selezione è finita da sola su un'altra cosa
+const scelti = new Map();      // schermata → l'ultima selezione: {el, chiave, n, r, y: quanto era scorsa, via: poi si è scorso altrove}
+
+const codiceTasto = (ev) => (ev.code && ev.code !== "Unidentified" ? ev.code : ev.key.length === 1 ? ev.key.toUpperCase() : ev.key);   // non tutti i telefoni dicono il codice
+const NOMI_TASTI = { ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→", Enter: "Invio", NumpadEnter: "Invio (numeri)", Escape: "Esc", Space: "Spazio",
+  PageUp: "Pag ↑", PageDown: "Pag ↓", Home: "Inizio", End: "Fine", Delete: "Canc" };
+const nomeTasto = (c) => (!c ? "–" : NOMI_TASTI[c] || c.replace(/^(Key|Digit)(?=.$)/, "").replace(/^Numpad/, "Num "));
+function tastoDi(k) {   // vuoto se il suo tasto di partenza adesso fa altro
+  const base = COMANDI.find(([x]) => x === k)[4];
+  return tasti[k] || (Object.values(tasti).includes(base) ? "" : base);
+}
+function comandoDi(ev) {
+  const c = codiceTasto(ev);
+  const suo = COMANDI.find(([k]) => tasti[k] === c) || COMANDI.find((x) => x[4] === (c === "NumpadEnter" ? "Enter" : c));
+  return suo ? suo[0] : null;
+}
+
+// ---- che cosa si può selezionare, e dove. Quello che resta fermo sullo schermo (testata, barre) sta in zone a parte:
+// conta come se fosse prima o dopo tutto il resto, non dove si trova mentre la pagina scorre
+const TOCCABILI = 'button, summary, select, input:not([type="file"]), tr[tabindex], [data-punto]';
+const FERMI = ".cima, .schede, .aggiorna, .barra-scambio, .testa-ferma, .foglio-chiudi, .foglio-indietro";
+const daScrivere = (el) => !!el && el.matches && el.matches('input:not([type="checkbox"]):not([type="range"]):not([type="color"])');
+const regolabile = (el) => el.matches('select, input[type="range"]');
+function siVede(el) {
+  if (el.disabled || !el.getClientRects().length) return false;
+  for (let d = el.closest("details"); d; d = d.parentElement.closest("details")) {
+    if (!d.open && !(el.tagName === "SUMMARY" && el.parentElement === d)) return false;
+  }
+  return true;
+}
+function zoneTasti() {
+  const trova = (...dove) => dove.flatMap((x) => [...document.querySelectorAll(x)]).flatMap((x) => (x.matches(TOCCABILI) ? [x] : [...x.querySelectorAll(TOCCABILI)])).filter(siVede);
+  if (confermaAperta()) return { cima: [], corpo: trova(".conferma-box"), fondo: [] };
+  if (!fogliAperti()) return { cima: trova(".cima", "#aggiorna"), corpo: trova("#vista"), fondo: trova("#schede") };
+  return { cima: trova("#foglio-indietro", ".foglio-chiudi", "#foglio-contenuto .testa-ferma"), fondo: trova("#foglio-contenuto .barra-scambio"),
+    corpo: trova("#foglio-contenuto").filter((x) => !x.closest(FERMI)) };
+}
+// La parte che si legge, tra le cose ferme, e chi scorre
+function finestraTasti() {
+  const r = (x) => $(x).getBoundingClientRect(), c = (x) => { const el = $(`#foglio-contenuto ${x}`); return el && el.getBoundingClientRect(); };
+  if (confermaAperta()) return { alto: r(".conferma-box").top, basso: r(".conferma-box").bottom, box: $(".conferma-box") };
+  if (!fogliAperti()) return { alto: r(".cima").bottom, basso: $("#schede").hidden ? window.innerHeight : r("#schede").top, box: document.scrollingElement };
+  const corpo = r(".foglio-corpo"), testa = c(".testa-ferma"), barra = c(".barra-scambio");
+  return { alto: Math.max(corpo.top + 44, testa ? testa.bottom : 0), basso: Math.min(corpo.bottom, barra ? barra.top : corpo.bottom), box: $(".foglio-corpo") };
+}
+const siLegge = (el, f) => { const r = el.getBoundingClientRect(); return r.bottom > f.alto + 4 && r.top < f.basso - 4; };
+
+// ---- il più vicino in una direzione. Su e giù vanno alla prima riga che si incontra e, lì dentro, a chi è più vicino alla
+// colonna x: così nessuna riga si salta e il resto della riga si raggiunge di lato. voci: [{el, r}], r come getBoundingClientRect
+const SFIORA = 4;   // px: due righe che si toccano appena restano due righe
+function piuVicino(da, voci, verso, x = da.left) {
+  const min = (xs, f) => xs.reduce((m, v) => (m && f(m) <= f(v) ? m : v), null);
+  const insieme = (a, b) => Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top), alta = (r) => r.bottom - r.top;
+  if (verso === "su" || verso === "giu") {
+    const giu = verso === "giu";
+    const oltre = voci.filter(({ r }) => (giu ? r.top >= da.bottom - SFIORA && r.bottom > da.bottom : r.bottom <= da.top + SFIORA && r.top < da.top));
+    const prima = min(oltre, ({ r }) => (giu ? r.top : -r.bottom));
+    return prima && min(oltre.filter(({ r }) => r === prima.r || insieme(r, prima.r) > Math.min(alta(r), alta(prima.r)) / 2),
+      ({ r }) => (x < r.left ? r.left - x : x > r.right ? x - r.right : 0));
+  }
+  const destra = verso === "destra", mezzo = (r) => (r.top + r.bottom) / 2;
+  const accanto = voci.filter(({ r }) => (destra ? r.left >= da.right - SFIORA && r.right > da.right : r.right <= da.left + SFIORA && r.left < da.left)
+    && insieme(r, da) > Math.min(alta(r), alta(da)) * 0.3);
+  return min(accanto, ({ r }) => (destra ? r.left - da.right : da.left - r.right) + Math.abs(mezzo(r) - mezzo(da)) / 100);
+}
+
+// ---- la selezione. Dopo un'azione la pagina si ridisegna: si ritrova la stessa cosa, o la più vicina a dov'era
+const schermata = () => (confermaAperta() ? "conferma" : fogliAperti() ? `foglio${fogliSotto.length}` : stato ? disegnata : "copertina");
+function chiaveDi(el) {
+  const nome = el.tagName === "SUMMARY" ? ($("h3", el) || el).textContent : el.id || Object.keys(el.dataset).length ? "" : el.textContent;
+  return [el.tagName, el.id, JSON.stringify(el.dataset), nome.trim()].join("|");
+}
+const tutteLe = (z) => [...z.corpo, ...z.cima, ...z.fondo];
+function scegli(el, { x = null, ferma = false } = {}) {
+  if (scelto && scelto !== el) scelto.classList.remove("scelto");
+  scelto = el;
+  colonna = x;
+  el.classList.add("scelto");
+  // Su iPhone un menu o un campo che prende il focus apre il suo selettore o la tastiera: quelli si segnano soltanto
+  if (el.matches("select") || daScrivere(el) || !el.focus) { if (document.activeElement) document.activeElement.blur(); }
+  else el.focus({ preventScroll: true });
+  if (!ferma) mostraScelto(el);
+  const chiave = chiaveDi(el);
+  if (!el.closest(".schede")) scelti.set(schermata(), {   // la barra è di tutte le pagine: ognuna ricorda solo cose sue
+    el, chiave, n: tutteLe(zoneTasti()).filter((y) => chiaveDi(y) === chiave).indexOf(el), r: el.getBoundingClientRect(),
+    y: finestraTasti().box.scrollTop });
+  if (el.dataset.punto) mostraPunto({ target: el });
+}
+function mostraScelto(el) {
+  const r = el.getBoundingClientRect(), f = finestraTasti(), aria = 40;
+  if (!el.closest(FERMI)) {
+    const alto = f.alto + aria, basso = f.basso - aria;
+    const dy = r.top < alto || r.bottom - r.top > basso - alto ? r.top - alto : r.bottom > basso ? r.bottom - basso : 0;
+    if (dy) scorriTasti(f, dy);
+  }
+  const largo = el.tagName !== "TR" && el.closest(".scorre");
+  if (!largo) return;
+  const l = largo.getBoundingClientRect(), ferma = $(".fisso", largo), da = l.left + (ferma ? ferma.offsetWidth : 0);
+  if (r.left < da) largo.scrollLeft += r.left - da - 10;
+  else if (r.right > l.right) largo.scrollLeft += r.right - l.right + 10;
+}
+function scorriTasti(f, dy, piano = false) {
+  mossa = true;   // DEC104: chi ha scorso resta dov'è, anche se arrivano altri elenchi
+  const p = scelti.get(schermata());
+  if (p) p.via = true;
+  f.box.scrollBy({ top: dy, behavior: piano ? "smooth" : "instant" });
+}
+function scegliPrimo(z = zoneTasti()) {
+  const f = finestraTasti(), el = z.corpo.find((x) => siLegge(x, f)) || tutteLe(z)[0];
+  if (el) scegli(el, { ferma: siLegge(el, f) });
+}
+// L'elemento su cui vale il prossimo comando: quello selezionato, o quello raggiunto con Tab o con un tocco. Chi ha toccato
+// una scheda o la freccia vuole la pagina che si è aperta: si riparte da quello che si vede
+function attuale(z) {
+  const tutte = tutteLe(z), a = document.activeElement;
+  if (confermaAperta() && tutte.includes(a)) return a;
+  if (!conTasti && toccato) return [toccato.el, a].find((x) => tutte.includes(x) && !x.closest(FERMI)) || null;
+  return [conTasti && scelto, a].find((x) => tutte.includes(x)) || null;
+}
+function ritrovaScelto() {
+  if (!conTasti || !opzioni || !$("#attesa").hidden || daScrivere(document.activeElement)) return;
+  if (attesaTasto && nelFoglio("#tasti")) return;   // il prossimo tasto è quello da scegliere: non c'è niente da premere
+  const z = zoneTasti(), tutte = tutteLe(z), f = finestraTasti(), prima = scelti.get(schermata());
+  if (!tutte.length || (tutte.includes(scelto) && !confermaAperta())) return;
+  if (confermaAperta() && tutte.includes(document.activeElement)) {
+    if (scelto === document.activeElement) return;
+    saltoAlle = performance.now();
+    return scegli(document.activeElement, { ferma: true });
+  }
+  const uguali = prima ? tutte.filter((x) => chiaveDi(x) === prima.chiave) : [], legge = (x) => x.closest(FERMI) || siLegge(x, f);
+  const suoi = prima ? [prima.el, uguali[prima.n], uguali[0]].filter((x) => tutte.includes(x)) : [], suo = suoi.find(legge);
+  if (suo) return scegli(suo, { ferma: true });
+  const saltata = prima && prima.y > 5 && f.box.scrollTop <= 5;   // si riparte dall'alto: è cambiata la fase
+  if (suoi.length && !saltata && (prima.el === scelto || !prima.via)) {   // «Gioca» resta «Gioca», anche se sopra è comparsa una proposta
+    const { via } = prima;
+    scegli(suoi[0], { ferma: via });
+    if (via) scelti.get(schermata()).via = true;
+    return;
+  }
+  saltoAlle = performance.now();
+  const lontano = (x) => { const r = x.getBoundingClientRect(); return Math.abs(r.top - prima.r.top) * 2 + Math.abs(r.left - prima.r.left); };
+  const vicino = prima && !saltata && z.corpo.filter(legge).reduce((m, x) => (m && lontano(m) <= lontano(x) ? m : x), null);
+  if (vicino) scegli(vicino, { ferma: true });
+  else scegliPrimo(z);
+}
+function usaTasti(si) {
+  if (conTasti !== si) document.body.classList.toggle("tasti", si);
+  conTasti = si;
+  if (!si || guardiano) return;
+  let presto = false;   // tanti cambi insieme, una ricerca sola
+  guardiano = new MutationObserver(() => {
+    if (presto || !conTasti) return;
+    presto = true;
+    setTimeout(() => { presto = false; ritrovaScelto(); }, 20);
+  });
+  guardiano.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "open"] });
+}
+
+// ---- i comandi
+const linea = (y, x) => ({ top: y, bottom: y, left: x, right: x });
+function muovi(verso, el, z) {
+  const f = finestraTasti(), dove = ["corpo", "cima", "fondo"].find((k) => z[k].includes(el));
+  const voci = (k) => z[k].map((x) => ({ el: x, r: x.getBoundingClientRect() }));
+  const r = el.getBoundingClientRect(), fuori = dove === "corpo" && !siLegge(el, f);
+  const vicino = (lato) => piuVicino(r, voci(dove), lato);
+  if (verso === "sinistra" || verso === "destra") {
+    if (fuori) return scegliPrimo(z);
+    const di = verso === "destra" ? 1 : -1;
+    if (regolabile(el)) return regola(el, di);
+    const v = vicino(verso);
+    if (v) return scegli(v.el);
+    const largo = el.closest(".scorre");
+    if (largo) largo.scrollBy({ left: di * largo.clientWidth * 0.6, behavior: "smooth" });
+    return;
+  }
+  const giu = verso === "giu", x = colonna ?? r.left + Math.min(20, (r.right - r.left) / 2);
+  if (regolabile(el) && !fuori) {   // sinistra e destra lo cambiano: a chi gli sta accanto si va con su e giù
+    const v = vicino(giu ? "destra" : "sinistra");
+    if (v) return scegli(v.el);
+  }
+  // chi ha scorso altrove riparte da quello che vede
+  const v = piuVicino(fuori ? linea(giu ? f.alto : f.basso, x) : r, voci(dove), verso, x), alta = f.basso - f.alto;
+  if (dove === "corpo") {
+    const resto = giu ? f.box.scrollHeight - f.box.clientHeight - f.box.scrollTop : f.box.scrollTop;
+    const lontano = v && (giu ? v.r.top - f.basso : f.alto - v.r.bottom) > alta / 2;
+    // un testo lungo in mezzo, o in fondo, si legge prima di saltare al prossimo bottone
+    if ((lontano || !v) && resto > 60) return scorriTasti(f, (giu ? 1 : -1) * Math.min(resto, alta * 0.6));
+    if (!v && resto > 0) scorriTasti(f, giu ? resto : -resto);
+  }
+  if (v) return scegli(v.el, { x });
+  const ordine = ["cima", "corpo", "fondo"], dopo = giu ? ordine.slice(ordine.indexOf(dove) + 1) : ordine.slice(0, ordine.indexOf(dove)).reverse();
+  const altra = dopo.find((k) => z[k].length);
+  if (!altra) return;
+  if (altra === "fondo" && !fogliAperti()) return scegli($("#schede .attiva"));
+  const da = altra === "corpo" ? (giu ? f.alto : f.basso) : giu ? -1e6 : 1e6;
+  const w = piuVicino(linea(da, x), voci(altra), verso, x);
+  if (w) scegli(w.el, { x });
+}
+// Un menu mostra subito la scelta nuova; la pagina la viene a sapere quando ci si ferma, così per arrivare in fondo a un
+// elenco di club non si aprono tutti
+function regola(el, di) {
+  if (el.matches("select")) {
+    let i = el.selectedIndex + di;
+    while (el.options[i] && el.options[i].disabled) i += di;
+    if (!el.options[i]) return;
+    el.selectedIndex = i;
+  } else {
+    const prima = el.value;
+    el.value = Number(el.value) + di * (Number(el.step) || 1);
+    if (el.value === prima) return;
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  if (cambioTasti) clearTimeout(cambioTasti.timer);
+  cambioTasti = { el, timer: setTimeout(consegnaCambio, 450) };
+}
+function consegnaCambio() {
+  if (!cambioTasti) return;
+  const { el, timer } = cambioTasti;
+  clearTimeout(timer);
+  cambioTasti = null;
+  if (!el.isConnected) return;
+  el.dispatchEvent(new Event("change", { bubbles: true }));
+  ritrovaScelto();
+}
+function premi(el, ev) {
+  if (daScrivere(el)) {   // con un controller che manda lettere non si potrebbe più uscire dal campo
+    if (ev.key.length === 1) avviso("Per scrivere tocca il campo", true);
+    else el.focus();
+  } else if (regolabile(el)) avviso("Cambialo con sinistra e destra", true);
+  else el.click();
+}
+function cambiaScheda(di) {
+  if (!stato || fogliAperti() || confermaAperta()) return;
+  const b = [...document.querySelectorAll("#schede button")], nuova = b[(b.findIndex((x) => x.dataset.scheda === scheda) + di + b.length) % b.length];
+  if (b.includes(scelto)) scegli(nuova);
+  nuova.click();
+}
+// Un tasto con un comando. Risponde false se il tasto deve fare quello che fa di solito
+function esegui(c, ev) {
+  if (!opzioni) return false;
+  if (!$("#attesa").hidden) return true;   // mentre il motore lavora si resta dove si è
+  if (daScrivere(document.activeElement)) {   // si sta scrivendo: dal campo si esce con su, giù o Esc
+    if (ev.key.length === 1 || !["su", "giu", "indietro"].includes(c)) return false;
+    usaTasti(true);
+    scegli(document.activeElement, { ferma: true });
+    if (c === "indietro") return true;
+  }
+  if (ev.repeat && ["conferma", "indietro", "prima", "dopo"].includes(c)) return true;   // tenuto premuto vale una volta
+  if (cambioTasti && !(cambioTasti.el === scelto && ["sinistra", "destra"].includes(c))) consegnaCambio();
+  const z = zoneTasti(), el = attuale(z), siVedeva = conTasti || el === document.activeElement;
+  usaTasti(true);
+  if (el && el !== scelto) scegli(el, { ferma: true });   // si riparte da qui anche se in quella direzione non c'è niente
+  if (c === "indietro") indietro();
+  else if (c === "prima" || c === "dopo") cambiaScheda(c === "dopo" ? 1 : -1);
+  else if (c === "scorriSu" || c === "scorriGiu") {
+    const f = finestraTasti();
+    scorriTasti(f, (c === "scorriGiu" ? 0.7 : -0.7) * (f.basso - f.alto), !ev.repeat);
+  } else if (!el) scegliPrimo(z);
+  else if (c !== "conferma") muovi(c, el, z);
+  // A premuto più volte di fila: se la selezione è passata da sola su un'altra cosa («Accetta», dov'era «Gioca»), ci vuole una pausa
+  else if (performance.now() - saltoAlle < 500) saltoAlle = performance.now();
+  // e non si preme mai qualcosa che non si vede: prima lo si mostra
+  else if (siVedeva && (el.closest(FERMI) || siLegge(el, finestraTasti()))) premi(el, ev);
+  else scegliPrimo(z);
+  return true;
+}
 document.addEventListener("keydown", (ev) => {
-  if (ev.key === "Escape" && $("#attesa").hidden && (confermaAperta() || fogliAperti())) indietro();
-  else if ((ev.key === "Enter" || ev.key === " ") && ev.target.matches && ev.target.matches("tr[tabindex]")) {
+  if (attesaTasto && nelFoglio("#tasti") && !confermaAperta()) return assegnaTasto(ev);
+  attesaTasto = null;
+  if (ev.defaultPrevented || ev.isComposing || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  const c = comandoDi(ev);
+  if (!c && ev.key === "Tab") return dimentica(null);
+  if (c && esegui(c, ev)) ev.preventDefault();
+  else if (!c && ev.key === " " && ev.target.matches && ev.target.matches("tr[tabindex]")) {   // lo spazio tocca anche le righe delle tabelle
     ev.preventDefault();
     ev.target.click();
   }
 });
+// Chi tocca, o si sposta con Tab, non vede la selezione
+function dimentica(tocco) {
+  usaTasti(false);
+  if (scelto) scelto.classList.remove("scelto");
+  scelto = null;
+  toccato = tocco;
+}
+document.addEventListener("pointerdown", (ev) => dimentica({ el: ev.target.closest ? ev.target.closest(TOCCABILI) : null }), true);
+
+// ---- «Tasti e controller»: quale tasto fa che cosa
+function htmlTasti() {
+  const a = attesaTasto, [, nome, , esempio] = a ? COMANDI.find(([k]) => k === a.fila[a.i]) : [];
+  const attesa = a ? `<div class="carta in-evidenza"><h3>Premi il tasto per: ${nome}</h3>
+    <p class="piccolo" role="status">Su un controller: ${esempio}.${a.fila.length > 1 ? ` Tasto ${a.i + 1} di ${a.fila.length}.` : ""}</p>${a.nota ? `<p class="piccolo t-rossa">${esc(a.nota)}</p>` : ""}
+    <div class="bottoni">${a.fila.length > 1 ? '<button class="bottone secondario piccolo" data-azione="tasto-salta">Salta</button>' : ""}<button class="bottone secondario piccolo" data-azione="tasto-annulla">Annulla</button></div></div>`
+    : `<div class="carta"><p class="piccolo">Puoi giocare con una tastiera, o con un controller che fa da tastiera, come l'8BitDo Micro: mettilo in modalità tastiera e collegalo con il Bluetooth.</p>
+    <p class="piccolo">Tocca «Assegna tutti» e premi i tasti uno alla volta, o tocca una riga per cambiarne uno solo.</p>
+    <div class="bottoni"><button class="bottone" data-azione="tasti-tutti">Assegna tutti</button>${Object.keys(tasti).length ? '<button class="bottone secondario" data-azione="tasti-partenza">Tasti di partenza</button>' : ""}</div></div>`;
+  return `${attesa}<div class="carta"><h3>I tuoi tasti</h3><div class="lista">${COMANDI.map(([k, n, cosa]) =>
+    `<button class="voce${a && a.fila[a.i] === k ? " mia" : ""}" data-azione="tasto-scegli" data-voce="${k}"><div class="corpo"><div class="nome">${n}</div><div class="dett">${cosa}</div></div>
+      <kbd>${esc(nomeTasto((a && a.nuovi[k]) || tastoDi(k)))}</kbd></button>`).join("")}</div></div>
+    <p class="tenue piccolo">I menu si cambiano con sinistra e destra. Per scrivere un nome o una cifra tocca il campo: con una tastiera o un controller collegati il telefono può nascondere la sua tastiera, quindi forse devi spegnerli. I tasti si ricordano su questo dispositivo; le frecce, Invio ed Esc funzionano sempre, se non li usi per altro.</p>`;
+}
+function ridisegnaTasti() {
+  if (!nelFoglio("#tasti")) return;
+  $("#tasti").innerHTML = htmlTasti();
+  if (attesaTasto) $(".foglio-corpo").scrollTop = 0;
+}
+function apriTasti() {
+  attesaTasto = null;
+  apriFoglio(`<h2>Tasti e controller</h2><div id="tasti">${htmlTasti()}</div>`);
+}
+function aspettaTasto(fila) {
+  attesaTasto = { fila, i: 0, nuovi: {}, nota: "" };
+  ridisegnaTasti();
+}
+function prossimoTasto() {
+  const a = attesaTasto;
+  if (a.i < a.fila.length - 1) Object.assign(a, { i: a.i + 1, nota: "" });
+  else {
+    attesaTasto = null;
+    if (Object.keys(a.nuovi).length) {
+      salvaTasti(a.fila.length > 1 ? a.nuovi : { ...tasti, ...a.nuovi });
+      avviso("Tasti salvati", true);
+    }
+  }
+  ridisegnaTasti();
+}
+function assegnaTasto(ev) {
+  ev.preventDefault();
+  if (ev.repeat) return;
+  if (["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock", "Unidentified", "Dead"].includes(ev.key)) {
+    attesaTasto.nota = "Questo tasto da solo non si può usare: premine un altro.";
+    return ridisegnaTasti();
+  }
+  const a = attesaTasto, k = a.fila[a.i], c = codiceTasto(ev), altro = COMANDI.find(([x]) => x !== k && (a.fila.length > 1 ? a.nuovi[x] : tastoDi(x)) === c);
+  if (altro && a.fila.length > 1) {
+    a.nota = `${nomeTasto(c)} è già il tasto di «${altro[1]}»: premine un altro.`;
+    return ridisegnaTasti();
+  }
+  if (altro) {   // uno solo: i due comandi si scambiano il tasto
+    const { [altro[0]]: _, ...restano } = tasti, era = tastoDi(k);
+    tasti = era ? { ...restano, [altro[0]]: era } : restano;
+  }
+  a.nuovi[k] = c;
+  prossimoTasto();
+}
 
 // iPhone: con un foglio o una conferma aperti la pagina sotto non deve scorrere. Safari non sempre rispetta
 // overflow: hidden sul body, e un trascinamento che parte dallo sfondo, o da un foglio troppo corto per scorrere,
@@ -1100,7 +1478,8 @@ function vistaIniziale() {
   $("#vista").innerHTML = `
     <section class="copertina"><img src="icons/icon-192.png" width="96" height="96" alt=""><h1>Basketball All Along</h1>
       <p class="tenue">I giocatori di tutte le epoche, dall'NBA all'Europa, in una sola lega. Tu sei il general manager.</p>
-      <button class="bottone secondario piccolo" data-azione="guida">Come si gioca</button></section>
+      <button class="bottone secondario piccolo" data-azione="guida">Come si gioca</button>
+      <button class="bottone secondario piccolo" data-azione="tasti">Tasti e controller</button></section>
     ${iosDaSafari() ? AVVISO_IOS : ""}
     ${carriere.length ? cartaCarriere() : ""}
     ${moduloNuova()}
@@ -4059,7 +4438,7 @@ function apriConfronto(el) {
     <div class="cerca"><input id="cerca-confronto" type="search" placeholder="Cerca per nome" autocomplete="off"></div>
     <div id="esito-confronto" class="lista"></div>`);
   confrontoDa = { id, nome };
-  setTimeout(() => $("#cerca-confronto") && $("#cerca-confronto").focus(), 50);
+  if (!conTasti) setTimeout(() => $("#cerca-confronto") && $("#cerca-confronto").focus(), 50);
 }
 
 async function cercaConfronto(testo) {
@@ -7088,6 +7467,9 @@ const CAPITOLI = [
     "<b>Trofei</b>: quando si assegna un premio esce un avviso in alto, più grande per la coppa, il titolo, l'All-Star Game e l'MVP. Dopo restano in Lega, sotto «Premi».",
     "<b>Notizie</b>: quello che è successo e, in fondo, il menu iniziale con le altre carriere.",
     "Tocca un nome per aprire la sua scheda, divisa in «Valori», «Statistiche», «Contratto» e «Storia»; la freccia in alto a sinistra ti riporta indietro. La carriera si salva da sola su questo dispositivo: ogni tanto esporta una copia dal menu iniziale."]],
+  ["tasti", "Tastiera e controller", () => ["Si può giocare anche con una <b>tastiera</b>, o con un <b>controller</b> che fa da tastiera. La croce, o le frecce, spostano la selezione, che ha un bordo arancione; un tasto conferma, uno torna indietro, due cambiano scheda e due scorrono la pagina.",
+    "I tasti li scegli tu in «Tasti e controller»: tocca «Assegna tutti» e premili uno alla volta.",
+    "I menu a tendina si cambiano con sinistra e destra; con su e giù si passa a quello accanto. Per scrivere serve ancora il telefono."]],
   ["parole", "Parole da sapere", () => [["Prelazione", "se hai invitato uno svincolato alla Summer League e gli offri almeno quanto gli altri, firma per te"],
     ["Restricted", "svincolato a cui il club di prima ha fatto l'offerta qualificante: può pareggiare l'offerta che lui sceglie"],
     ["Unrestricted", "svincolato libero di scegliere: nessuno può pareggiare"],
@@ -7128,7 +7510,7 @@ function apriGuida() {
   const capitoli = CAPITOLI.map(([, titolo, testi], i) => `<details class="capitolo"${i ? "" : " open"}><summary>${titolo}</summary>${testi()
     .map((t) => (t.startsWith("<ol") ? t : `<p class="piccolo">${t}</p>`)).join("")}</details>`).join("");
   apriFoglio(`<h2>Guida</h2><div class="carta">${capitoli}</div>
-    ${stato ? `<div class="bottoni"><button class="bottone secondario piccolo" data-azione="guida-ufficio">${testoAccendi()}</button></div>` : ""}`);
+    <div class="bottoni"><button class="bottone secondario piccolo" data-azione="tasti">Tasti e controller</button>${stato ? `<button class="bottone secondario piccolo" data-azione="guida-ufficio">${testoAccendi()}</button>` : ""}</div>`);
 }
 
 function cambiaGuida(el) {
@@ -7351,6 +7733,12 @@ const AZIONI_PAGINA = {
   "rosa-mia": () => apriClub(null),
   guida: () => apriGuida(),
   "guida-ufficio": (el) => cambiaGuida(el),
+  tasti: () => apriTasti(),
+  "tasti-tutti": () => aspettaTasto(COMANDI.map(([k]) => k)),
+  "tasti-partenza": () => { salvaTasti({}); ridisegnaTasti(); },
+  "tasto-scegli": (el) => aspettaTasto([el.dataset.voce]),
+  "tasto-salta": () => attesaTasto && prossimoTasto(),
+  "tasto-annulla": () => { attesaTasto = null; ridisegnaTasti(); },
   "per-iniziare": () => sceltePerIniziare(),
   "livello-rosa": (el) => mostraLivello(el.dataset.livello),
   // DEC109: «Albo» porta sempre alla vetrina, anche da una sua pagina
