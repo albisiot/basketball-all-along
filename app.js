@@ -5811,7 +5811,7 @@ async function accettaScambio(cmd, args, domanda) {
 let ricerca = [];             // gli id che metti sul mercato
 let ruoloRicerca = "";        // il filtro: "" tutti, un ruolo o «scelte»
 let rosaRicerca = null;       // la tua rosa, letta quando si apre il foglio
-let offerteRicerca = null;    // l'ultima risposta del motore: {dai, offerte, interessati, club}
+let offerteRicerca = null;    // l'ultima risposta del motore: {dai, offerte, interessati, club, fermi}
 
 function apriRicerca(dai = []) {
   if (!stato.scambi) return avviso("La finestra degli scambi è chiusa");
@@ -5895,11 +5895,26 @@ async function cercaOfferte() {
   else apriFoglio(htmlOfferte(), memoria);
 }
 
+// Chi farebbe un'offerta se non fosse per la tua rosa o i tuoi stipendi, e che cosa puoi fare (DEC149, LEG312)
+const MOTIVI_FERMI = { posto: "non hai abbastanza posti in rosa", corta: "resteresti con troppo pochi giocatori", stipendi: "gli stipendi non rispettano le regole del tetto", ruoli: "resteresti con troppi o troppo pochi giocatori in un ruolo" };
+function righeFermi(o) {
+  const fermi = o.fermi || [], uno = o.interessati ? "Un altro club" : "Un club", piu = o.interessati ? "Altri " : "";
+  const righe = fermi.map((f) => `<p>${f.club === 1 ? `${uno} sarebbe interessato` : `${piu}${f.club} club sarebbero interessati`}, ma ${inFilaE(f.motivi.map((m) => MOTIVI_FERMI[m]))}.</p>`);
+  const ha = (m) => fermi.some((f) => f.motivi.includes(m));
+  const cosa = [ha("posto") && "libera un posto in rosa", (ha("posto") || ha("stipendi")) && "aggiungi un tuo giocatore a quello che metti sul mercato", ha("corta") && "metti sul mercato meno giocatori"].filter(Boolean);
+  return righe.join("") + (cosa.length ? `<p class="tenue piccolo">${maiuscola(cosa.join(" o "))}, poi cerca di nuovo.</p>` : "");
+}
+
 function htmlOfferte() {
   const o = offerteRicerca;
   const cosa = inFilaE(o.dai.map((id) => nomeNellaRosa(rosaRicerca, id)));   // i nomi corti, come nella barra
   const titolo = `<h2 id="offerte-ricerca">Offerte per ${esc(cosa)}</h2>`;
   if (!o.offerte.length) {
+    const fermi = righeFermi(o);
+    if (fermi) {
+      return `${titolo}<div class="carta"><p>Per adesso nessun club può farti un'offerta.</p>${fermi}</div>
+        <div class="bottoni"><button class="bottone secondario" data-azione="indietro">Cambia chi metti sul mercato</button></div>`;
+    }
     return `${titolo}<div class="carta"><p>Nessun club ti fa un'offerta: secondo le loro stime non c'è uno scambio che convenga a loro e a te.</p>
       <p class="tenue piccolo">Prova con altri giocatori o aggiungi una scelta. Puoi anche proporre tu uno scambio a un club: ti risponde e, se dice no, può farti una controproposta.</p></div>
       <div class="bottoni"><button class="bottone secondario" data-azione="indietro">Cambia chi metti sul mercato</button></div>`;
@@ -5914,7 +5929,7 @@ function htmlOfferte() {
   return `${titolo}
     <p class="tenue piccolo">${quanti} ${o.club} ti ${o.interessati === 1 ? "fa" : "fanno"} un'offerta${o.interessati > o.offerte.length ? `: ecco le ${o.offerte.length} migliori per te` : ", dalla migliore per te"}.
       Ogni club offre quello che conviene di più a lui: se accetti, lo scambio è fatto subito; con «Modifica» puoi chiedere di più, ma ogni no rende quel club un po' più esigente.</p>
-    ${carte}`;
+    ${carte}${(o.fermi || []).length ? `<div class="carta">${righeFermi(o)}</div>` : ""}`;
 }
 
 function accettaOfferta(el) {

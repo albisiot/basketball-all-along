@@ -21,7 +21,7 @@ lotteria nel valore delle scelte.
   assenze, caso) sta in un Quadro, preparato da stagione.py per ogni finestra.
 - Ricerca di scambi (LEG168, DEC65): l'utente mette sul mercato giocatori e scelte e ogni club del computer
   interessato risponde con l'offerta migliore per sé che accetterebbe e che, secondo la stima pubblica, conviene
-  anche all'utente.
+  anche all'utente. Se a fermarla sono i posti in rosa, gli stipendi o i ruoli dell'utente, si dice (LEG312, DEC149).
 - «Che cosa volete per lui?» (LEG278, DEC129): l'utente sceglie giocatori e scelte di un club del computer e lui dice
   che cosa vorrebbe in cambio, con al massimo tre richieste diverse.
 - Scambi a 3 o 4 squadre (LEG279-LEG280, DEC130): l'utente decide dove va ogni giocatore, scelta e credito; ogni club ci
@@ -29,6 +29,7 @@ lotteria nel valore delle scelte.
 """
 import functools
 import math
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import timedelta
 from types import SimpleNamespace
@@ -75,10 +76,12 @@ RIMPIAZZI_POSIZIONE = 2    # LEG297: giocatori di rimpiazzo per posizione che d'
 PESO_SPAZIO = 0.03         # punti per credito liberato nel tetto, al livello degli stipendi dell'inizio (LEG235)
 INSERIMENTO = 0.06         # punti per giocatore nuovo della rotazione, per punto di affiatamento sopra il riferimento
 AFFIATAMENTO_RIF = 55.0
-# LEG094: valore della scelta numero k: giocatore atteso a − b·ln k con crescita che manca d (misurati sui draft
-# annuali del basket, 4 leghe × 10 stagioni, dicembre 2026: scelta 1 circa 64, 24 circa 46, 48 circa 40)
-SCELTA_VALORE = (71.6, 8.2)
-SCELTA_DEFICIT = 12.8
+# LEG094: il giovane preso con la scelta numero k arriva in media a un picco di a − b·ln k, con questa deviazione, in un
+# draft con la classe di riferimento (misurati il 31 dicembre 2026 su 2322 scelte di 6 leghe da 12 a 30 squadre, dopo
+# l'aumento di LEG232: a 24 squadre scelta 1 circa 83, 10 circa 69, 24 circa 64, 48 circa 60)
+SCELTA_PICCO = (83.1, 5.9)
+SCELTA_DEVIAZIONE = 5.4
+SCELTA_CLASSE = 96         # giovani della classe di riferimento: con 24 squadre e 2 giri
 # LEG094, DEC57: le scelte contano a parte, per il giocatore atteso al suo picco; numero di scelta come distribuzione
 PESO_SCELTA = 0.05         # punti di forza per punto del picco atteso sopra RIF − 10, con l'orizzonte pieno
 ORIZZONTE_SCELTE = 3       # per le scelte un club guarda almeno 3 stagioni: le tiene anche per gli scambi
@@ -103,6 +106,8 @@ RICERCA_CANDIDATI = 8      # elementi con cui il club allarga un'offerta: quelli
 RICERCA_FASCIO = 4         # offerte quasi buone che il club allarga a ogni giro
 RICERCA_GIRI = 4           # elementi al massimo nell'offerta del club, crediti a parte
 RICERCA_OFFERTE = 10       # offerte che l'utente vede, dalla migliore per lui
+# LEG312 (DEC149): che cosa ferma, dalla parte dell'utente, un'offerta che a un club piacerebbe fare
+POSTO, CORTA, STIPENDI, RUOLI_PIENI = "posto", "corta", "stipendi", "ruoli"
 # LEG278 (DEC129): «Che cosa volete per lui?», la ricerca al contrario: che cosa un club vuole dall'utente
 PREZZI = 3                 # richieste diverse che il club fa, al massimo
 PREZZO_SCARTO = 1.0        # le altre costano all'utente, secondo la stima pubblica, al massimo tanto più della prima
@@ -425,9 +430,17 @@ def numero_atteso(q, x):
     return sum(k * p for k, p in d.items())
 
 
-def atteso(k):
-    """Valore di oggi e crescita mancante attesi del giocatore preso con la scelta numero k."""
-    return SCELTA_VALORE[0] - SCELTA_VALORE[1] * math.log(max(1.0, k)), SCELTA_DEFICIT
+def picco_atteso(k, classe=SCELTA_CLASSE):
+    """LEG094: il picco a cui arriva in media il giovane preso con la scelta numero k, tra «classe» candidati: in una
+    classe più grande i primi sono più forti."""
+    return SCELTA_PICCO[0] - SCELTA_PICCO[1] * math.log(max(1.0, k) * SCELTA_CLASSE / classe)
+
+
+def sopra(media, soglia, deviazione=SCELTA_DEVIAZIONE):
+    """LEG094: quanto supera in media la soglia un giovane che arriva in media a «media»: chi non ci arriva vale 0 e non
+    toglie niente, perché si può lasciare andare (media di max(0; x − soglia) con x normale)."""
+    z = (media - soglia) / deviazione
+    return deviazione * (z * (1 + math.erf(z / math.sqrt(2))) / 2 + math.exp(-z * z / 2) / math.sqrt(2 * math.pi))
 
 
 def progetto(q, s):
@@ -460,18 +473,18 @@ def orizzonte_scelte(q, s):
 
 def contributi(q, stagioni, t):
     """LEG094 (DEC57): quanto vale, in punti di forza, la scelta numero k (da 1 a 2n o 3n) per un club che guarda
-    «stagioni» stagioni (almeno 3), per il draft tra t anni: 0,05 per ogni punto del giocatore atteso al suo picco
-    (valore atteso più crescita che manca) sopra il rimpiazzo (RIF − 10), × stagioni/5, ×0,8 per ogni draft più in
-    là. Una scelta è un bene che dura: un club che guarda poco lontano la vale meno, ma non la regala."""
+    «stagioni» stagioni (almeno 3), per il draft tra t anni: 0,05 per ogni punto che il giovane avrà in media al suo
+    picco sopra il rimpiazzo (RIF − 10), × stagioni/5, ×0,8 per ogni draft più in là. Anche una scelta tarda vale
+    qualcosa, perché ogni tanto ne esce uno buono. Una scelta è un bene che dura: un club che guarda poco lontano la
+    vale meno, ma non la regala."""
     chiave = ("contributi", stagioni, t)
     if chiave in q.cache:
         return q.cache[chiave]
-    base = q.rif - RIMPIAZZO
+    base, classe = q.rif - RIMPIAZZO, draft.quanti_in_classe(q.squadre, q.giri)
     fattore = PESO_SCELTA * min(stagioni, ORIZZONTE_PIENO) / ORIZZONTE_PIENO * SCONTO_ANNO ** max(0, t)
     esito = [0.0]
     for k in range(1, max(2, q.giri) * q.squadre + 2):     # una in più per la scelta della coppa (LEG256)
-        v0, d0 = atteso(k)
-        esito.append(max(0.0, v0 + d0 - base) * fattore)
+        esito.append(sopra(picco_atteso(k, classe), base) * fattore)
     q.cache[chiave] = esito
     return esito
 
@@ -743,28 +756,36 @@ def ostacoli(q, a, b, cede_a, cede_b, nome=None):
 
 
 def problemi_club(q, s, cede, riceve, nome):
-    """LEG092: perché il club s non può cedere tutto quello che cede e ricevere tutto quello che riceve: conti in rosso,
-    tetto e somma degli stipendi, posti in rosa, ruoli. Chi ha già più giocatori dei posti (d'estate, dopo il draft) può
-    scambiare se non aumentano; d'estate non ci sono minimi, perché le rose si completano dopo (LEG297)."""
-    problemi = []
+    """LEG092: perché il club s non può cedere tutto quello che cede e ricevere tutto quello che riceve (freni_club), a
+    parole."""
+    return [testo for _, testo in freni_club(q, s, cede, riceve, nome)]
+
+
+def freni_club(q, s, cede, riceve, nome):
+    """LEG092: che cosa impedisce al club s di cedere «cede» e ricevere «riceve»: conti in rosso, tetto e somma degli
+    stipendi (STIPENDI), posti in rosa (POSTO), rosa troppo corta (CORTA), ruoli (RUOLI_PIENI). Chi ha già più giocatori dei posti (d'estate, dopo il
+    draft) può scambiare se non aumentano; d'estate non ci sono minimi, perché le rose si completano dopo (LEG297).
+    Restituisce [(che cosa, a parole)]."""
+    freni = []
     if s.mercato_fermo and stipendi(riceve) > stipendi(cede) + EPS:   # LEG242
-        problemi.append(f"{nome(s)} ha i conti in rosso: non può prendere più stipendi di quanti ne cede")
+        freni.append((STIPENDI, f"{nome(s)} ha i conti in rosso: non può prendere più stipendi di quanti ne cede"))
     if not ct.scambio_ammesso(q.modo, q.tetto, s.monte(), stipendi(cede), stipendi(riceve)):
-        problemi.append(f"{nome(s)} non rispetta le regole del tetto ingaggi")
+        freni.append((STIPENDI, f"{nome(s)} non rispetta le regole del tetto ingaggi"))
     else:
-        problemi += problemi_somma(q, s, cede, riceve, nome) or problemi_soglia(q, s, cede, riceve, nome)
+        freni += [(STIPENDI, p) for p in (problemi_somma(q, s, cede, riceve, nome)
+                                          or problemi_soglia(q, s, cede, riceve, nome))]
     via, arrivano = giocatori(cede), giocatori(riceve)
     dopo_rosa = len(s.rosa) - len(via) + len(arrivano)
     if dopo_rosa > max(s.posti, len(s.rosa)):
-        problemi.append(f"{nome(s)} supera i {s.posti} giocatori")
+        freni.append((POSTO, f"{nome(s)} supera i {s.posti} giocatori"))
     if not q.estate and dopo_rosa < min(c.ROSA_MINIMA, len(s.rosa)):
-        problemi.append(f"{nome(s)} scende sotto i {c.ROSA_MINIMA} giocatori")
+        freni.append((CORTA, f"{nome(s)} scende sotto i {c.ROSA_MINIMA} giocatori"))
     for r in c.RUOLI:
         conta = s.conta(r)
         nuova = conta - sum(g.ruolo == r for g in via) + sum(g.ruolo == r for g in arrivano)
         if (not q.estate and nuova < min(c.MINIMI[r], conta)) or nuova > max(c.MASSIMI[r], conta):
-            problemi.append(f"{nome(s)} esce dai limiti di ruolo ({r.lower()})")
-    return problemi
+            freni.append((RUOLI_PIENI, f"{nome(s)} esce dai limiti di ruolo ({r.lower()})"))
+    return freni
 
 
 def mosse_a_due(a, b, cede_a, cede_b):
@@ -1401,7 +1422,17 @@ def problemi_pacchetto(q, u, pacchetto, nome=None, altro=None):
     return problemi
 
 
-def offerta_per(q, u, s, pacchetto, rosa_pub, rifiuti=0):
+def fermata(q, u, s, pacchetto, cede):
+    """LEG312: uno scambio che piace al club s e all'utente u ma non è in regola: che cosa lo ferma dalla parte
+    dell'utente (freni_club), o None se non basta sistemare la sua rosa e i suoi stipendi."""
+    def nome(x):
+        return x.nome
+    if problemi_club(q, s, cede, pacchetto, nome) or problemi_prime(q, mosse_a_due(u, s, pacchetto, cede), nome):
+        return None
+    return frozenset(che for che, _ in freni_club(q, u, pacchetto, cede, nome)) or None
+
+
+def offerta_per(q, u, s, pacchetto, rosa_pub, rifiuti=0, fermate=None):
     """LEG168: l'offerta del club del computer s per il pacchetto che l'utente u mette sul mercato, cioè quello che s
     gli darebbe in cambio. È uno scambio che s accetterebbe se glielo proponesse l'utente (valuta, con i rifiuti già
     dati nella finestra) e che secondo la stima pubblica (rosa_pub) rende all'utente almeno SOGLIA_UTENTE, come le
@@ -1409,8 +1440,9 @@ def offerta_per(q, u, s, pacchetto, rosa_pub, rifiuti=0):
     Prova ogni giocatore cedibile e ogni scelta che vale qualcosa, da soli e con i soli crediti che servono; poi, per
     al massimo RICERCA_GIRI elementi, allarga le RICERCA_FASCIO offerte quasi buone (a s conviene, all'utente non
     ancora, o mancano giocatori per le regole della rosa) con uno degli RICERCA_CANDIDATI elementi che valgono di più
-    all'utente per quanto costano a s, o con i crediti che mancano. Restituisce (cede_s, guadagno di s, guadagno
-    dell'utente secondo la stima pubblica) o None se s non è interessato."""
+    all'utente per quanto costano a s, o con i crediti che mancano. fermate: un insieme dove mettere che cosa ha fermato
+    le offerte buone per tutti e due ma non in regola per l'utente (LEG312). Restituisce (cede_s, guadagno di s,
+    guadagno dell'utente secondo la stima pubblica) o None se s non è interessato."""
     soglia = SOGLIA + RIALZO * rifiuti
     elementi_u = valutata(u)
     valori = valori_di(q, s, valutata(s) + elementi_u)
@@ -1426,10 +1458,13 @@ def offerta_per(q, u, s, pacchetto, rosa_pub, rifiuti=0):
         nonlocal migliore
         if mio < soglia or (migliore is not None and mio <= migliore[1]):
             return None
-        if (pub >= SOGLIA_UTENTE - EPS and not ostacoli(q, u, s, pacchetto, cede) and regge(q, s, cede, pacchetto)
+        if (pub >= SOGLIA_UTENTE - EPS and regge(q, s, cede, pacchetto)
                 and guadagno(rosa_u, pacchetto, cede)[0] <= mio):
-            migliore = (cede, mio, pub)
-            return None
+            if not ostacoli(q, u, s, pacchetto, cede):
+                migliore = (cede, mio, pub)
+                return None
+            if fermate is not None:
+                fermate.add(fermata(q, u, s, pacchetto, cede))
         return cede, mio, pub
 
     def prova(cede):
@@ -1484,21 +1519,26 @@ def offerta_per(q, u, s, pacchetto, rosa_pub, rifiuti=0):
 def offerte(q, u, pacchetto, squadre, finestra, nome=None):
     """LEG168 (DEC65): ricerca di scambi. L'utente mette sul mercato un pacchetto (giocatori, scelte); ogni club del
     computer interessato risponde con la sua offerta (offerta_per). Non conta come proposta né come rifiuto.
-    Restituisce [(club, cede_club, guadagno del club, guadagno dell'utente secondo la stima pubblica)], dalla
-    migliore per l'utente."""
+    Restituisce ([(club, cede_club, guadagno del club, guadagno dell'utente secondo la stima pubblica)], dalla
+    migliore per l'utente, {che cosa: club}): quanti club farebbero un'offerta se non fosse per il posto in rosa, gli
+    stipendi o i ruoli dell'utente (LEG312), ognuno contato una volta, con meno cose possibile da sistemare."""
     problemi = problemi_pacchetto(q, u, pacchetto, nome)
     if problemi:
         raise ValueError("; ".join(problemi))
     altri = [s for s in squadre if s is not u and not s.utente]
     pubblici = {g.id: stima_pubblica(q, u, g) for s in [u] + altri for g in valutata(s)}
     rosa_pub = Rosa(q, u, pubblici)      # una sola per tutti i club: le rotazioni già fatte si riusano
-    esito = []
+    esito, fermi = [], Counter()
     for s in altri:
-        o = offerta_per(q, u, s, pacchetto, rosa_pub, finestra.rifiuti.get(s.numero, 0))
+        fermate = set()
+        o = offerta_per(q, u, s, pacchetto, rosa_pub, finestra.rifiuti.get(s.numero, 0), fermate)
+        fermate.discard(None)
         if o is not None:
             esito.append((s, *o))
+        elif fermate:
+            fermi[min(fermate, key=lambda f: (len(f), sorted(f)))] += 1
     esito.sort(key=lambda z: (-z[3], -z[2], z[0].numero))
-    return esito
+    return esito, fermi
 
 
 # ---------------------------------------------------------------- «Che cosa volete per lui?» (LEG278, DEC129)

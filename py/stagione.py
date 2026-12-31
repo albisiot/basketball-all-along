@@ -1743,13 +1743,13 @@ def cerca_offerte(lega, u, ids, crediti_dati=0.0, nome=None):
     mercato (id di giocatori e scelte, più crediti). Non conta come proposta né come rifiuto. Gli errori di stima
     che i club non hanno ancora li estraggono da un caso a parte (dal seme della carriera, dalla stagione e dalla
     giornata), così cercare non sposta il caso della lega; restano quelli, e la stessa ricerca dà le stesse offerte.
-    Restituisce [(numero del club, id che cede, guadagno del club, guadagno dell'utente secondo la stima
-    pubblica)]."""
+    Restituisce ([(numero del club, id che cede, guadagno del club, guadagno dell'utente secondo la stima
+    pubblica)], {che cosa ferma gli altri dalla parte dell'utente: quanti club}, LEG312)."""
     f = finestra_aperta(lega)
     st = lega.stagione
     q = dataclasses.replace(quadro_di(lega), rnd=random.Random(f"{lega.seme}|ricerca|{st.numero}|{st.giornata}"))
-    esito = sc.offerte(q, u, elementi(lega, u, ids, crediti_dati), lega.squadre, f, nome)
-    return [(s.numero, [x.id for x in cede], mio, pub) for s, cede, mio, pub in esito]
+    esito, fermi = sc.offerte(q, u, elementi(lega, u, ids, crediti_dati), lega.squadre, f, nome)
+    return [(s.numero, [x.id for x in cede], mio, pub) for s, cede, mio, pub in esito], fermi
 
 
 def chiedi_prezzo(lega, u, numero, ids, crediti_chiesti=0.0, nome=None):

@@ -1816,11 +1816,12 @@ class Carriera:
         interessati rispondono ognuno con un'offerta, che si accetta con proponi_scambio (il club dice sì) o si
         cambia nel foglio dello scambio. Non conta come proposta né come rifiuto. Restituisce le prime
         sc.RICERCA_OFFERTE offerte, dalla migliore per l'utente secondo la stima pubblica, ognuna con quello che
-        cambia per lui (come anteprima_scambio), e quanti club sono interessati."""
+        cambia per lui (come anteprima_scambio), quanti club sono interessati e quanti lo sarebbero se non fosse per il
+        posto in rosa, gli stipendi o i ruoli dell'utente («fermi», LEG312)."""
         self.finestra()
         cede, dati = self.elementi(dai)
         L, u = self.lega, self.u
-        trovate = sg.cerca_offerte(L, u, cede, dati)
+        trovate, fermi = sg.cerca_offerte(L, u, cede, dati)
         q, impegni = sg.quadro_lettura(L), vs.impegni_scelte(self)
         pacchetto = sg.elementi(L, u, cede, dati)
         offerte = []
@@ -1829,7 +1830,8 @@ class Carriera:
             effetti = vs.effetti_scambio(self, s, pacchetto, sg.elementi(L, s, *self.elementi(riceve)), q, impegni)
             offerte.append({**effetti, "ids": riceve})
         return {"offerte_scambio": {"dai": [x.id for x in pacchetto], "offerte": offerte, "interessati": len(trovate),
-                                    "club": len(L.squadre) - 1}}
+                                    "club": len(L.squadre) - 1, "fermi": [{"motivi": sorted(f), "club": n} for f, n in
+                                                                          sorted(fermi.items(), key=lambda z: (-z[1], sorted(z[0])))]}}
 
     def chiedi_prezzo(self, club, ricevi=()):
         """LEG278 (DEC129): «Che cosa volete per lui?». L'utente sceglie giocatori e scelte di un club («ricevi») e il club
