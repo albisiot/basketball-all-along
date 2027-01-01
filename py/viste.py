@@ -16,6 +16,7 @@ import contextlib
 import dataclasses
 import functools
 import math
+import operator
 import random
 import statistics
 import unicodedata
@@ -223,6 +224,17 @@ def da_firmare(car, g):
     if g.contratto is not None or g.squadra is None or car.lega.stagione is None:
         return None
     return sg.quadro_draft(car.lega).get("novelli", {}).get(g.id)
+
+
+def matricole(car):
+    """DEC153, LEG317: gli id di chi è al primo anno, da segnare con la R: gli scelti dell'ultimo draft annuale, gli stessi
+    che concorrono a matricola dell'anno. Da quando comincia il draft nuovo sono i suoi, che giocheranno la prossima
+    stagione. Nella carriera «NBA di oggi», prima della prima stagione, gli ultimi scelti nella NBA (LEG299)."""
+    st = car.lega.stagione
+    if st is None:
+        return set(car.lega.inizio.get("matricole", ()))
+    nuove = {x[3] for x in (st.draft.fatte if st.draft is not None else st.scelte) if x[3] is not None}
+    return nuove or set(st.matricole)
 
 
 def breve(car, g, stat=None, s=None):
@@ -1404,7 +1416,7 @@ def precedenti(car, n, stella):
         if d["utente"] and n in (d["casa"], d["ospite"]):
             lato = 0 if d["casa"] == n else 1
             punti = next((dict(zip(sg.VOCI_TABELLINO, voci))["punti"]
-                          for gid, _, *voci, _, _ in d["tabellino"][lato] if gid == stella), None)
+                          for gid, _, *voci, _, _ in sg.tabellini(d)[0][lato] if gid == stella), None)
             righe.append({"chiave": chiave, "punti": [d["punti"][1 - lato], d["punti"][lato]], "stella": punti})
     return righe
 
@@ -1566,8 +1578,9 @@ def scheda(car, id):
               "carriera": carriera_giocatore(car, g), "infortuni": infortuni_giocatore(car, g),
               "andamento": andamento_giocatore(car, g), "palmares": palmares_giocatore(car, g.id),
               "aree_ruolo": aree_del_ruolo(car, g)})
+    if ultime := ultime_partite(car, g.id):   # DEC155: di tutti, non solo dei suoi
+        d["ultime_partite"] = ultime
     if mio:
-        d["ultime_partite"] = ultime_partite(car, g.id)
         d["umore_dettaglio"] = umore_giocatore(g)
         if g in u.rosa and g.contratto is not None:
             d["taglio"] = costo_taglio(u, g)
@@ -2231,6 +2244,34 @@ def gare_dopo(car):
     return esito
 
 
+def risultati(car, giornata=None, club=None):
+    """DEC155: le partite già giocate della stagione, tutte con il tabellino (LEG319): quelle di una giornata di regular
+    season (l'ultima, se non si dice quale) o tutte quelle di un club, dalla più recente, comprese coppa, play-in e
+    playoff. «mancano»: quante di queste non hanno il tabellino, perché giocate con una versione di prima."""
+    L, st = car.lega, car.lega.stagione
+    if st is None or not st.giornata:
+        return {"giornata": 0, "giornate": 0, "club": None, "gare": [], "mancano": 0}
+    if club is not None:
+        n = numero(club, "Club")
+        if n not in L.per_numero:
+            raise ValueError("Club sconosciuto")
+        f = sg.formato(L)
+        gare = [{**risultato(car, r), "titolo": f"Giornata {r.giornata}", "data": sg.data_gara(st, r.giornata, r.casa).isoformat()}
+                for r in st.risultati if n in (r.casa, r.ospite)]
+        gare += [{"chiave": k, "casa": car.club(L.per_numero[d["casa"]]), "ospite": car.club(L.per_numero[d["ospite"]]),
+                  "punti": list(d["punti"]), "supplementari": d["supplementari"], "dettaglio": True,
+                  "titolo": titolo_gara(k, f, st.torneo), "data": None}
+                 for k, d in st.dettagli.items() if d["competizione"] != sg.REGULAR and n in (d["casa"], d["ospite"])]
+        return {"giornata": None, "giornate": st.giornata, "club": car.club(L.per_numero[n]), "gare": gare[::-1],
+                "mancano": sum(not x["dettaglio"] for x in gare)}
+    k = st.giornata if giornata is None else numero(giornata, "Giornata")
+    if not 1 <= k <= st.giornata:
+        raise ValueError("Questa giornata non è ancora stata giocata")
+    gare = [risultato(car, r) for r in st.risultati if r.giornata == k]
+    gare.sort(key=lambda x: car.numero not in (x["casa"]["numero"], x["ospite"]["numero"]))
+    return {"giornata": k, "giornate": st.giornata, "club": None, "gare": gare, "mancano": sum(not x["dettaglio"] for x in gare)}
+
+
 def eventi_calendario(car):
     """DEC46, LEG156: i giorni della coppa di metà stagione, dell'All-Star Weekend (DEC76, DEC135), del play-in e dei
     playoff (tutte le gare possibili)."""
@@ -2699,10 +2740,10 @@ def partita(car, chiave):
         if d is None:
             raise ValueError("Dettaglio della partita non disponibile")
         a, in_campo = None, [club(car, d["casa"]), club(car, d["ospite"])]
-    squadre = []
+    squadre, (righe, somme) = [], sg.tabellini(d)
     for lato, il_club in enumerate(in_campo):
         giocatori = []
-        for gid, titolare, *voci, infortunio, espulso in d["tabellino"][lato]:
+        for gid, titolare, *voci, infortunio, espulso in righe[lato]:
             x = dict(zip(sg.VOCI_TABELLINO, voci))
             g = L.giocatori.get(gid)
             giocatori.append({
@@ -2720,7 +2761,7 @@ def partita(car, chiave):
         squadre.append({"club": il_club, "giocatori": giocatori,
                         "importanza": livelli[lato] if livelli else None,
                         "piano": piano_giocato(car, piani[lato]) if piani else None,
-                        "statistiche": dict(zip(pt.VOCI_SQUADRA, d["squadre"][lato]))})
+                        "statistiche": dict(zip(pt.VOCI_SQUADRA, somme[lato]))})
     cronaca = d["cronaca"]
     periodi = [60 * c.MINUTI_QUARTO * (i + 1) for i in range(c.QUARTI)]
     for _ in range(d["supplementari"]):
@@ -2793,6 +2834,88 @@ def leader(car, statistica="punti", competizione="regular", ordine="media"):
                             >= sg.quota_premi(car.lega) * stat.squadre[t[3]["squadra"]]["giocate"]), key=lambda t: (-t[0], t[1]))
         righe = [riga(gid, v, round(totale)) for v, gid, totale, _ in tutti[:LEADER]]
     return {"statistica": statistica, "tipo": tipo, "competizione": competizione, "ordine": ordine, "righe": righe}
+
+
+def righe_club(stat, numero_club):
+    """Le somme di chi ha giocato per un club in una competizione, solo con quel club: {id: voci} (DEC120)."""
+    esito = {}
+    for gid, x in stat.giocatori.items():
+        if gid in stat.cambi:
+            for n, t in sts.tratti(stat, gid):
+                if n == numero_club and t["partite"]:   # può tornare dove era già stato
+                    y = esito.get(gid)
+                    esito[gid] = {k: v + y[k] for k, v in t.items()} if y else t
+        elif x["squadra"] == numero_club:
+            esito[gid] = x
+    return esito
+
+
+def statistiche_giocatori(car, club=None, competizione="regular"):
+    """DEC154, LEG318: tutti i giocatori di un club (dell'utente se manca; 0 = tutta la lega) con le loro statistiche
+    della stagione, e per ogni voce i primi tre («migliori»). Di un club contano le partite giocate con quel club, anche
+    di chi poi è andato via («ora»: dove sta, None se è senza un club). I migliori sono scelti come nei leader della
+    lega: le medie tra chi ha giocato abbastanza partite della squadra (LEG260), le percentuali tra chi ha segnato
+    abbastanza (LEG185)."""
+    if competizione not in COMPETIZIONI:
+        raise ValueError(f"Competizione sconosciuta: {competizione}")
+    L = car.lega
+    scelto = car.numero if club is None else numero(club, "Club")
+    if scelto and scelto not in L.per_numero:
+        raise ValueError("Club sconosciuto")
+    esito = {"club": car.club(L.per_numero[scelto]) if scelto else None, "competizione": competizione, "righe": [],
+             "migliori": {}}
+    stat = statistiche(car, COMPETIZIONI[competizione])
+    if stat is None:
+        return esito
+    if scelto:
+        gruppi = {scelto: righe_club(stat, scelto)}
+    else:
+        gruppi = {}
+        for gid, x in stat.giocatori.items():
+            gruppi.setdefault(x["squadra"], {})[gid] = x
+    candidati = {k: [] for k in VOCI_MIGLIORI}
+    for n, voci in gruppi.items():
+        uso, giocate = uso_squadra(voci.values()), stat.squadre[n]["giocate"] if n in stat.squadre else 0
+        for gid, x in voci.items():
+            riga = riga_statistiche(x, uso)
+            if riga is None:
+                continue
+            g = L.giocatori[gid]
+            d = {"id": gid, "nome": g.nome, "pos": g.posizione, "eta": g.eta, "club": car.club(L.per_numero[n]), **riga}
+            if scelto and g.squadra != scelto:
+                d["ora"] = car.nome(g.squadra) if g.squadra is not None else None
+            esito["righe"].append(d)
+            for k, (valore, conta) in VOCI_MIGLIORI.items():
+                if conta(x, giocate, L) and (v := valore(riga)) is not None:
+                    candidati[k].append((v, x["minuti"], d))
+    esito["righe"].sort(key=lambda d: (-d["punti"], -d["minuti"], d["id"]))
+    for k, righe in candidati.items():
+        righe.sort(key=lambda t: (-t[0], -t[1], t[2]["id"]))
+        esito["migliori"][k] = [{"id": d["id"], "nome": d["nome"], "club": d["club"], "valore": v}
+                                for v, _, d in righe[:MIGLIORI]]
+    return esito
+
+
+def _abbastanza_gare(x, giocate, lega):
+    return x["partite"] >= sg.quota_premi(lega) * giocate
+
+
+def _abbastanza_segnati(k):
+    voci, _, minimo = PERCENTUALI[k]
+    return lambda x, giocate, lega: sum(x[v] for v in voci) >= max(1, minimo * giocate)
+
+
+MIGLIORI = 3                  # LEG318: quanti per ogni voce
+# LEG318: voce → (il valore nella riga, chi conta)
+VOCI_MIGLIORI = {
+    **{k: (operator.itemgetter(k), _abbastanza_gare) for k in (
+        "punti", "rimbalzi", "assist", "recuperi", "stoppate", "valutazione", "minuti", "rimbalzi_offensivi",
+        "rimbalzi_difensivi", "falli_subiti", "piu_meno", "usg")},
+    "triple": (lambda r: r["tre"][0], _abbastanza_gare),
+    **{k: (operator.itemgetter(k), _abbastanza_segnati(k)) for k in PERCENTUALI},
+    "efg": (operator.itemgetter("efg"), _abbastanza_segnati("tiri_pct")),
+    **{k: (operator.itemgetter(k), lambda x, giocate, lega, k=k: x.get(k, 0) > 0) for k in sts.CONTEGGI},
+}
 
 
 def statistiche_squadre(car, competizione="regular"):
@@ -2883,15 +3006,23 @@ def grafici(car):
 
 
 def ultime_partite(car, gid):
-    """DEC133: le ultime partite di un giocatore tra quelle del club dell'utente, le sole di cui resta il tabellino (DEC32): punti,
-    minuti e valutazione, dalla più vecchia."""
+    """DEC133, DEC155: le ultime partite di un giocatore nella stagione, con il club di allora: punti, minuti e valutazione,
+    dalla più vecchia."""
     st = car.lega.stagione
+    if st is None:
+        return []
+    club_suoi = {car.lega.giocatori[gid].squadra}
+    for stat in st.statistiche.values():
+        if gid in stat.giocatori:
+            club_suoi |= {stat.giocatori[gid]["squadra"], *(n for n, _ in stat.cambi.get(gid, ()))}
     esito = []
-    for chiave, d in (st.dettagli if st is not None else {}).items():
-        if not d["utente"]:
+    for chiave, d in reversed(st.dettagli.items()):
+        if len(esito) == PARTITE_GRAFICO:
+            break
+        if not club_suoi & {d["casa"], d["ospite"]}:
             continue
-        lato = 0 if d["casa"] == car.numero else 1
-        riga = next((r for r in d["tabellino"][lato] if r[0] == gid), None)
+        righe = sg.tabellini(d)[0]
+        lato, riga = next(((i, r) for i in (0, 1) for r in righe[i] if r[0] == gid), (0, None))
         if riga is None or not riga[2]:
             continue
         x = dict(zip(sg.VOCI_TABELLINO, riga[2:]))
@@ -2899,7 +3030,7 @@ def ultime_partite(car, gid):
                       "vinta": d["punti"][lato] > d["punti"][1 - lato],
                       **{v: round(x[v]) for v in ("punti", "minuti", "valutazione", "assist")},
                       "rimbalzi": x["rimbalzi_offensivi"] + x["rimbalzi_difensivi"]})
-    return esito[-PARTITE_GRAFICO:]
+    return esito[::-1]
 
 
 def aree_del_ruolo(car, g):
@@ -4407,7 +4538,8 @@ LETTURE = {
     "tabellone_draft": tabellone_draft, "prossima_classe": prossima_classe, "lotteria": lotteria, "osservati": osservati,
     "mercato_cerca": mercato_cerca, "movimenti": movimenti, "contratti": contratti, "stipendi": stipendi,
     "bilancio": bilancio,
-    "rapporto": rapporto, "resoconto": resoconto, "consigli": consigli, "statistiche_squadre": statistiche_squadre, "grafici": grafici,
+    "rapporto": rapporto, "resoconto": resoconto, "consigli": consigli, "statistiche_squadre": statistiche_squadre,
+    "statistiche_giocatori": statistiche_giocatori, "risultati": risultati, "grafici": grafici,
     "classifica_forza": classifica_forza, "corsa_mvp": corsa_mvp, "mock_draft": mock_draft,
     "albo": albo_lega, "ritiri": ritiri, "confronto": confronto, "cerca_giocatori": cerca_giocatori, "rotazione": rotazione,
     "schemi": schemi, "piano": piano, "all_star": all_star, "summer": summer, "summer_liberi": summer_liberi,

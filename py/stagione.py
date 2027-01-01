@@ -18,9 +18,11 @@ il suo dettaglio per l'app (registra_gara, DEC32); la simulazione senza utente n
 import collections
 import dataclasses
 import functools
+import json
 import math
 import random
 import statistics
+import zlib
 from datetime import timedelta
 
 import albo
@@ -73,6 +75,7 @@ SENZA_SQUALIFICHE = (FINAL_EIGHT, TORNEO)
 # DEC32: dettagli delle gare per l'app
 GIRI_PRIME_FIRME = 2       # LEG309: firme di ogni club del computer prima della prima partita, al massimo
 CRONACHE_UTENTE = 10       # gare dell'utente che tengono cronaca e andamento (le altre il tabellino)
+TABELLINO_MASSIMO = 100_000   # LEG319: byte di un tabellino aperto (ora sono circa 2.000), se il file è rovinato
 VOCI_TABELLINO = ("minuti", "punti", "t2f", "t2t", "t3f", "t3t", "tlf", "tlt", "rimbalzi_offensivi",
                   "rimbalzi_difensivi", "assist", "recuperi", "stoppate", "palle_perse", "falli", "piu_meno",
                   "valutazione")
@@ -698,16 +701,18 @@ def chiave_serie(t, s):
 
 
 def registra_gara(lega, competizione, casa, ospite, esito, turno=None, importanze=None, piani=None):
-    """DEC32: il dettaglio di una gara per l'app (solo nelle carriere con l'utente, non applica regole). Si tengono
-    tabellino e statistiche di tutte le gare dell'utente nella stagione e di tutte quelle dell'ultima giornata;
-    cronaca e andamento delle ultime 10 gare dell'utente e di tutte quelle dell'ultima giornata."""
+    """DEC32, DEC155: il dettaglio di una gara per l'app (solo nelle carriere con l'utente, non applica regole). Si
+    tengono tabellino e statistiche di tutte le gare della stagione, dal giorno dopo compatti (LEG319); cronaca e
+    andamento delle ultime 10 gare dell'utente e di tutte quelle dell'ultima giornata."""
     st = lega.stagione
     u = lega.utente
     mia = u is not None and u.numero in (casa, ospite)
-    for k, d in list(st.dettagli.items()):
-        if not d["utente"] and d["giorno"] < st.giorno:
-            del st.dettagli[k]
-    mie = [d for d in st.dettagli.values() if d["utente"] and d["cronaca"] is not None]
+    for d in reversed(st.dettagli.values()):
+        if "compatto" in d:       # le gare sono in ordine: quelle prima lo sono già
+            break
+        if d["giorno"] < st.giorno:
+            compatta(d)
+    mie = [d for d in st.dettagli.values() if d["utente"] and d["cronaca"] is not None] if mia else []
     for d in mie[:max(0, len(mie) + mia - CRONACHE_UTENTE)]:
         if d["giorno"] < st.giorno:
             d["cronaca"] = d["andamento"] = None
@@ -715,6 +720,22 @@ def registra_gara(lega, competizione, casa, ospite, esito, turno=None, importanz
         "competizione": competizione, "giorno": st.giorno, "casa": casa, "ospite": ospite, "utente": mia,
         "importanze": importanze, "piani": piani, **dettaglio(esito)}
     albo.registra_gara(st.massimi, st.numero, st.giorno, competizione, casa, ospite, tuple(esito.punti), esito.tabellino)
+
+
+def compatta(d):
+    """LEG319: il tabellino e le statistiche di squadra di una gara passata in pochi byte (circa 600 invece di 1.500): in
+    una stagione le gare sono centinaia e la carriera si salva a ogni azione. Delle gare degli altri se ne vanno cronaca
+    e andamento. È testo JSON e non un pickle, perché una carriera può arrivare da un file di chiunque (DEC119)."""
+    d["compatto"] = zlib.compress(json.dumps([d.pop("tabellino"), d.pop("squadre")], separators=(",", ":")).encode())
+    if not d["utente"]:
+        d["cronaca"] = d["andamento"] = None
+
+
+def tabellini(d):
+    """I tabellini delle due squadre e le loro statistiche (pt.VOCI_SQUADRA) di una gara, compatta o no."""
+    if "compatto" not in d:
+        return d["tabellino"], d["squadre"]
+    return json.loads(zlib.decompressobj().decompress(d["compatto"], TABELLINO_MASSIMO))
 
 
 def dettaglio(esito):

@@ -428,6 +428,12 @@ button.voce {
 .fascia.f-A { background: #1d4ed8; color: #ffffff; border-color: #1d4ed8; }
 .fascia.f-B { background: #c7d7fe; color: #0b2a6b; border-color: #a9c0fb; }
 .fascia.f-C { background: #e5e9f0; color: #475467; border-color: #cbd3df; }
+/* DEC153: la R dei rookie, tonda per non confonderla con la fascia */
+.matricola {
+  display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 50%; vertical-align: 1px;
+  background: var(--pallone-scuro); color: #fff; font-size: 10px; font-weight: 700; line-height: 1; text-decoration: none;
+}
+h2 .matricola { width: 20px; height: 20px; font-size: 12px; vertical-align: 3px; }
 .t-rossa { color: var(--rosso); }
 .t-verde { color: var(--verde); }
 .t-accento { color: var(--accento-testo); }
@@ -453,7 +459,7 @@ button.voce {
 .ordina select { flex: 1; min-width: 0; }
 .ordina select + select { flex: none; width: 74px; }
 @media (max-width: 350px) { .ordina { flex-wrap: wrap; gap: 4px 8px; } .ordina label { width: 100%; } }
-.cerca input, .ordina select, .due > select, .carta > select {
+.cerca input, .ordina select, .due > select, .carta > select, .passo-giornata > select {
   min-width: 0; font-size: 16px; padding: 9px 10px; border: 1px solid var(--bordo-forte); border-radius: var(--raggio-piccolo);
   background: var(--carta); width: 100%;
 }
@@ -598,6 +604,8 @@ button.risultato { cursor: pointer; border-color: var(--bordo-forte); }
 .filtri-leader .due { align-items: stretch; }
 .filtri-leader select { margin-top: 0; margin-bottom: 0; }
 .filtri-leader > select { margin-top: 8px; }
+.filtri-leader > select + .segmenti { margin-top: 8px; }
+.filtri-leader > select:first-child { margin-top: 0; }
 .segmenti + p { margin-top: 12px; }
 .tasti-albo { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 12px; }
 .nota-ritiri { margin: 0 4px 12px; }
@@ -648,6 +656,7 @@ tr[data-rosa], tr[data-giocatore], tr.toccabile { cursor: pointer; }
   display: inline-flex; align-items: center; gap: 5px; padding: 5px 9px; border-radius: 999px; cursor: pointer;
   border: 1px solid var(--bordo-forte); background: var(--carta2); font: inherit; font-size: 13px; color: var(--testo);
 }
+.maglia .matricola { position: absolute; top: -5px; right: -5px; }   /* sull'angolo: dentro coprirebbe il ruolo */
 .maglia-panchina b { font-size: 10px; color: var(--tenue); }
 .maglia-panchina small { color: var(--tenue); font-weight: 700; }
 .maglia small.tuoi, .maglia-panchina small.tuoi { color: var(--accento-testo); font-weight: 800; text-decoration: underline; }
@@ -846,6 +855,31 @@ button.voce[disabled] { opacity: 0.5; cursor: default; }
 .statistiche .fisso + .gruppo { border-left: 0; }
 .statistiche th.gruppo[colspan] { text-align: left; color: var(--accento-testo); }
 .statistiche th.gruppo[colspan] span { position: sticky; left: 86px; display: inline-block; }   /* il titolo resta in vista */
+/* DEC154: i migliori in ogni voce e la tabella con tutti i giocatori */
+.migliori { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.migliore { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 9px 10px; border: 1px solid var(--bordo); border-radius: var(--raggio-piccolo); background: var(--carta2); font-size: 12px; }
+.migliore > b { font-size: 24px; line-height: 1.15; }
+.migliore > .link { font-size: 14px; text-align: left; }
+.migliore small { line-height: 1.35; color: var(--tenue); }
+.migliore small .link { font-size: inherit; font-weight: 500; text-align: left; }
+.giocatori th { padding: 0; }
+.giocatori th.sx { padding-right: 7px; }
+.giocatori .ordina {
+  display: block; margin: 0; width: 100%; min-height: 34px; padding: 8px 7px; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; white-space: nowrap;
+}
+.giocatori .ordina.attiva { color: var(--accento-testo); }
+.giocatori .sx .link { display: block; max-width: 132px; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+.giocatori .sx small { display: block; max-width: 132px; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
+.giocatori td.ordinata { background: var(--accento-tenue); }
+.il-migliore { color: var(--accento-testo); font-weight: 800; }
+.giocatori td.il-migliore { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
+/* DEC155: la scelta della giornata nei risultati */
+.passo-giornata { display: grid; grid-template-columns: 48px minmax(0, 1fr) 48px; gap: 8px; align-items: stretch; }
+.passo-giornata .bottone { margin: 0; padding: 0; font-size: 20px; }
+.passo-giornata select { margin: 0; text-align: center; text-align-last: center; }
+.passo-giornata + select { margin-top: 8px; }
+.con-titolo > small { display: block; margin: 0 2px 2px; }
+.con-titolo > .risultato.mio { background: var(--carta2); }   /* l'elenco di un club: sono tutte sue, non serve segnarle */
 .sotto { margin-top: 14px; }
 .sigle { margin-top: 8px; }
 .sigle summary { font-size: 13px; }

@@ -1074,7 +1074,7 @@ class Carriera:
             if not d["utente"] or d["competizione"] != sg.REGULAR or not chiave.startswith(f"r{st.giornata}-"):
                 continue
             lato = 0 if d["casa"] == self.numero else 1
-            for gid, _, *voci, _, _ in d["tabellino"][lato]:
+            for gid, _, *voci, _, _ in sg.tabellini(d)[0][lato]:
                 x = dict(zip(sg.VOCI_TABELLINO, voci))
                 if sts.doppie(x) >= 3:
                     cifre = [f"{n} {nome}" for nome, n in (
@@ -2177,7 +2177,7 @@ class Carriera:
             "posto_infortunio": u.limiti.infortuni and u.posto_infortunio,
             "giovani": [vs.giovane(self, g, vs.statistiche(self)) for g in u.giovani], "posti_giovani": u.limiti.due_vie,
             "tagli_pieni": u.limiti.tagli_pieni, "medio": vs.medio(self), "ruoli": {r: u.conta(r) for r in c.RUOLI},
-            "notizie": self.notizie[-NOTIZIE_STATO:][::-1],
+            "notizie": self.notizie[-NOTIZIE_STATO:][::-1], "matricole": sorted(vs.matricole(self)),   # DEC153
             "umore": vs.umore_squadra(self), "spogliatoio": vs.spogliatoio(self),
             "presidenza": vs.presidenza(self), "conti": self.stato_conti(),
         }
