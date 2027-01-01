@@ -34,6 +34,7 @@ import contromosse as cm
 import costanti as c
 import draft
 import espansione as es
+import figli as fg
 import formazione as fm
 import giocatori as gm
 import graduatorie as gd
@@ -244,6 +245,8 @@ def breve(car, g, stat=None, s=None):
             d["giovane"] = True
     elif n := da_firmare(car, g):
         d["da_firmare"] = n
+    if g.padre is not None and nel_draft(car, g):   # LEG314
+        d["figlio_di"] = car.lega.giocatori[g.padre].nome
     if g.cessione and g.squadra is not None:   # DEC45: le richieste di cessione si sanno
         d["cessione"] = True
     if g.squadra is not None and g.somma_dal is not None and (da := sg.somma_bloccata(car.lega, g)):
@@ -1579,6 +1582,10 @@ def scheda(car, id):
     if maglie:
         d["maglie"] = maglie
     d["canotta"] = canotta(car, g)
+    if g.padre is not None:   # LEG314
+        d["padre"] = {"id": g.padre, "nome": L.giocatori[g.padre].nome}
+    if figli := fg.figli_di(L, g.id):
+        d["figli"] = [{"id": x.id, "nome": x.nome} for x in figli]
     if ex := ex_giocatore(car, g):   # DEC114
         d["ex_di"] = ex
     if not g.ritirato:
@@ -3425,6 +3432,59 @@ def hall_of_fame(car, palmares, chi):
     return righe
 
 
+def ritirato_riga(car, g, palmares):
+    """LEG316: la carriera nella lega di chi ha smesso: club, cifre a partita e totali di regular season, la stagione
+    migliore (per valutazione a partita, tra quelle con almeno metà delle partite della sua stagione più piena), partite
+    dei playoff, titoli, coppe e premi, punteggio per la Hall of Fame (LEG154) e se ci è entrato."""
+    def medie(riga):
+        voci = dict(zip(VOCI_CARRIERA, riga[albo.REGULAR]))
+        return {k: per_partita(voci, VOCI_LEADER[k]) for k in ("punti", "rimbalzi", "assist", "valutazione")}
+
+    righe, vinti = car.carriere[g.id], palmares.get(g.id, {})
+    t = albo.totali(righe)
+    club_suoi = []
+    for stagione, k, _, _ in righe:
+        if club_suoi and club_suoi[-1]["numero"] == k and club_suoi[-1]["a"] == stagione - 1:
+            club_suoi[-1]["a"] = stagione
+        else:
+            club_suoi.append({**club(car, k), "da": stagione, "a": stagione})
+    piene = max(r[albo.REGULAR][0] for r in righe)
+    migliore = max((r for r in righe if 2 * r[albo.REGULAR][0] >= piene),
+                   key=lambda r: (medie(r)["valutazione"], -r[0]))
+    partite = max(1, t["partite"])
+    return {"id": g.id, "nome": g.nome, "eta": g.eta, "pos": g.posizione, "fascia": g.fascia,
+            "club": club_suoi, "mio": righe[-1][1] == car.numero and righe[-1][0] == g.ritirato_nel,
+            "ex": any(r[1] == car.numero for r in righe), "stagioni": t["stagioni"], "partite": t["partite"],
+            "medie": {k: round(t[k] / partite, 1) for k in ("punti", "rimbalzi", "assist", "valutazione")},
+            "totali": {k: round(t[k]) for k in ("punti", "rimbalzi", "assist", "valutazione")},
+            "playoff": sum(r[albo.PLAYOFF][0] for r in righe if r[albo.PLAYOFF]),
+            "migliore": {"stagione": migliore[0], "club": club(car, migliore[1]), **medie(migliore)},
+            "palmares": [[k, vinti[k]] for k in ("titoli", "coppe", *NOMI_PREMI) if vinti.get(k)],
+            "hall": any(x[0] == g.id for x in car.hall), "punteggio": round(albo.punteggio(righe, vinti), 1)}
+
+
+def ritiri(car, stagione=None):
+    """DEC152, LEG316: chi ha smesso di giocare alla fine di una stagione (l'ultima finita, se non si dice quale), dalla
+    carriera più importante: prima chi entra nella Hall of Fame, poi per punteggio (LEG154). Ci sono quelli che hanno
+    giocato almeno una stagione nella lega; «altri» conta chi ha smesso senza averla mai giocata."""
+    stagioni = [x["stagione"] for x in car.storia]
+    if not stagioni:
+        return {"attiva": False, "motivo": "I ritiri arrivano alla fine della prima stagione"}
+    if stagione is None:
+        stagione = stagioni[-1]
+    if stagione not in stagioni:
+        raise ValueError("Stagione non trovata")
+    chi = [g for g in car.lega.giocatori.values() if g.ritirato and g.ritirato_nel == stagione]
+    palmares = albo.palmares(car.storia)
+    righe = sorted((ritirato_riga(car, g, palmares) for g in chi if car.carriere.get(g.id)),
+                   key=lambda r: (not r["hall"], -r["punteggio"], r["id"]))
+    return {"attiva": True, "stagione": stagione, "stagioni": stagioni, "giocatori": righe,
+            "altri": len(chi) - len(righe), "hall": sum(r["hall"] for r in righe),
+            "soglia": albo.SOGLIA_HALL, "minimo": albo.STAGIONI_HALL,
+            "maglie": sorted(r["id"] for r in righe if albo.puo_avere_la_maglia(car.carriere[r["id"]], car.numero, True)
+                             and all(x[0] != r["id"] for x in car.maglie.get(car.numero, ())))}
+
+
 def maglie(car, chi):
     """LEG155: le maglie ritirate del club dell'utente e gli ex giocatori a cui si può ritirare."""
     fatte = car.maglie.get(car.numero, [])
@@ -4349,6 +4409,6 @@ LETTURE = {
     "bilancio": bilancio,
     "rapporto": rapporto, "resoconto": resoconto, "consigli": consigli, "statistiche_squadre": statistiche_squadre, "grafici": grafici,
     "classifica_forza": classifica_forza, "corsa_mvp": corsa_mvp, "mock_draft": mock_draft,
-    "albo": albo_lega, "confronto": confronto, "cerca_giocatori": cerca_giocatori, "rotazione": rotazione,
+    "albo": albo_lega, "ritiri": ritiri, "confronto": confronto, "cerca_giocatori": cerca_giocatori, "rotazione": rotazione,
     "schemi": schemi, "piano": piano, "all_star": all_star, "summer": summer, "summer_liberi": summer_liberi,
 }

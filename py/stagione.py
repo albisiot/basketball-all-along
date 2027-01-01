@@ -38,6 +38,7 @@ import costanti as c
 import direttore as dr
 import draft
 import espansione as es
+import figli as fg
 import formazione as fm
 import giocatori as gm
 import graduatorie as gd
@@ -2577,8 +2578,9 @@ def inizio(lega):
     leva = lg.rifornisci(lega)               # LEG221: prima che la riserva finisca
     if leva:
         st.conteggi["leva"] = leva
-    st.classe = draft.estrai_classe(lega.riserva, draft.quanti_in_classe(len(lega.squadre), lega.regole.giri_annuali),
-                                    lega.rnd)
+    figli = fg.entrano(lega)                 # LEG314
+    quanti = draft.quanti_in_classe(len(lega.squadre), lega.regole.giri_annuali) - len(figli)
+    st.classe = draft.estrai_classe(lega.riserva, quanti, lega.rnd) + figli
     for s in lega.squadre:
         s.calcola_rotazione()
     st.forze_rose = {s.numero: s.rotazione.forza for s in lega.squadre}
@@ -3132,6 +3134,7 @@ def invecchiamento(lega):
     for s in lega.squadre:
         s.conoscenza.dimentica([g.id for g in st.ritirati])
     for g in st.ritirati:
+        g.ritirato_nel = st.numero
         lega.ritirati.add(g.id)
         if g.squadra is not None:
             s = lega.per_numero[g.squadra]

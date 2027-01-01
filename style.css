@@ -599,7 +599,13 @@ button.risultato { cursor: pointer; border-color: var(--bordo-forte); }
 .filtri-leader select { margin-top: 0; margin-bottom: 0; }
 .filtri-leader > select { margin-top: 8px; }
 .segmenti + p { margin-top: 12px; }
-.tasti-albo { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
+.tasti-albo { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 12px; }
+.nota-ritiri { margin: 0 4px 12px; }
+.ritirato { padding-bottom: 10px; border-bottom: 1px solid var(--bordo); }
+.ritirato:last-child { border-bottom: 0; padding-bottom: 0; }
+.ritirato .voce { width: 100%; }
+.ritirato p { margin: 6px 0 0; }
+#ritiri-stagione + p { margin-top: 10px; }
 .tasti-albo button {
   min-width: 0; padding: 9px 8px; border: 1px solid var(--bordo-forte); border-radius: var(--raggio-piccolo); background: var(--carta);
   color: var(--testo); font: inherit; line-height: 1.2; text-align: left; cursor: pointer; display: flex; flex-direction: column; justify-content: space-between; gap: 3px;

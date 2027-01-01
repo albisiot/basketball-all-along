@@ -399,9 +399,9 @@ function vaiA(pos) {
   if (dentro && sezioneLega === "calendario") calVista = dentro;
 }
 // Filtri e scelte dentro le pagine: non sono pagine a sé, ma tornando si ritrovano
-const leggiScelte = () => JSON.stringify({ filtro, filtroMercato, ordineRosa, ordineClasse, filtroMovimenti, clubStipendi, sceltaAlbo, sceltaLeader, sceltaSquadre, sceltaGrafici, stagionePremi, calMese, livelloRosa });
+const leggiScelte = () => JSON.stringify({ filtro, filtroMercato, ordineRosa, ordineClasse, filtroMovimenti, clubStipendi, sceltaAlbo, sceltaLeader, sceltaSquadre, sceltaGrafici, stagionePremi, stagioneRitiri, calMese, livelloRosa });
 function rimettiScelte(testo) {
-  ({ filtro, filtroMercato, ordineRosa, ordineClasse, filtroMovimenti, clubStipendi, sceltaAlbo, sceltaLeader, sceltaSquadre, sceltaGrafici, stagionePremi, calMese, livelloRosa } = JSON.parse(testo));
+  ({ filtro, filtroMercato, ordineRosa, ordineClasse, filtroMovimenti, clubStipendi, sceltaAlbo, sceltaLeader, sceltaSquadre, sceltaGrafici, stagionePremi, stagioneRitiri, calMese, livelloRosa } = JSON.parse(testo));
 }
 // Ogni cambio di pagina parte da un tocco: scorrimento e scelte si leggono lì, prima che il tocco li cambi
 for (const tipo of ["click", "change"]) {
@@ -1224,6 +1224,7 @@ function azzeraPagina() {
   vistaStelle = "partita";
   sceltaLeader = { statistica: "punti", competizione: "regular", ordine: "media" };
   stagionePremi = "";
+  stagioneRitiri = "";
   pareri = {};
   sezioneAlbo = "record";
   sceltaAlbo = { tipo: "gara" };
@@ -1546,6 +1547,7 @@ function voceInOrdine(r, g, nota = "") {
 function voceGiocatore(g, destra = null, nota = "") {
   const etichette = [
     ...(g.segni || []).map(([colore, testo]) => `<span class="etichetta ${colore}">${esc(testo)}</span>`),
+    g.figlio_di && `<span class="etichetta verde">figlio di ${esc(g.figlio_di)}</span>`,
     g.infortunio && `<span class="etichetta rossa">${esc(g.infortunio.descrizione)}</span>`,
     g.squalifica && `<span class="etichetta rossa">squalificato</span>`,
     g.piano && `<span class="etichetta">piano: ${esc((SC().piani[g.piano] || g.piano).toLowerCase())}</span>`,
@@ -1827,6 +1829,7 @@ document.addEventListener("change", (ev) => {
   if (id === "rosa-club") apriClub(Number(ev.target.value));
   if (id === "leader-voce") { sceltaLeader.statistica = ev.target.value; disegna(); }
   if (id === "premi-stagione") { stagionePremi = ev.target.value; disegna(); }
+  if (id === "ritiri-stagione") { stagioneRitiri = ev.target.value; disegna(); }
   if (id === "stipendi-club") { clubStipendi = ev.target.value; disegna(); }
   if (ev.target.dataset.tavoloClub) cambiaClubTavolo(Number(ev.target.dataset.tavoloClub), ev.target.value ? Number(ev.target.value) : null);
   if (ev.target.dataset.tavoloSoldi) impostaSoldi(ev.target.dataset.tavoloSoldi, Number(ev.target.value));
@@ -2765,8 +2768,45 @@ function cartaAndamento(righe, club = "") {
       <div class="lista">${voci}</div></div>`;
 }
 
-function ufficioFineStagione() {
-  return `${cartaRiepilogo(stato.riepilogo, cartaResoconto())}<div class="carta"><p class="tenue piccolo">In estate: tecnico e staff, rinnovi, draft, scambi, svincolati e completamento della rosa.</p>
+// DEC152, LEG316: chi ha smesso di giocare alla fine di una stagione, con la sua carriera nella lega
+const unaVittoria = (k) => (k === "titoli" ? "Titolo" : k === "coppe" ? `Coppa (${COPPA()})` : nomeVittoria(k));
+const elencoVittorie = (coppie) => coppie.filter(([, n]) => n).map(([k, n]) => (n > 1 ? `${nomeVittoria(k)} ×${n}` : unaVittoria(k))).join(", ");
+// Con «corta» (nell'Ufficio) solo le medie di carriera e i premi più importanti; intera, anche la stagione migliore e i totali
+function voceRitirato(r, corta = false) {
+  const anni = (c) => (c.da === c.a ? c.da : `${c.da}–${c.a}`), m = r.medie, su = r.migliore;
+  const segni = [r.hall && '<span class="etichetta verde">entra nella Hall of Fame</span>',
+    r.mio ? '<span class="etichetta gialla">era con te</span>' : r.ex && '<span class="etichetta gialla">tuo ex</span>'].filter(Boolean).join("");
+  const testa = (sotto) => `<button class="voce" data-giocatore="${esc(r.id)}">${posB(r.pos)}<div class="corpo"><div class="nome">${esc(r.nome)} ${fasciaB(r.fascia)}</div>
+      <div class="dett">${r.eta} anni · ${stagioni(r.stagioni)}, ${partite1(r.partite)}${r.playoff ? ` + ${r.playoff} nei playoff` : ""}</div>${sotto}
+      ${segni ? `<div class="etichette">${segni}</div>` : ""}</div><div class="valore">${num(r.punteggio, 0)}<small>punti Hall</small></div></button>`;
+  const primi = corta ? r.palmares.slice(0, 4) : r.palmares, altri = r.palmares.length - primi.length;
+  const vinti = r.palmares.length ? `${esc(elencoVittorie(primi))}${altri ? ` e altri ${altri}` : ""}` : "";
+  if (corta) {
+    return testa(`<div class="dett"><b>${num(m.punti)} PT · ${num(m.rimbalzi)} RIM · ${num(m.assist)} AST</b> a partita</div>${vinti ? `<div class="dett">${vinti}</div>` : ""}`);
+  }
+  const riga = (nome, x, n) => `<tr><td class="sx">${nome}</td>${["punti", "rimbalzi", "assist", "valutazione"].map((k) => `<td>${x[k] == null ? "" : n(x[k])}</td>`).join("")}</tr>`;
+  return `<div class="ritirato">${testa(`<div class="dett">${r.club.map((c) => `${esc(nomeBreve(c.nome))} (${anni(c)})`).join(", ")}</div>`)}
+    <table class="tabella"><thead><tr><th class="sx">A partita</th><th>PT</th><th>RIM</th><th>AST</th><th>VAL</th></tr></thead><tbody>
+      ${riga("<b>Carriera</b>", m, num)}${r.stagioni > 1 ? riga(`Stagione ${su.stagione}, la migliore`, su, num) : ""}${riga("Totali", r.totali, intero)}</tbody></table>
+    ${vinti ? `<p class="piccolo"><b>Ha vinto:</b> ${vinti}</p>` : ""}</div>`;
+}
+function riassuntoRitiri(d) {
+  const n = d.giocatori.length, tuoi = d.giocatori.filter((r) => r.mio).length;
+  if (!n) return "Nessuno di chi ha giocato nella lega ha smesso.";
+  return `${n === 1 ? "Smette un giocatore" : `Smettono ${n} giocatori`}${d.hall ? `: ${d.hall === 1 ? "uno entra" : `${d.hall} entrano`} nella Hall of Fame` : ", nessuno entra nella Hall of Fame"}${tuoi ? `. ${tuoi === 1 ? "Uno era" : `${tuoi} erano`} con te` : ""}.`;
+}
+// Nell'Ufficio, a fine stagione: chi entra nella Hall of Fame e chi era con te, o i due con la carriera più importante
+function cartaRitiri(d) {
+  if (!d.attiva) return "";
+  const primi = d.giocatori.filter((r) => r.hall || r.mio);
+  return `<div class="carta"><h3>I ritiri della stagione</h3><p class="piccolo">${riassuntoRitiri(d)}</p>
+      ${d.giocatori.length ? `<div class="lista">${(primi.length ? primi : d.giocatori.slice(0, 2)).slice(0, 4).map((r) => voceRitirato(r, true)).join("")}</div>
+      <div class="bottoni"><button class="bottone secondario" data-azione="vai-ritiri">Tutti i ritiri, con carriere e premi</button></div>` : ""}</div>`;
+}
+
+async function ufficioFineStagione() {
+  const ritiri = await chiama("ritiri");
+  return `${cartaRiepilogo(stato.riepilogo, cartaResoconto() + cartaRitiri(ritiri))}<div class="carta"><p class="tenue piccolo">In estate: tecnico e staff, rinnovi, draft, scambi, svincolati e completamento della rosa.</p>
     <div class="bottoni"><button class="bottone" data-azione="continua-estate">Passa all'estate</button></div></div>${cartaCopia()}`;
 }
 
@@ -4231,6 +4271,8 @@ function htmlGiocatore(g) {
       <p class="tenue piccolo">${g.eta} anni · ${esc(g.ruolo)}${g.sec.length ? `, anche ${g.sec.join(", ")}` : ""} · ${clubGiocatore(g)}</p>
       ${fisico ? `<p class="piccolo">${esc(fisico)}</p>` : ""}${origine ? `<p class="tenue piccolo">${esc(origine)}</p>` : ""}
       ${g.simile ? `<p class="piccolo">SIMILE A: <b>${esc(g.simile.nome)}</b></p>` : ""}
+      ${g.padre ? `<p class="piccolo">Figlio d'arte: il padre è <button class="link" data-giocatore="${esc(g.padre.id)}">${esc(g.padre.nome)}</button></p>` : ""}
+      ${g.figli ? `<p class="piccolo">Padre di ${g.figli.map((x) => `<button class="link" data-giocatore="${esc(x.id)}">${esc(x.nome)}</button>`).join(", ")}</p>` : ""}
       ${rigaEx(g.ex_di)}
       ${g.hall ? `<p class="piccolo"><b>Hall of Fame</b> dalla stagione ${g.hall}</p>` : ""}
       ${g.maglie ? `<p class="piccolo">Maglia ritirata: ${g.maglie.map(esc).join(", ")}</p>` : ""}
@@ -6383,6 +6425,7 @@ let vistaDraft = "giovani";         // DEC128: giovani o mock
 let vistaStelle = "partita";        // DEC135: partita, gare o giovani
 let sceltaLeader = { statistica: "punti", competizione: "regular", ordine: "media" };
 let stagionePremi = "";
+let stagioneRitiri = "";   // DEC152: la stagione dei ritiri che si guarda; vuota = l'ultima finita
 // DEC43: albo della lega
 // DEC109: l'albo si apre sulla vetrina dei primati; ogni gruppo ha i suoi tipi di record
 const GRUPPI_ALBO = [["gara", "Gara", [["gara", "Giocatori"], ["squadra", "Squadre"]]], ["stagione", "Stagione", [["stagione", "Medie"], ["stagione_totali", "Totali"]]],
@@ -7101,14 +7144,28 @@ const PARTI_ALBO = {
     const voci = a.voci[tipo];
     return `<div class="tasti-albo">${tasto("hall", "Hall of Fame", a.hall.length === 1 ? "1 giocatore" : a.hall.length ? `${a.hall.length} giocatori` : "ancora nessuno")}
         ${tasto("club", "Club più vincenti", primo && primo.titoli ? nomeBreve(primo.club.nome) : "ancora nessuno")}
-        ${tasto("maglie", "Maglie ritirate", m.ritirate.length ? String(m.ritirate.length) : m.candidati.length ? "puoi sceglierne" : "ancora nessuna")}</div>
+        ${tasto("maglie", "Maglie ritirate", m.ritirate.length ? String(m.ritirate.length) : m.candidati.length ? "puoi sceglierne" : "ancora nessuna")}
+        ${tasto("ritiri", "Ritiri", "stagione per stagione")}</div>
       <div class="carta vetrina"><h3>Primati</h3>${segmenti(GRUPPI_ALBO, gruppo, "albo-gruppo", "Primati di")}${tipi.length > 1 ? segmenti(tipi, tipo, "albo-tipo", "Tipo di primato") : ""}
         ${voci.some((k) => righeAlbo(a, tipo, k).length) ? `<div class="lista">${voci.map((k) => rigaVetrina(a, tipo, k)).join("")}</div>`
       : `<p class="tenue piccolo">Ancora nessun primato: ${MEDIE_ALBO.includes(tipo) ? "le medie arrivano a stagione finita" : tipo === "palmares" ? "arriva con i primi premi" : tipo === "playoff" ? "arrivano con i playoff" : "arrivano con le partite"}.</p>`}</div>`;
   },
+  // DEC152: chi ha smesso alla fine di ogni stagione
+  async ritiri() {
+    const d = await chiama("ritiri", stagioneRitiri ? { stagione: Number(stagioneRitiri) } : {});
+    if (!d.attiva) return `<div class="carta"><h3>I ritiri</h3><p class="tenue piccolo">${esc(d.motivo)}.</p></div>`;
+    const carta = (titolo, righe, n) => (righe.length ? `<div class="carta"><h3>${titolo}</h3><div class="lista">${aPezzi(righe.map((r) => voceRitirato(r)), n)}</div></div>` : "");
+    const maglie = d.giocatori.filter((r) => d.maglie.includes(r.id)).map((r) => `<b>${esc(r.nome)}</b>`).join(", ").replace(/, ([^,]*)$/, " e $1");
+    return `<div class="carta in-evidenza"><h3>I ritiri della stagione ${d.stagione}</h3>
+        ${d.stagioni.length > 1 ? `<select id="ritiri-stagione" aria-label="Stagione">${opzioniSelect(d.stagioni.map((n) => [n, `Stagione ${n}`]).reverse(), d.stagione)}</select>` : ""}
+        <p>${riassuntoRitiri(d)}${d.altri ? ` ${d.altri === 1 ? "Un altro ha" : `Altri ${d.altri} hanno`} smesso senza avere mai giocato nella lega.` : ""}</p>
+        ${maglie ? `<p class="piccolo">Puoi ritirare la maglia di ${maglie}.</p><div class="bottoni"><button class="bottone secondario piccolo" data-azione="sezione-albo" data-sezione="maglie">Maglie ritirate</button></div>` : ""}</div>
+      ${carta("Entrano nella Hall of Fame", d.giocatori.filter((r) => r.hall), 10)}${carta("Dal tuo club", d.giocatori.filter((r) => !r.hall && r.mio), 10)}
+      ${carta("Tutti gli altri", d.giocatori.filter((r) => !r.hall && !r.mio), 8)}
+      <p class="tenue piccolo nota-ritiri">Le cifre sono quelle fatte in questa lega, in regular season. I punti Hall vengono da premi, titoli e valutazione: nella Hall of Fame si entra con ${num(d.soglia, 0)} punti e almeno ${d.minimo} stagioni.</p>`;
+  },
   hall(a) {
-    const nomeVoce = nomeVittoria;
-    const premi = (p) => Object.entries(p).filter(([, n]) => n).map(([k, n]) => `${nomeVoce(k)}${n > 1 ? ` ×${n}` : ""}`).join(", ");
+    const premi = (p) => elencoVittorie(Object.entries(p));
     const voci = a.hall.map((r) => `<div class="voce"><div class="corpo"><div class="nome">${giocatoreAlbo(r)}</div>
         <div class="dett">Entra nella stagione ${r.stagione} · ${stagioni(r.stagioni)} nella lega, ${partite1(r.partite)}, ${num(r.punti)} punti e ${num(r.valutazione)} di valutazione a partita</div>
         ${Object.keys(r.palmares).length ? `<div class="dett">${esc(premi(r.palmares))}</div>` : ""}</div><div class="valore">${num(r.punteggio, 0)}<small>punti</small></div></div>`);
@@ -7404,7 +7461,7 @@ const GUIDA_FASI = {
   playoff: () => ["Chi vince la serie va avanti, chi la perde ha finito la stagione.",
     "Le partite qui contano di più e i migliori giocano più minuti. Tra una gara e l'altra puoi cambiare rotazione e piano per l'avversario."],
   fine_stagione: () => ["La proprietà giudica la stagione: la fiducia sale se hai raggiunto l'obiettivo e scende se l'hai mancato. Intanto i giocatori crescono o calano.",
-    "Leggi il resoconto: tecnico e analista dicono chi ha reso meglio e chi non cederebbero. Poi guarda chi è cresciuto e chi è calato: ti serve tra poco, per i rinnovi."],
+    "Leggi il resoconto: tecnico e analista dicono chi ha reso meglio e chi non cederebbero. Poi guarda chi smette di giocare, chi è cresciuto e chi è calato: ti serve tra poco, per i rinnovi."],
   esonerato: () => ["La fiducia della proprietà è finita e hai perso il posto.",
     "Se un altro club ti cerca puoi ripartire da lì: guarda la rosa e l'obiettivo prima di scegliere."],
   fine_carriera: () => ["La carriera è finita: qui sotto c'è com'è andata.", "Dal menu iniziale puoi cominciarne un'altra."],
@@ -7768,6 +7825,7 @@ const AZIONI_PAGINA = {
   // DEC48: tabellino ordinabile
   "ordina-tabellino": ordinaTabellino,
   "cal-simula": simulaCalendario,
+  "vai-ritiri": () => { scheda = "lega"; sezioneLega = "albo"; sezioneAlbo = "ritiri"; stagioneRitiri = ""; inCima(); disegna(); },   // DEC152
   "vai-totale": () => { scheda = "lega"; sezioneLega = "classifica"; vistaClassifica = "totale"; inCima(); disegna(); },   // DEC147
   "vai-forza": () => { scheda = "lega"; sezioneLega = "classifica"; vistaClassifica = "forza"; inCima(); disegna(); },
   "vai-calendario": () => { scheda = "lega"; sezioneLega = "calendario"; calVista = "mese"; calMese = null; inCima(); disegna(); },

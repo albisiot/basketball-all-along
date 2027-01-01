@@ -83,7 +83,7 @@ SCELTA_PICCO = (83.1, 5.9)
 SCELTA_DEVIAZIONE = 5.4
 SCELTA_CLASSE = 96         # giovani della classe di riferimento: con 24 squadre e 2 giri
 # LEG094, DEC57: le scelte contano a parte, per il giocatore atteso al suo picco; numero di scelta come distribuzione
-PESO_SCELTA = 0.05         # punti di forza per punto del picco atteso sopra RIF − 10, con l'orizzonte pieno
+PESO_SCELTA = 0.07         # punti di forza per punto del picco atteso sopra RIF − 10, con l'orizzonte pieno (DEC150)
 ORIZZONTE_SCELTE = 3       # per le scelte un club guarda almeno 3 stagioni: le tiene anche per gli scambi
 ORIZZONTE_PIENO = 5        # con 5 stagioni (l'orizzonte più lungo dei direttori) la scelta vale per intero
 SCONTO_ANNO = 0.8          # una scelta vale così di meno per ogni draft più in là
@@ -473,7 +473,7 @@ def orizzonte_scelte(q, s):
 
 def contributi(q, stagioni, t):
     """LEG094 (DEC57): quanto vale, in punti di forza, la scelta numero k (da 1 a 2n o 3n) per un club che guarda
-    «stagioni» stagioni (almeno 3), per il draft tra t anni: 0,05 per ogni punto che il giovane avrà in media al suo
+    «stagioni» stagioni (almeno 3), per il draft tra t anni: 0,07 per ogni punto che il giovane avrà in media al suo
     picco sopra il rimpiazzo (RIF − 10), × stagioni/5, ×0,8 per ogni draft più in là. Anche una scelta tarda vale
     qualcosa, perché ogni tanto ne esce uno buono. Una scelta è un bene che dura: un club che guarda poco lontano la
     vale meno, ma non la regala."""

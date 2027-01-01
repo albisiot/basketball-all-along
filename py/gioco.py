@@ -761,6 +761,7 @@ class Carriera:
                      f"{vs.posto_n('il', b)} posto.",
                      "utente")
         self.avvisa_leva()
+        self.avvisa_figli()
         self.presenta_presidente()
         if u.numero in L.stagione.imparati:   # LEG209
             self.notizia(f"{u.tecnico.nome} torna dall'estate con uno schema in più: "
@@ -780,6 +781,15 @@ class Carriera:
         if L.stagione.conteggi.get("leva") and L.leva["numero"] == 1 and not (L.regole.inventati or L.regole.oggi):
             self.notizia("I giocatori veri rimasti fuori dalla lega stanno per finire: da questa stagione nei draft "
                          "arrivano anche giovani inventati.", "lega")
+
+    def avvisa_figli(self):
+        """LEG314: i figli d'arte nella classe del prossimo draft; una notizia per l'utente se il padre è un suo ex."""
+        for g in self.lega.stagione.classe:
+            if g.padre is not None:
+                padre = self.lega.giocatori[g.padre]
+                tuo = any(r[1] == self.numero for r in self.carriere.get(padre.id, ()))
+                self.notizia(f"Figlio d'arte: nel prossimo draft c'è {g.nome}, {g.eta} anni, figlio di {padre.nome}"
+                             + (", che ha giocato da te." if tuo else "."), "utente" if tuo else "lega")
 
     def presenta_presidente(self):
         """DEC84, LEG192: alla prima stagione con un club il presidente si presenta."""
@@ -2676,6 +2686,8 @@ class Carriera:
             s.__dict__.setdefault("numeri", {})
         for g in self.lega.giocatori.values():
             g.__dict__.setdefault("maglie", {})
+            if g.ritirato and not g.ritirato_nel and self.carriere.get(g.id):   # DEC151, DEC152: l'ultima in cui ha giocato
+                g.ritirato_nel = self.carriere[g.id][-1][0]
         mg.sistema(self.lega, self.maglie)
 
 

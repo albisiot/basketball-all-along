@@ -118,6 +118,8 @@ class Giocatore:
     prelazione: int | None = None   # club che lo ha invitato e quest'estate può pareggiare le offerte (LEG202)
     pareggio: tuple | None = None   # LEG284: è un restricted: (club che può pareggiare, offerta qualificante)
     spinta: float = 0.0           # di quanto i premi hanno alzato la forbice del potenziale sopra il picco (LEG201)
+    ritirato_nel: int = 0         # la stagione in cui ha smesso; 0 se gioca ancora o non si sa
+    padre: str | None = None      # LEG314: id del padre, se è un figlio d'arte
     somma_dal: object = None      # LEG170: giorno (LEG156) da cui negli scambi il suo stipendio si somma agli altri
     maglie: dict = field(default_factory=dict)   # LEG245: club → numero di maglia che ha o aveva lì; l'ultimo in fondo
 
@@ -281,14 +283,17 @@ def crea(id_, scheda, rnd, pesi, profili, copia=True):
                      quote_declino=quote, fattore_declino=fattore, capacita=prendi(scheda.get("capacita", {})))
 
 
-def apri_potenziale(g, rnd):
+def apri_potenziale(g, rnd, larghezza=None, boom=None, bust=None):
     """LEG028: forbice attorno al picco, larga 4 + 1,3 per anno sotto i 25 + gauss(0; 1,5), entro 4–12; BOOM e BUST
     uniformi tra 5 e 45; il traguardo cade nel terzo alto con probabilità BOOM, nel terzo basso con probabilità BUST,
-    altrimenti nel terzo di mezzo (uniforme dentro il terzo). Il valore d'ingresso non cambia: lo sviluppo parte da 0."""
-    larghezza = FORBICE_BASE + FORBICE_ANNO * (ETA_POTENZIALE - g.eta) + rnd.gauss(0, FORBICE_CASO)
-    larghezza = max(FORBICE_LIMITI[0], min(FORBICE_LIMITI[1], larghezza))
+    altrimenti nel terzo di mezzo (uniforme dentro il terzo). Il valore d'ingresso non cambia: lo sviluppo parte da 0.
+    Larghezza, BOOM e BUST si possono dare: i figli d'arte hanno i loro (LEG315)."""
+    if larghezza is None:
+        larghezza = FORBICE_BASE + FORBICE_ANNO * (ETA_POTENZIALE - g.eta) + rnd.gauss(0, FORBICE_CASO)
+        larghezza = max(FORBICE_LIMITI[0], min(FORBICE_LIMITI[1], larghezza))
     g.potenziale = (g.picco - larghezza / 2, g.picco + larghezza / 2)
-    g.boom, g.bust = rnd.randint(*BOOM_BUST), rnd.randint(*BOOM_BUST)
+    g.boom = rnd.randint(*BOOM_BUST) if boom is None else boom
+    g.bust = rnd.randint(*BOOM_BUST) if bust is None else bust
     caso = rnd.random() * 100
     terzo = 2 if caso < g.boom else 0 if caso < g.boom + g.bust else 1
     g.destino = ((terzo + rnd.random()) / 3 - 0.5) * larghezza

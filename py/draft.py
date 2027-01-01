@@ -24,6 +24,8 @@ CANDIDATI_PER_SCELTA = 2           # classe = giri × squadre × 2
 CANDIDATI_PER_POSIZIONE = 6
 # LEG232 (DEC99): quanto sale il picco dei giovani meno forti della classe: 6 punti fino a 62, poi sempre meno, 0 da 78
 RINFORZO, RINFORZO_PIENO, RINFORZO_FINE = 6.0, 62.0, 78.0
+# LEG313 (DEC150): quanta della crescita che manca alla sua età resta da fare a un giovane della classe
+CRESCITA_MANCANTE = (0.2, 0.8)
 # LEG233 (DEC99): a fine estate il computer cambia una riserva con uno svincolato che oggi vale almeno 8 di più
 SCARTO_PANCHINA = 8.0
 CAMBI_PANCHINA = 3                  # al massimo, per club e per estate
@@ -622,15 +624,23 @@ def rinforzo(picco):
     return RINFORZO * max(0.0, min(1.0, (RINFORZO_FINE - picco) / (RINFORZO_FINE - RINFORZO_PIENO)))
 
 
+def matura(g, rnd):
+    """LEG313: quanto è già pronto un giovane della classe: gli manca solo una parte, a caso, della crescita della sua età.
+    Il picco e il potenziale non cambiano: cambia quanto vale il giorno del draft."""
+    g.deficit *= rnd.uniform(*CRESCITA_MANCANTE)
+
+
 def estrai_classe(riserva, richiesti, rnd):
     """LEG021: classe del prossimo draft, presa a caso dalla riserva, età round(triangolare(18, 22, 19)). Il picco dei
-    meno forti sale (LEG232), e con lui il valore d'ingresso e la forbice del potenziale."""
+    meno forti sale (LEG232), e con lui il valore d'ingresso e la forbice del potenziale; ognuno è più o meno pronto
+    (LEG313)."""
     rnd.shuffle(riserva)
     classe = riserva[:richiesti]
     del riserva[:len(classe)]
     for g in classe:
         g.picco += rinforzo(g.picco)
         g.imposta_eta(round(rnd.triangular(*ETA_CLASSE)), rnd)
+        matura(g, rnd)
     return classe
 
 
