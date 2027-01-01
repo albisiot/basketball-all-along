@@ -25,6 +25,12 @@
   --pillola: #d4ff3a;
   --pillola-icona: #0b1220;
   --pillola-testo: #d4ff3a;
+  /* DEC157: lo spessore di tasti e carte e la luce in cima a testata e barra */
+  --accento-scuro: #112f82;
+  --accento-chiaro: #6a8ae5;
+  --spigolo: #b2bbcb;
+  --barra-chiara: #2b313e;
+  --testata-tenue: #b9c0cc;
   /* la striscia dei titoli in evidenza: il colore del club con il lampo in diagonale */
   --banda: linear-gradient(105deg, transparent 0 74%, var(--lampo) 74% 76.5%, transparent 76.5%), var(--accento);
   /* fissi, perché hanno un significato: zone, avvisi, ruoli, pallone */
@@ -231,6 +237,7 @@ body.si-gioca .cima { z-index: 41; pointer-events: none; }   /* sopra il velo de
 /* ------------------------------------------------------------ copertina e moduli */
 .copertina { text-align: center; padding: 18px 8px 8px; }
 .copertina img { display: block; width: 96px; height: 96px; margin: 0 auto; border-radius: 22px; box-shadow: var(--ombra); }
+.copertina .bottoni { justify-content: center; }
 .copertina h1 { margin: 10px 0 6px; text-transform: uppercase; letter-spacing: 0.01em; }
 .campo { display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; min-width: 0; }
 .campo label { font-size: 13px; font-weight: 700; color: var(--tenue); }
@@ -434,6 +441,31 @@ button.voce {
   background: var(--pallone-scuro); color: #fff; font-size: 10px; font-weight: 700; line-height: 1; text-decoration: none;
 }
 h2 .matricola { width: 20px; height: 20px; font-size: 12px; vertical-align: 3px; }
+/* DEC156: gli overall colorati, un colore per decina e due toni (app.js, tonoOv). Il numero si legge sempre, con contrasto
+   di almeno 5; i toni vicini si distinguono anche per chi confonde i colori */
+.ov {
+  display: inline-flex; align-items: center; justify-content: center; min-width: 54px; min-height: 26px; padding: 2px 7px; border-radius: 7px;
+  font-size: 14.5px; font-weight: 700; line-height: 1.1; white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.ov.stretto { min-width: 0; min-height: 0; padding: 1px 5px; border-radius: 5px; font-size: 0.95em; vertical-align: baseline; }
+.ov.o40 { background: #eceef2; color: #475467; box-shadow: inset 0 0 0 1px var(--bordo-forte); }
+.ov.o50 { background: #f8d5ab; color: #4a2a12; }
+.ov.o55 { background: #d1834b; color: #1f0e02; }
+.ov.o60 { background: #9ad9b0; color: #062c16; }
+.ov.o65 { background: #339c70; color: #01140c; }
+.ov.o70 { background: #74baf5; color: #04213f; }
+.ov.o75 { background: #136cbf; color: #ffffff; }
+.ov.o80 { background: #86219b; color: #ffffff; }
+.ov.o85 { background: #420954; color: #ffffff; }
+.ov.o90 { background: #14100a; color: #ffc93c; box-shadow: inset 0 0 0 1.5px #ffc93c; }
+.ov.o95 { background: #ffc21a; color: #14100a; box-shadow: inset 0 0 0 1.5px #14100a; }
+.ov.incerta { outline: 1.5px dashed #7b8798; outline-offset: 1.5px; }   /* lo conosci ancora poco */
+.voce .valore:has(> .ov) { text-align: center; }
+.voce .valore:has(> .ov) small { margin-top: 2px; }
+.cifra .ov { min-width: 44px; font-size: 17px; }
+.stima-grande:has(> .ov) { align-items: center; }
+.stima-grande .ov { min-width: 96px; min-height: 46px; padding: 4px 14px; border-radius: 10px; font-size: 28px; }
+.legenda-ov { display: flex; align-items: center; gap: 6px; }
 .t-rossa { color: var(--rosso); }
 .t-verde { color: var(--verde); }
 .t-accento { color: var(--accento-testo); }
@@ -650,6 +682,8 @@ tr[data-rosa], tr[data-giocatore], tr.toccabile { cursor: pointer; }
 .maglia b span { font-weight: 600; }
 .maglia .cognome { max-width: 100%; font-size: 12px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .maglia small { font-size: 10px; color: var(--tenue); font-weight: 700; }
+.sotto-maglia { display: flex; align-items: center; gap: 5px; margin-top: 1px; }
+.sotto-maglia .ov, .maglia-panchina .ov { font-size: 11.5px; }
 .maglia .intesa { position: absolute; top: 5px; left: 5px; width: 7px; height: 7px; }
 .panchina { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .maglia-panchina {
@@ -1112,3 +1146,114 @@ button.gg { cursor: pointer; }
 .conto-chiuso summary { cursor: pointer; font-size: 14px; font-weight: 600; line-height: 1.5; }
 .penalita { margin: 8px 0 0; padding-left: 18px; font-size: 14px; line-height: 1.45; }
 .penalita li + li { margin-top: 6px; }
+
+/* ------------------------------------------------------------ DEC157: la grafica in rilievo («3D»)
+   Una luce sola, dall'alto. Carte e tasti hanno uno spessore sotto, i tasti si abbassano quando si premono, testata e barra
+   sono scure come un tabellone. Solo ombre e sfumature, senza filtri, sfocature dello sfondo o immagini: su iPhone la
+   pagina deve restare veloce. Elenchi, tabelle e testi restano piatti, per leggerli bene. Si spegne con «Grafica piatta»
+   (app.js, cambiaGrafica), che toglie la classe «rilievo» dalla radice: sopra c'è la grafica piatta intera. */
+.rilievo {
+  --raggio: 12px;
+  --ombra: 0 3px 0 var(--spigolo), 0 9px 16px rgba(11, 18, 32, 0.13);
+}
+/* carte: il bordo lo fa lo spessore; quelle con un bordo che vuol dire qualcosa lo tengono */
+.rilievo .carta:not(.avvertenza, .guida, .mio, .tendina), .rilievo .tendine { border-color: transparent; }
+.rilievo .carta.in-evidenza > :is(h2, h3):first-child { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), inset 0 -3px 0 rgba(0, 0, 0, 0.18); }
+.rilievo .carta.conferma-box { box-shadow: 0 4px 0 var(--spigolo), 0 18px 40px rgba(11, 18, 32, 0.34); }
+.rilievo .foglio-corpo { border-radius: 16px 16px 0 0; box-shadow: inset 0 1px 0 #fff, 0 -8px 24px rgba(11, 18, 32, 0.3); }
+.rilievo .foglio-corpo:has(.trofei) { border-radius: 0; }
+.rilievo .avviso { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), inset 0 -3px 0 rgba(0, 0, 0, 0.22), 0 8px 16px rgba(11, 18, 32, 0.28); }
+
+/* tasti: --alto è lo spessore, --costa il suo colore */
+.rilievo :is(.bottone, .chip, .tasti-albo button, .passo button, .tocca-convocato, .foglio-chiudi, .foglio-indietro, .aggiorna button, button.risultato, .risposta) {
+  --alto: 3px;
+  --costa: var(--spigolo);
+  background-origin: border-box;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55), 0 var(--alto) 0 var(--costa), 0 calc(var(--alto) + 3px) 6px rgba(11, 18, 32, 0.16);
+  transition: transform 0.07s, box-shadow 0.07s;
+}
+.rilievo :is(.bottone, .chip, .tasti-albo button, .passo button, .tocca-convocato, .foglio-chiudi, .foglio-indietro, .aggiorna button, button.risultato, .risposta):active:not([disabled]) {
+  transform: translateY(calc(var(--alto) - 1px)); filter: none;
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.22), 0 1px 0 var(--costa);
+}
+/* la luce sta solo nel primo terzo: lo scritto cade sul colore pieno, dove il contrasto è quello di sempre */
+.rilievo :is(.bottone, .aggiorna button, .tocca-convocato.dentro) {
+  --costa: var(--accento-scuro);
+  background: linear-gradient(var(--accento-chiaro), var(--accento) 30%) border-box;
+}
+.rilievo :is(.bottone.secondario, .chip, .tasti-albo button, .passo button, .tocca-convocato:not(.dentro), .foglio-chiudi, .foglio-indietro) {
+  --costa: var(--spigolo);
+  border-color: transparent;
+  background: linear-gradient(var(--carta), var(--carta2) 55%, var(--bordo)) border-box;
+}
+.rilievo .bottone.rosso { --costa: #7f1212; background: linear-gradient(#ea6a6a, var(--rosso) 30%) border-box; }
+.rilievo .bottone[disabled] { box-shadow: 0 var(--alto) 0 var(--costa); }
+.rilievo .bottone.piccolo, .rilievo .chip { --alto: 2px; }
+.rilievo :is(.bottoni, .chips, .panchina) { row-gap: 10px; }
+.rilievo :is(.bottoni, .chips) { padding-bottom: 3px; }   /* lo spessore dell'ultima fila */
+.rilievo .chips.livelli { gap: 4px; }
+.rilievo .tasti-albo { row-gap: 11px; }
+.rilievo .risultati { gap: 8px; }
+.rilievo button.risultato { --alto: 2px; border-color: transparent; }
+.rilievo .risposte { gap: 11px; }
+.rilievo .risposta { border-color: transparent; border-left-color: var(--accento); }
+/* la scelta accesa è un tasto rimasto giù */
+.rilievo .chip.attiva {
+  background: var(--accento); transform: translateY(2px);
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.38), 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+/* la barra a scelta sola: una guida scavata con dentro il tasto acceso */
+.rilievo .segmenti { border-color: transparent; background: var(--bordo); box-shadow: inset 0 2px 4px rgba(11, 18, 32, 0.2), 0 1px 0 #fff; }
+.rilievo .segmenti button { border-left-color: rgba(11, 18, 32, 0.1); }
+.rilievo .segmenti button.attivo {
+  background: linear-gradient(var(--accento-chiaro), var(--accento) 26%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), inset 0 -3px 0 var(--accento-scuro);
+}
+/* campi da scrivere e cifre: scavati nella carta */
+.rilievo :is(.campo input:not([type="color"]), .campo select, .cerca input, .ordina select, .due > select, .carta > select, .passo-giornata > select) {
+  box-shadow: inset 0 2px 3px rgba(11, 18, 32, 0.11);
+}
+.rilievo .cifra { box-shadow: inset 0 1px 3px rgba(11, 18, 32, 0.13); }
+
+/* stemmi, ruoli e overall: bombati */
+.rilievo .stemma { box-shadow: inset 0 2px 1px rgba(255, 255, 255, 0.5), inset 0 -3px 2px rgba(0, 0, 0, 0.3), 0 2px 3px rgba(11, 18, 32, 0.3); }
+.rilievo .stemma.mini { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), inset 0 -2px 0 rgba(0, 0, 0, 0.22); }
+.rilievo .pos { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), inset 0 -3px 0 rgba(0, 0, 0, 0.24); }
+.rilievo .ov { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), inset 0 -3px 0 rgba(0, 0, 0, 0.2); }
+.rilievo .ov.stretto { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), inset 0 -2px 0 rgba(0, 0, 0, 0.18); }
+.rilievo .ov.o40 { box-shadow: inset 0 0 0 1px var(--bordo-forte), inset 0 -3px 0 rgba(11, 18, 32, 0.1); }
+.rilievo .ov.o90 { box-shadow: inset 0 0 0 1.5px #ffc93c, inset 0 -3px 0 #a87a12; }
+.rilievo .ov.o95 { box-shadow: inset 0 0 0 1.5px #14100a, inset 0 3px 0 rgba(255, 255, 255, 0.55), inset 0 -3.5px 0 #9a6f0c; }
+
+/* testata: un tabellone scuro. Le variabili cambiano solo qui dentro, così ogni scritta prende il suo colore chiaro */
+.rilievo .testata {
+  --testo: #ffffff;
+  --tenue: var(--testata-tenue);
+  --verde: #7fe3ad;
+  --rosso: #ffa3a3;
+  color: var(--testo); border-bottom: 0;
+  background: linear-gradient(var(--barra-chiara), var(--barra-sfondo) 75%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), inset 0 -3px 0 rgba(0, 0, 0, 0.45), 0 5px 12px rgba(11, 18, 32, 0.28);
+  padding-bottom: 11px;
+}
+.rilievo .indietro:active { background: rgba(255, 255, 255, 0.14); }
+.rilievo .record-club { padding: 3px 8px 4px; border-radius: 7px; background: #05080f; box-shadow: inset 0 2px 4px #000, 0 1px 0 rgba(255, 255, 255, 0.2); }
+.rilievo .record-club b { color: var(--pillola-testo); }
+.rilievo .anello { background: conic-gradient(var(--pillola-testo) calc(var(--f) * 1%), rgba(255, 255, 255, 0.2) 0); box-shadow: 0 1px 0 rgba(255, 255, 255, 0.2); }
+.rilievo .anello b { background: #05080f; box-shadow: inset 0 2px 4px #000; }
+@media (max-width: 350px) { .rilievo .record-club { padding-left: 5px; padding-right: 5px; } }
+
+/* la barra in basso: cinque tasti, quello acceso è giù e illuminato */
+.rilievo .schede {
+  border-top: 0; background: linear-gradient(var(--barra-chiara), var(--barra-sfondo) 55%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 -5px 14px rgba(11, 18, 32, 0.24);
+}
+.rilievo .schede button span { border-radius: 10px; background: rgba(255, 255, 255, 0.09); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 2px 0 rgba(0, 0, 0, 0.55); }
+.rilievo .schede button:active span { transform: translateY(1px); }
+.rilievo .schede button.attiva span { background: var(--pillola); transform: translateY(2px); box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.36); }
+
+/* la selezione con tastiera e controller resta quella di DEC148 */
+.rilievo body.tasti .scelto:is(.bottone, .chip, .tasti-albo button, .passo button, .tocca-convocato, .foglio-chiudi, .foglio-indietro) { box-shadow: 0 0 0 2px var(--carta), 0 var(--alto) 0 2px var(--costa); }
+@media (prefers-reduced-motion: reduce) {
+  .rilievo :is(.bottone, .chip, .tasti-albo button, .passo button, .tocca-convocato, .foglio-chiudi, .foglio-indietro, .aggiorna button, button.risultato, .risposta) { transition: none; }
+}
