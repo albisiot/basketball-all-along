@@ -202,7 +202,7 @@ function nuovaFase() {
   ultimoElenco = "";
 }
 
-// Il pallone che rimbalza mentre si carica Python (la copertina usa l'icona dell'app)
+// Il pallone piatto che rimbalza mentre si carica Python (in rilievo c'è quello di DEC159; la copertina piatta usa l'icona)
 const LOGO = `<svg viewBox="0 0 96 96" aria-hidden="true"><circle cx="48" cy="48" r="44" fill="#e8590c" stroke="#1a140f" stroke-width="3"/>
   <path d="M48 4v88M4 48h88M19 15c15 13 15 53 0 66M77 15c-15 13-15 53 0 66" fill="none" stroke="#1a140f" stroke-width="3"/></svg>`;
 
@@ -277,7 +277,7 @@ function temaClub(uno, due) {
   return {
     "--altro": altro,
     "--accento": accento, "--accento-testo": verso(accento, INCHIOSTRO, scuro, 4.5), "--accento-tenue": tenue,
-    "--evidenza": mescola(BIANCO, p, 0.3), "--lampo": lampo, "--campo": verso(p, INCHIOSTRO, BIANCO, 3.2),
+    "--evidenza": mescola(BIANCO, p, 0.3), "--lampo": lampo, "--lampo-testo": verso(lampo, BIANCO, accento, 3.2), "--campo": verso(p, INCHIOSTRO, BIANCO, 3.2),
     "--sfondo": sfondo, "--carta2": mescola("#f2f4f8", p, 0.04), "--bordo": mescola("#dde2ea", p, 0.08),
     "--barra-sfondo": barra, "--barra-testo": verso("#b9c0cc", BIANCO, barra, 4.5), "--pillola": pillola,
     "--pillola-icona": contrasto(pillola, INCHIOSTRO) >= contrasto(pillola, BIANCO) ? INCHIOSTRO : BIANCO,
@@ -322,6 +322,8 @@ function cambiaGrafica() {
   try { localStorage.setItem(CHIAVE_GRAFICA, si ? "rilievo" : "piatta"); } catch (e) { /* vale finché l'app è aperta */ }
   document.querySelectorAll('[data-azione="grafica"]').forEach((b) => { b.textContent = testoGrafica(); });
   coloraCornice();
+  const palla = $("#pallone");
+  if (si && palla) { palla.replaceWith(palla.cloneNode()); animaPallone(); }   // DEC159: da piatta non si era disegnato
 }
 leggiGrafica();
 // Su iPhone un tasto si vede premuto solo se la pagina ascolta il tocco
@@ -1335,6 +1337,133 @@ async function menuIniziale() {
   inCima();
 }
 
+// ------------------------------------------------------------ DEC159: il pallone in 3D
+// Una sfera disegnata punto per punto, senza immagini né librerie. Per ogni punto luce, riflesso e profondità non cambiano
+// mai: si calcolano una volta (fattezze) e a ogni giro si cerca soltanto dove cadono le cuciture e i puntini della pelle.
+const ASSE = 0.2;      // quanto pende l'asse su cui gira
+const PUNTINI = Float32Array.from({ length: 2048 }, (_, i) => Math.sin((i / 1023.5 - 1) * 120));
+// Con «da» e «a» prepara soltanto quelle righe
+function fattezze(lato, da = 0, a = lato) {
+  const r = lato / 2, ca = Math.cos(ASSE), sa = Math.sin(ASSE), colonna = () => new Float32Array(lato * (a - da));
+  const f = { lato, n: 0, img: new ImageData(lato, a - da), dove: new Int32Array(lato * (a - da)), x: colonna(), y: colonna(), z: colonna(), forte: colonna(), lucido: colonna() };
+  for (let j = da; j < a; j += 1) for (let k = 0; k < lato; k += 1) {
+    const x = (k + 0.5 - r) / (r - 0.5), y = (j + 0.5 - r) / (r - 0.5), q = x * x + y * y;
+    if (q >= 1) continue;
+    const z = Math.sqrt(1 - q), luce = Math.max(0, -0.45 * x - 0.62 * y + 0.64 * z), l4 = luce ** 4, n = f.n++;
+    f.dove[n] = ((j - da) * lato + k) * 4;
+    f.x[n] = x * ca - y * sa; f.y[n] = x * sa + y * ca; f.z[n] = z;
+    f.forte[n] = 0.3 + 0.84 * luce + 0.12 * (1 - z);
+    f.lucido[n] = 85 * l4 * l4 * l4 * l4 * l4;
+    f.img.data[f.dove[n] + 3] = 255 * Math.min(1, (1 - Math.sqrt(q)) * r);   // il bordo sfuma
+  }
+  return f;
+}
+// gira è l'angolo intorno all'asse, alza quanto lo si guarda da sopra
+function disegnaPallone(f, gira, alza) {
+  const d = f.img.data, cg = Math.cos(gira), sg = Math.sin(gira), ca = Math.cos(alza), sa = Math.sin(alza);
+  for (let n = 0; n < f.n; n += 1) {
+    const x = f.x[n], y = f.y[n], z = f.z[n], forte = f.forte[n], i = f.dove[n];
+    const b = y * ca - z * sa, z1 = y * sa + z * ca, a = x * cg + z1 * sg, c = z1 * cg - x * sg;
+    // le cuciture: due cerchi massimi e due ovali ai lati; quanto è lontana la più vicina
+    const cucitura = Math.min(Math.abs(a), Math.abs(b), Math.abs(Math.abs(a) - 0.56 - 0.42 * b * b));
+    if (cucitura > 0.029) {
+      const pelle = f.lucido[n] + 10 * PUNTINI[((a + 1) * 1023) | 0] * PUNTINI[((b + 1) * 1023) | 0] * PUNTINI[((c + 1) * 1023) | 0];
+      d[i] = 236 * forte + pelle; d[i + 1] = 98 * forte + pelle; d[i + 2] = 24 * forte + pelle;
+    } else {
+      const nero = Math.min(1, (0.029 - cucitura) / 0.012);
+      d[i] = (236 - 210 * nero) * forte; d[i + 1] = (98 - 78 * nero) * forte; d[i + 2] = (24 - 9 * nero) * forte;
+    }
+  }
+}
+const POSA = -0.55, VISTA = 0.3, STRISCE = 16;
+const fitto = (tela, massimo) => Math.max(1, Math.min(massimo, Math.round((tela.clientWidth || 112) * (window.devicePixelRatio || 1))));
+function stampa(tela, f, gira = POSA, alza = VISTA) {
+  if (tela.width !== f.lato) tela.width = tela.height = f.lato;
+  disegnaPallone(f, gira, alza);
+  tela.getContext("2d").putImageData(f.img, 0, 0);
+}
+const prossimaImmagine = () => new Promise((ok) => requestAnimationFrame(ok));
+// Il pallone fermo, nitido quanto lo schermo: si prepara a strisce, una per immagine, così la pagina non si blocca mai, e
+// compare tutto insieme. Se intanto riparte («ancora» dice di no) si lascia perdere
+async function ritrai(tela, gira = POSA, alza = VISTA, ancora = () => tela.isConnected) {
+  const lato = fitto(tela, 400), foglio = document.createElement("canvas"), alta = Math.ceil(lato / STRISCE);
+  foglio.width = foglio.height = lato;
+  for (let da = 0; da < lato; da += alta) {
+    if (da) await prossimaImmagine();
+    if (!ancora()) return;
+    const f = fattezze(lato, da, Math.min(lato, da + alta));
+    disegnaPallone(f, gira, alza);
+    foglio.getContext("2d").putImageData(f.img, 0, da);
+  }
+  tela.width = tela.height = lato;
+  tela.getContext("2d").drawImage(foglio, 0, 0);
+}
+// Nella copertina arriva girando e si ferma; poi gira con il dito, e un tocco gli dà una spinta. Da fermo non costa niente:
+// non c'è nessun disegno da rifare. Mentre gira è meno fitto: quanto, lo decide la velocità del telefono
+const ATTRITO = 2.1, SPINTA = 10;        // al secondo; radianti al secondo
+const PROVE = 8, TEMPO_DISEGNO = 4;      // dopo 8 disegni la finezza si adatta, per restare intorno a 4 millisecondi l'uno
+function animaPallone() {
+  const tela = $("#pallone");
+  if (!tela || !inRilievo()) return;
+  const calmo = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let inMoto = fattezze(fitto(tela, 120)), disegni = 0, spesa = 0;
+  let gira = POSA, alza = VISTA, corsa = 0, prima = 0, chiesto = 0, dito = null, giro = 0;
+  const disegna = () => {
+    const inizio = performance.now();
+    stampa(tela, inMoto, gira, alza);
+    spesa += performance.now() - inizio;
+    disegni += 1;
+    if (disegni === PROVE) inMoto = fattezze(fitto(tela, Math.round(Math.max(96, Math.min(260, inMoto.lato * Math.sqrt((TEMPO_DISEGNO * PROVE) / Math.max(spesa, 1)))))));
+  };
+  const passo = (ora) => {
+    chiesto = 0;
+    if (!tela.isConnected || !inRilievo()) return;
+    // il conto è esatto: con poche immagini al secondo fa lo stesso giro e si ferma nello stesso punto
+    const resta = Math.exp(-ATTRITO * Math.max(0, ora - prima) / 1000);
+    prima = ora;
+    if (!dito) { gira += (corsa * (1 - resta)) / ATTRITO; corsa *= resta; }
+    disegna();
+    if (dito) return;
+    if (Math.abs(corsa) > 0.04) return avanti();
+    corsa = 0;
+    const mio = giro;
+    ritrai(tela, gira, alza, () => tela.isConnected && mio === giro);
+  };
+  function avanti() {
+    giro += 1;
+    if (!chiesto) chiesto = requestAnimationFrame(passo);
+  }
+  const lancia = (v) => { corsa = Math.max(-16, Math.min(16, v)); prima = performance.now(); avanti(); };
+  tela.addEventListener("pointerdown", (ev) => {
+    dito = { x: ev.clientX, y: ev.clientY, quando: ev.timeStamp, v: 0, mosso: false };
+    corsa = 0;
+    giro += 1;
+    try { tela.setPointerCapture(ev.pointerId); } catch (e) { /* il dito si è già alzato */ }
+  });
+  tela.addEventListener("pointermove", (ev) => {
+    if (!dito) return;
+    const raggio = tela.clientWidth / 2, dx = (ev.clientX - dito.x) / raggio, t = Math.max(1, ev.timeStamp - dito.quando) / 1000;
+    if (Math.abs(ev.clientX - dito.x) + Math.abs(ev.clientY - dito.y) > 2) dito.mosso = true;
+    gira -= dx;
+    alza = Math.max(-1.1, Math.min(1.1, alza + (ev.clientY - dito.y) / raggio));
+    dito = { ...dito, x: ev.clientX, y: ev.clientY, quando: ev.timeStamp, v: 0.6 * (-dx / t) + 0.4 * dito.v };
+    avanti();
+  });
+  const lascia = (ev) => {
+    if (!dito) return;
+    const { v, mosso, quando } = dito;
+    dito = null;
+    if (calmo) return lancia(0);
+    // un tocco senza muovere il dito lo fa girare; fermato e poi lasciato, resta dov'è
+    lancia(ev.type === "pointerup" && !mosso ? -SPINTA : ev.timeStamp - quando > 80 ? 0 : v);
+  };
+  for (const tipo of ["pointerup", "pointercancel"]) tela.addEventListener(tipo, lascia);
+  stampa(tela, inMoto);
+  if (calmo) return void ritrai(tela);
+  gira = POSA + SPINTA / ATTRITO;   // così si ferma proprio nella sua posa
+  lancia(-SPINTA);
+}
+
 // ------------------------------------------------------------ copertina e nuova carriera
 const AVVISO_IOS = `<div class="carta avvertenza"><h3>Aggiungi l'app alla schermata Home</h3>
   <p class="piccolo">Stai usando l'app da Safari: se non la apri per 7 giorni, l'iPhone può cancellare la carriera salvata.
@@ -1549,14 +1678,18 @@ function aggiornaPlayoff(scelta) {
 
 function vistaIniziale() {
   $("#vista").innerHTML = `
-    <section class="copertina"><img src="icons/icon-192.png" width="96" height="96" alt=""><h1>Basketball All Along</h1>
-      <p class="tenue">I giocatori di tutte le epoche, dall'NBA all'Europa, in una sola lega. Tu sei il general manager.</p>
+    <section class="copertina"><div class="manifesto"><img class="solo-piatta" src="icons/icon-192.png" width="96" height="96" alt="">
+      <div class="insegna"><h1>Basketball <span>All Along</span></h1>
+        <p class="tenue">I giocatori di tutte le epoche, dall'NBA all'Europa, in una sola lega. Tu sei il general manager.</p></div>
+      <canvas id="pallone" class="solo-3d" aria-hidden="true"></canvas></div>
       <div class="bottoni"><button class="bottone secondario piccolo" data-azione="guida">Come si gioca</button>
         <button class="bottone secondario piccolo" data-azione="tasti">Tasti e controller</button>${BOTTONE_GRAFICA()}</div></section>
     ${iosDaSafari() ? AVVISO_IOS : ""}
     ${carriere.length ? cartaCarriere() : ""}
     ${moduloNuova()}
     ${cartaSalvataggio()}`;
+  entra($("#vista"));
+  animaPallone();
   mescolaNomi();
 }
 
@@ -7771,7 +7904,7 @@ const CAPITOLI = [
     "<b>Che cosa dicono gli esperti</b>: escono prima della stagione e alla fine di ogni mese. In Lega trovi la classifica di «Forza» (sotto «Classifica»), la corsa all'MVP (sotto «Premi») e il «Mock draft», chi prenderà ogni club (sotto «Draft»).",
     "<b>Trofei</b>: quando si assegna un premio esce un avviso in alto, più grande per la coppa, il titolo, l'All-Star Game e l'MVP. Dopo restano in Lega, sotto «Premi».",
     "<b>Notizie</b>: quello che è successo e, in fondo, il menu iniziale con le altre carriere.",
-    "<b>Grafica</b>: se la preferisci senza rilievo, tocca «Grafica piatta» in fondo a questa guida o nella pagina iniziale. Con lo stesso bottone torni a quella 3D, dove la maglia nella scheda di un giocatore si gira col dito.",
+    "<b>Grafica</b>: se la preferisci senza rilievo, tocca «Grafica piatta» in fondo a questa guida o nella pagina iniziale. Con lo stesso bottone torni a quella 3D, dove si girano col dito la maglia nella scheda di un giocatore e il pallone della pagina iniziale.",
     "Tocca un nome per aprire la sua scheda, divisa in «Valori», «Statistiche», «Contratto» e «Storia»; la freccia in alto a sinistra ti riporta indietro. La carriera si salva da sola su questo dispositivo: ogni tanto esporta una copia dal menu iniziale."]],
   ["colori", "I colori dei valori", () => ["Il colore dice a colpo d'occhio quanto è forte un giocatore: uno per decina, con il tono più forte dalla metà in su.",
     ...[["campioni", 90, 95], ["stelle", 80, 85], ["titolari", 70, 75], ["da rotazione", 60, 65], ["riserve", 50, 55], ["non ancora pronti", 40]].map(([nome, ...toni]) =>
@@ -8196,7 +8329,12 @@ if ("serviceWorker" in navigator) {
 
 // ------------------------------------------------------------ avvio
 (async () => {
-  $("#avvio-logo").innerHTML = LOGO;
+  $("#avvio-logo").innerHTML = inRilievo() ? "<canvas></canvas>" : LOGO;
+  if (inRilievo()) {
+    const palla = $("#avvio-logo canvas");
+    stampa(palla, fattezze(fitto(palla, 120)));   // subito, poi nitido
+    ritrai(palla);
+  }
   const lento = setTimeout(() => notaAvvio("La prima volta può volerci un minuto: si scarica Python."), 12000);
   const m = await pronto;
   clearTimeout(lento);
