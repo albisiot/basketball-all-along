@@ -488,8 +488,24 @@ function rimettiQuadro(q, torna) {
   for (const [k, x] of conNome(".scorre, .tabellone")) if (k in lati && (torna || !x.classList.contains("tabellone"))) x.scrollLeft = lati[k];
 }
 
+// DEC158: una pagina, un foglio o una parte che compare entra dal basso e le sue barre si riempiono (style.css, «entra»).
+// Solo quando si arriva in un posto diverso: dopo un'azione la stessa pagina si ridisegna ferma
+const TEMPO_ENTRATA = 900, entrate = new WeakMap();
+function entra(el) {
+  clearTimeout(entrate.get(el));
+  el.classList.add("entra");
+  entrate.set(el, setTimeout(() => el.classList.remove("entra"), TEMPO_ENTRATA));
+}
+// In un foglio le barre stanno quasi sempre più in basso: si riempiono quando ci si arriva scorrendo, una volta sola
+const occhio = typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver((viste) => viste.forEach((v) => {
+  if (!v.isIntersecting) return;
+  occhio.unobserve(v.target);
+  entra(v.target);
+}));
+
 // La pagina nuova prende il posto di quella di prima, subito riportata dov'era (per quanto è già lunga)
 function posa(v, html) {
+  if (disegnata !== pagina) entra(v); else v.classList.remove("entra");
   v.innerHTML = senzaDoppiPunti(html);
   disegnata = pagina;
   mossa = false;
@@ -596,6 +612,8 @@ function apriFoglio(html, memoria) {
   const c = $("#foglio-contenuto");
   if (fogliAperti() && c.firstChild) copriFoglio(memoria);
   c.innerHTML = senzaDoppiPunti(html);
+  entra($("#foglio"));
+  if (occhio) c.querySelectorAll(".aree").forEach((x) => occhio.observe(x));
   mostraFoglio();
   scelti.delete(schermata());   // un foglio nuovo si guarda dall'inizio
   $(".foglio-corpo").scrollTop = 0;
@@ -635,6 +653,7 @@ async function chiediFoglio(chiave, leggi, apri) {
 // Il secondo di due tocchi veloci cade sul foglio appena salito: non deve né chiuderlo né aprire altro (dalla tastiera sì)
 const doppioTocco = (ev) => ev.detail > 0 && performance.now() - apertoAlle < 300 && !!ev.target.closest("#foglio");
 function rimettiFoglio(f) {
+  $("#foglio").classList.remove("entra");
   $("#foglio-contenuto").replaceChildren(f.nodi);
   ({ graficati, partitaAperta, confrontoDa, prezzo, ricerca, ruoloRicerca, rosaRicerca, offerteRicerca, scambio, scambioRose, anteprimaScambio,
     rispostaScambio, partenzaScambio, latoScambio, ruoloScambio, tavolo } = f.memoria);
@@ -1588,6 +1607,11 @@ document.addEventListener("toggle", (ev) => {
   const k = ev.target.dataset && ev.target.dataset.tendina;
   if (k && ev.target.isConnected) tendine[k] = ev.target.open;
 }, true);
+// Il tocco arriva prima che la tendina si apra: così il contenuto compare già in movimento
+document.addEventListener("click", (ev) => {
+  const s = ev.target.closest && ev.target.closest(".tendina > summary");
+  if (s && !s.parentNode.open) entra(s.nextElementSibling);
+});
 
 // Una riga di un elenco in ordine (DEC124)
 function voceInOrdine(r, g, nota = "") {
@@ -3581,25 +3605,57 @@ const LEGENDA_INTESA = `<p class="tenue piccolo legenda">Intesa con il tecnico: 
 
 // Mezzo campo con il canestro in basso, coordinate su 100×64: quintetto in Rosa e posizione nella scheda del giocatore
 const PUNTI_CAMPO = { PM: [50, 12], GU: [84, 26], AP: [16, 26], AG: [68, 47], CE: [32, 47] };
+// DEC158: gli stessi cinque sul campo in prospettiva, dove stanno in piedi sopra il loro punto: chi è lontano ha meno spazio
+// ai lati, quindi le guardie vanno verso le linee e i lunghi più vicini al canestro
+const PUNTI_PROSPETTIVA = { PM: [50, 8], GU: [91, 24], AP: [9, 24], AG: [69, 54], CE: [31, 54] };
+// Il campo sdraiato, calcolato e non girato dallo stile: resta nitido, non costa niente e cresce con lo schermo. Un punto
+// (x, y) del campo 100×64 va su un disegno 100×ALTO_PROSPETTIVA; il fondo (y = 0) è grande tre quarti del davanti
+const ALTO_PROSPETTIVA = 74, LONTANO = 0.34, ORIZZONTE = 205, DAVANTI = 68;
+function inProspettiva([x, y]) {
+  const grande = 1 / (1 + LONTANO * (1 - y / 64));
+  return [50 + (x - 50) * 0.96 * grande, DAVANTI - ORIZZONTE * (1 - grande)];
+}
 // I cinque titolari nei cinque punti, dal playmaker al centro: se due hanno la stessa posizione (quintetto piccolo o
 // senza ruoli) il secondo prende il punto accanto, così nessuno ne copre un altro
-function puntiQuintetto(posti) {
-  const ordine = Object.keys(PUNTI_CAMPO), punti = [];
+function puntiQuintetto(posti, dove = PUNTI_CAMPO) {
+  const ordine = Object.keys(dove), punti = [];
   posti.map((p, i) => [ordine.indexOf(p), i]).sort((a, b) => a[0] - b[0] || a[1] - b[1])
-    .forEach(([, i], k) => { punti[i] = PUNTI_CAMPO[ordine[k]]; });
+    .forEach(([, i], k) => { punti[i] = dove[ordine[k]]; });
   return punti;
 }
 const LINEE_CAMPO = `<g fill="none" stroke="currentColor" stroke-width="0.9"><rect x="2" y="2" width="96" height="60" rx="1"/>
   <path d="M35 62V38h30v24M10 62v-6a40 40 0 0 1 80 0v6M44 2a6 6 0 0 0 12 0M46 59h8"/><circle cx="50" cy="38" r="6"/><circle cx="50" cy="56.5" r="1.8"/></g>`;
+// Le stesse linee in prospettiva, sul parquet del colore del club con le doghe, il bordo di legno e la luce davanti
+function campoSdraiato(id) {
+  const linea = (punti, chiusa = false) => `M${punti.map((p) => inProspettiva(p).map((v) => v.toFixed(2)).join(" ")).join("L")}${chiusa ? "Z" : ""}`;
+  const arco = (cx, cy, r, da, a) => Array.from({ length: 25 }, (_, i) => { const t = Math.PI * (da + ((a - da) * i) / 24); return [cx + r * Math.cos(t), cy + r * Math.sin(t)]; });
+  const fascia = (x1, x2, y1, y2) => linea([[x1, y1], [x2, y1], [x2, y2], [x1, y2]], true);
+  const doghe = Array.from({ length: 10 }, (_, i) => fascia(i * 10, i * 10 + 5, 0, 64)).join("");
+  const [sinistra, sotto] = inProspettiva([0, 64]), [destra] = inProspettiva([100, 64]);
+  const righe = [linea([[2, 2], [98, 2], [98, 62], [2, 62]], true), linea([[35, 62], [35, 38], [65, 38], [65, 62]]),
+    linea([[10, 62], ...arco(50, 56, 40, 1, 2), [90, 62]]), linea(arco(50, 2, 6, 1, 0)), linea([[46, 59], [54, 59]]),
+    linea(arco(50, 38, 6, 0, 2), true), linea(arco(50, 56.5, 1.8, 0, 2), true)].join("");
+  return `<linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-opacity="0.5"/><stop offset="1" stop-opacity="0"/></linearGradient>
+    <path class="legno" d="M${sinistra.toFixed(2)} ${sotto.toFixed(2)}H${destra.toFixed(2)}v3.2H${sinistra.toFixed(2)}Z"/><path class="parquet" d="${fascia(0, 100, 0, 64)}"/>
+    <path d="${doghe}" fill="#fff" fill-opacity="0.06"/><path d="${fascia(35, 65, 38, 62)}" fill-opacity="0.2"/><path d="${fascia(0, 100, 0, 64)}" fill="url(#${id})"/>
+    <path d="${righe}" fill="none" stroke="currentColor" stroke-width="0.8" stroke-linejoin="round"/>`;
+}
 
 function campoPosizione(pos, sec) {
   const punto = (p, pieno) => {
     const x = PUNTI_CAMPO[p];
     return x ? `<circle cx="${x[0]}" cy="${x[1]}" r="${pieno ? 5 : 4}" class="${pieno ? "pieno" : "vuoto"}"/>` : "";
   };
+  // in prospettiva una pedina appoggiata sul parquet
+  const pedina = (p, piena) => {
+    if (!PUNTI_CAMPO[p]) return "";
+    const [x, y] = inProspettiva(PUNTI_CAMPO[p]), disco = (giu, classe, rx = 6.4) => `<ellipse cx="${x.toFixed(1)}" cy="${(y + giu).toFixed(1)}" rx="${rx}" ry="${(rx * 0.56).toFixed(1)}" class="${classe}"/>`;
+    return piena ? disco(2.4, "ombra", 7.6) + disco(0, "pieno") + disco(0, "costa") + disco(-3, "pieno") : disco(0, "vuoto", 5);
+  };
   const titolo = `Posizione ${pos}${sec.length ? `, anche ${sec.join(", ")}` : ""}`;
   return `<svg class="campo-mini" viewBox="0 0 100 64" role="img" aria-label="${esc(titolo)}"><title>${esc(titolo)}</title>
-    ${LINEE_CAMPO}${sec.map((p) => punto(p, false)).join("")}${punto(pos, true)}</svg>`;
+    <g class="solo-piatta">${LINEE_CAMPO}${sec.map((p) => punto(p, false)).join("")}${punto(pos, true)}</g>
+    <g class="solo-3d" transform="translate(0 -9)">${campoSdraiato("luce-mini")}${sec.map((p) => pedina(p, false)).join("")}${pedina(pos, true)}</g></svg>`;
 }
 
 // DEC110: la canotta della scheda, vista da dietro, con i colori del club, il cognome e il numero (LEG245). Chi non ha un
@@ -3607,6 +3663,8 @@ function campoPosizione(pos, sec) {
 const CANOTTA_NEUTRA = ["#d8dee8", "#334155"];
 const SAGOMA_CANOTTA = "M34 6 49 4Q60 16 71 4L86 6Q84 38 104 52V122Q60 129 16 122V52Q36 38 34 6Z";
 const LARGHEZZA_COGNOME = 66;
+// DEC158: in rilievo sta su un piedistallo e ha uno spessore, cinque sagome più scure dietro che si spostano quando si gira
+const GIRO_CANOTTA = 32;   // gradi, da una parte e dall'altra
 function canotta(x) {
   const [tinta, bordo] = x.club ? x.club.colori : CANOTTA_NEUTRA;
   const chiaro = contrasto(tinta, BIANCO) >= contrasto(tinta, INCHIOSTRO) ? BIANCO : INCHIOSTRO;
@@ -3614,15 +3672,27 @@ function canotta(x) {
   const nome = x.cognome.toUpperCase(), corpo = nome.length > 13 ? 10 : nome.length > 10 ? 11.5 : 13;
   const stretto = nome.length * corpo * 0.72 > LARGHEZZA_COGNOME ? ` textLength="${LARGHEZZA_COGNOME}" lengthAdjust="spacingAndGlyphs"` : "";
   const titolo = `Canotta numero ${x.numero}, ${x.cognome}${x.club ? `, ${x.club.nome}` : ""}`;
-  return `<svg class="canotta" viewBox="10 0 100 130" role="img" aria-label="${esc(titolo)}"><title>${esc(titolo)}</title>
+  return `<div class="teca"><svg class="canotta" viewBox="10 0 100 130" role="img" aria-label="${esc(titolo)}"><title>${esc(titolo)}</title>
+    <g class="solo-3d spessore" fill="${mescola(tinta, "#000000", 0.45)}">${[5, 4, 3, 2, 1].map((i) => `<path style="--strato:${i}" d="${SAGOMA_CANOTTA}"/>`).join("")}</g>
     <clipPath id="sagoma-canotta"><path d="${SAGOMA_CANOTTA}"/></clipPath>
     <g clip-path="url(#sagoma-canotta)"><rect x="10" width="100" height="130" fill="${esc(tinta)}"/>
       <path d="M16 52V130M104 52V130" stroke="${esc(rifinitura)}" stroke-width="9"/>
       <path d="M34 6Q36 38 16 52M86 6Q84 38 104 52M49 4Q60 16 71 4" fill="none" stroke="${esc(rifinitura)}" stroke-width="6"/></g>
     <path d="${SAGOMA_CANOTTA}" fill="none" stroke="rgba(11, 18, 32, 0.35)" stroke-width="1.2"/>
     <text x="60" y="56" font-size="${corpo}"${stretto} fill="${esc(scritta)}">${esc(nome)}</text>
-    <text x="60" y="105" font-size="52" fill="${esc(scritta)}">${esc(x.numero)}</text></svg>`;
+    <text x="60" y="105" font-size="52" fill="${esc(scritta)}">${esc(x.numero)}</text>
+    <g class="solo-3d"><linearGradient id="luce-canotta"><stop offset="0" stop-color="#fff" stop-opacity="0.24"/><stop offset="0.3" stop-color="#fff" stop-opacity="0"/><stop offset="0.66" stop-opacity="0"/><stop offset="1" stop-opacity="0.24"/></linearGradient>
+      <path d="${SAGOMA_CANOTTA}" fill="url(#luce-canotta)"/></g></svg></div>`;
 }
+// La canotta si gira un poco seguendo il dito o il mouse, poi torna com'era. Di lato il dito gira, in su e in giù scorre
+function giraCanotta(ev) {
+  const teca = ev.target.closest && ev.target.closest(".teca");
+  if (!teca || (ev.type === "pointerout" && teca.contains(ev.relatedTarget))) return;
+  if (ev.type !== "pointermove") return void teca.style.removeProperty("--gira");
+  const r = teca.getBoundingClientRect(), dove = (ev.clientX - r.left) / r.width - 0.5;
+  teca.style.setProperty("--gira", String(Math.round(Math.max(-1, Math.min(1, dove * 2)) * GIRO_CANOTTA)));
+}
+for (const tipo of ["pointermove", "pointerup", "pointercancel", "pointerout"]) document.addEventListener(tipo, giraCanotta, { passive: true });
 
 // ------------------------------------------------------------ fogli di dettaglio
 // Dove gioca, o perché non ha un club: solo lo svincolato si può firmare
@@ -4300,7 +4370,10 @@ function partiScheda(parti) {
 function cambiaParte(el) {
   const k = parteScheda = el.dataset.voce;
   const corpo = el.closest(".foglio-corpo");
-  corpo.querySelectorAll("[data-parte]").forEach((x) => { x.hidden = x.dataset.parte !== k; });
+  corpo.querySelectorAll("[data-parte]").forEach((x) => {
+    x.hidden = x.dataset.parte !== k;
+    if (!x.hidden) entra(x);
+  });
   corpo.querySelectorAll('[data-azione="parte-scheda"]').forEach((b) => {
     b.classList.toggle("attivo", b.dataset.voce === k);
     b.setAttribute("aria-pressed", String(b.dataset.voce === k));
@@ -4864,11 +4937,12 @@ function cartaFormazione(r) {
   const titolari = f.rotazione.filter((x) => x.titolare);
   const riserve = f.rotazione.filter((x) => !x.titolare);
   const punti = puntiQuintetto(titolari.map((x) => x.posto));
+  const inPiedi = puntiQuintetto(titolari.map((x) => x.posto), PUNTI_PROSPETTIVA).map(inProspettiva);   // DEC158
   const stime = new Map(r.giocatori.map((g) => [g.id, g.stima]));   // DEC156
   const ov = (x) => (stime.has(x.id) ? ovB(stime.get(x.id), stime.get(x.id), "stretto") : "");
   const maglia = (x, i) => {
-    const [px, py] = punti[i];
-    return `<button class="maglia" data-giocatore="${esc(x.id)}" style="left:${px}%;top:${(py / 64) * 100}%" title="${esc(x.nome)}${x.compito ? `: ${esc(x.compito)}` : ""}">
+    const [px, py] = punti[i], [vx, vy] = inPiedi[i];
+    return `<button class="maglia" data-giocatore="${esc(x.id)}" style="--x:${px}%;--y:${(py / 64) * 100}%;--vx:${vx.toFixed(1)}%;--vy:${((vy / ALTO_PROSPETTIVA) * 100).toFixed(1)}%" title="${esc(x.nome)}${x.compito ? `: ${esc(x.compito)}` : ""}">
       <b>${esc(x.posto)}${x.posto !== x.pos ? ` <span>(${esc(x.pos)})</span>` : ""}</b>${pallino(x.intesa)}${R(x.id)}<span class="cognome">${esc(x.cognome)}</span><span class="sotto-maglia">${ov(x)}<small class="${x.fissati ? "tuoi" : ""}">${x.minuti}'</small></span></button>`;
   };
   const conIntesa = f.rotazione.some((x) => x.intesa != null);
@@ -4877,7 +4951,8 @@ function cartaFormazione(r) {
     <div class="chips livelli">${Object.entries(SC().importanze).map(([k, nome]) =>
     `<button class="chip ${k === livelloRosa ? "attiva" : ""}" data-azione="livello-rosa" data-livello="${k}">${esc(nome.split(" ")[0])}</button>`).join("")}</div>
     <p class="tenue piccolo">${f.rotazione.length} uomini. ${f.tua ? "La tua rotazione: in evidenza i minuti decisi da te." : TESTI_IMPORTANZA[livelloRosa]}</p>
-    <div class="mezzo-campo"><svg viewBox="0 0 100 64" aria-hidden="true">${LINEE_CAMPO}</svg>${titolari.map(maglia).join("")}</div>
+    <div class="mezzo-campo"><svg class="solo-piatta" viewBox="0 0 100 64" aria-hidden="true">${LINEE_CAMPO}</svg>
+      <svg class="solo-3d" viewBox="0 0 100 ${ALTO_PROSPETTIVA}" aria-hidden="true">${campoSdraiato("luce-campo")}</svg>${titolari.map(maglia).join("")}</div>
     ${riserve.length ? `<div class="panchina">${riserve.map((x) => `<button class="maglia-panchina" data-giocatore="${esc(x.id)}" title="${esc(x.nome)}${x.compito ? `: ${esc(x.compito)}` : ""}">
       ${pallino(x.intesa)}<b>${esc(x.pos)}</b> ${esc(x.cognome)}${R(x.id)} ${ov(x)} <small class="${x.fissati ? "tuoi" : ""}">${x.minuti}'</small></button>`).join("")}</div>` : ""}
     ${conIntesa ? LEGENDA_INTESA : ""}
@@ -7696,7 +7771,7 @@ const CAPITOLI = [
     "<b>Che cosa dicono gli esperti</b>: escono prima della stagione e alla fine di ogni mese. In Lega trovi la classifica di «Forza» (sotto «Classifica»), la corsa all'MVP (sotto «Premi») e il «Mock draft», chi prenderà ogni club (sotto «Draft»).",
     "<b>Trofei</b>: quando si assegna un premio esce un avviso in alto, più grande per la coppa, il titolo, l'All-Star Game e l'MVP. Dopo restano in Lega, sotto «Premi».",
     "<b>Notizie</b>: quello che è successo e, in fondo, il menu iniziale con le altre carriere.",
-    "<b>Grafica</b>: se la preferisci senza rilievo, tocca «Grafica piatta» in fondo a questa guida o nella pagina iniziale. Con lo stesso bottone torni a quella 3D.",
+    "<b>Grafica</b>: se la preferisci senza rilievo, tocca «Grafica piatta» in fondo a questa guida o nella pagina iniziale. Con lo stesso bottone torni a quella 3D, dove la maglia nella scheda di un giocatore si gira col dito.",
     "Tocca un nome per aprire la sua scheda, divisa in «Valori», «Statistiche», «Contratto» e «Storia»; la freccia in alto a sinistra ti riporta indietro. La carriera si salva da sola su questo dispositivo: ogni tanto esporta una copia dal menu iniziale."]],
   ["colori", "I colori dei valori", () => ["Il colore dice a colpo d'occhio quanto è forte un giocatore: uno per decina, con il tono più forte dalla metà in su.",
     ...[["campioni", 90, 95], ["stelle", 80, 85], ["titolari", 70, 75], ["da rotazione", 60, 65], ["riserve", 50, 55], ["non ancora pronti", 40]].map(([nome, ...toni]) =>
